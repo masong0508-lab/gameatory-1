@@ -18,6 +18,9 @@ _Static_assert(SF_NAT_EXT_N<=52 && !(SF_NAT_EXT_N%4),"expanded cache bounds");
 _Static_assert(SF_NAT_EXT_LO+SF_NAT_EXT_N*4096u==SF_NAT_LO,"expanded cache placement");
 _Static_assert(B3_EXT_SEED_COUNT<=SF_NAT_EXT_N,"expanded cache seed bounds");
 #endif
+#if defined(B3_BOOT_CACHE) && !SF_NAT_EXT_N
+#error "B3_BOOT_CACHE requires reserved expanded cache frames"
+#endif
 #define GP0 (*(volatile u32*)0x1F801810)
 #define GP1 (*(volatile u32*)0x1F801814)
 #define ISTAT (*(volatile u32*)0x1F801070)
@@ -558,9 +561,27 @@ u8 pg_prof[4096];       /* TEST-ONLY: requested physical ROM fetches by page, sa
 #else
 #define PGPROF_MISS(pg) ((void)0)
 #endif
+#ifdef B3_BOOT_CACHE
+static int nat_lvl;
+/* During cold loading, retain the original resident set and use the base
+ * slots plus all reserved extension frames. Prefer an empty frame before
+ * CLOCK replacement. Never evict a resident boot page through this hand. */
+/* B3_BOOT_PICK_BEGIN */
+static u32 b3_boot_pick(u32 first,u32 end,u32 *hand,const u16 *owners,const u8 **mapped){
+  for(u32 f=first;f<end;f++) if(!owners[f]){ *hand=f+1<end?f+1:first; return f; }
+  u32 f=*hand;
+  if(f<first || f>=end) f=first;
+  for(;;){
+    u32 o=owners[f]; *hand=f+1<end?f+1:first;
+    if(!o || !mapped[o-1]) return f;
+    mapped[o-1]=0; f=*hand;
+  }
+}
+/* B3_BOOT_PICK_END */
+#endif
 static __attribute__((noinline)) const u8 *cd_fetch(u32 pg){
   { u32 f1=pg_fr[pg]; if(f1){ rom_pg[pg]=pool_frame(f1-1); rom_soft++; return rom_pg[pg]; } }   /* read again after the hand unmapped it: no disc read */
-#ifdef POOL_THRASH
+#if defined(POOL_THRASH) && !defined(B3_BOOT_CACHE)
   if(!rom_pool || pool_menu){ u32 k=0; while(k<16 && ev_ring[k]!=pg+1) k++;
     if(k<16){ if(pool_refetch<POOL_THRASH) pool_refetch++; } else { u32 d=rom_pool?4u:1u; pool_refetch=pool_refetch>d?pool_refetch-d:0; }
     if(!rom_pool){ if(pool_refetch>=POOL_THRASH){ rom_pool=1; pool_menu=1; pool_ons++; dbg("ROM pool on before a level\n"); } }
@@ -568,7 +589,13 @@ static __attribute__((noinline)) const u8 *cd_fetch(u32 pg){
 #endif
   u32 f;
 #if defined(B3_CACHE) || SF_NAT_EXT_N || defined(B3_SPU_CACHE)
+#ifdef B3_BOOT_CACHE
+  int b3_loading=*(volatile u32*)(EW+0x1e00)!=0 && *(volatile s16*)(IW+0xc)>=0 && !nat_lvl;
+  if(b3_loading) rom_pool=1;
+  int b3_active=b3_cache_active() || !rom_pool || b3_loading;
+#else
   int b3_active=b3_cache_active();
+#endif
 #endif
 #ifdef POOL_THRASH
   /* pool_back: in the FIFO again after a menu pool, a resident page that is not in RAM is read into its own frame */
@@ -581,7 +608,7 @@ static __attribute__((noinline)) const u8 *cd_fetch(u32 pg){
   /* speed item M5: the game's first data read comes in the boot's black screen (BG palette all zero, no OBJ shown): COLD.BIN first */
   if(!cold_m5 && !rom_miss_count && pal_bg_zero()) cold_all();
 #endif
-#ifdef PCPAIR
+#if defined(PCPAIR) && !defined(B3_BOOT_CACHE)
   /* speed item M3: the aligned 8 KiB pair (4 sectors, one seek) into two adjacent slots, unless the other page of the pair is already in
      memory (resident or in a slot).  A pair never wraps round the slot ring: when only the last slot is left, the pair starts again at
      slot 0 and the last slot keeps its page for one more round.  Only while no level clock runs (boot, menus, the level load) and before the
@@ -602,7 +629,11 @@ static __attribute__((noinline)) const u8 *cd_fetch(u32 pg){
     return rom_pg[pg];
   }
 #endif
+#ifdef B3_BOOT_CACHE
+  if(!rom_pool) f=b3_boot_pick(pool_rp,pool_rp+NSLOT+SF_NAT_EXT_N,&b3_ext_hand,fr_pg,rom_pg);
+#else
   if(!rom_pool){ f=pool_rp+slot_next; slot_next=(slot_next+1)%NSLOT; }
+#endif
   else {
     u32 n=pool_rp+NSLOT;
 #if SF_NAT_EXT_N
