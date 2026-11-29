@@ -740,13 +740,22 @@ int world_view(void)
     return vg_drawn;
 }
 
+/* A sector's centre is (8*s + 4)*CELL. Solve the inclusive reach test
+   once per axis so the inner loop visits just the intersecting rectangle. */
+static inline void sector_range(s32 camera, int reach, int *first, int *last)
+{
+    const int width = 8 * CELL, half = width / 2;
+    int lo = (camera - reach + half - 1) >> 13;
+    int hi = (camera + reach - half) >> 13;
+    *first = lo < 0 ? 0 : lo;
+    *last = hi >= CITY / 8 ? CITY / 8 - 1 : hi;
+}
+
 void world_draw(void)
 {
     ax = v3(cam.m.r.x, cam.m.u.x, cam.m.f.x);
     ay = v3(cam.m.r.y, cam.m.u.y, cam.m.f.y);
     az = v3(cam.m.r.z, cam.m.u.z, cam.m.f.z);
-    for (unsigned i = 0; i < sizeof seen / 4; i += 4)
-        seen[i] = seen[i + 1] = seen[i + 2] = seen[i + 3] = 0;
     s32 ccx = cam.pos.x >> 13, ccz = cam.pos.z >> 13;    /* camera sector */
     /* the reach goes by the camera's height over the ground round it: on Real Park's raised
        plaza, 6400 up, you are in the streets (the sky's view there cost 14 fps). That ground is
@@ -820,7 +829,7 @@ void world_draw(void)
     vg_drawn = view;
     /* (a sector is drawn when its middle is within view - 4096, so whole: with view_cut, when its near edge is within
        view, and each building then goes by its own distance) */
-    int slack = view_cut ? 4096 : -4096, vs = ((view + slack + 4096) >> 13) + 1, fs = far_fs;
+    int slack = view_cut ? 4096 : -4096, fs = far_fs;
     /* flat patches for distant sectors: only worth it from the air */
     if (vg_far && !pl_cover) {
         /* each sector's centre (and corner) in camera space, as r_cam_far gives them (>> 3 and
@@ -856,14 +865,13 @@ void world_draw(void)
     }
     if (!view)
         return;
-    for (int sx = ccx - vs; sx <= ccx + vs; sx++)
-        for (int sz = ccz - vs; sz <= ccz + vs; sz++) {
-            if (sx < 0 || sz < 0 || sx > 15 || sz > 15)
-                continue;
-            s32 dx = sx * 8192 + 4096 - cam.pos.x, dz = sz * 8192 + 4096 - cam.pos.z;
-            s32 adx = dx < 0 ? -dx : dx, adz = dz < 0 ? -dz : dz;
-            if ((adx > adz ? adx : adz) > view + slack)
-                continue;
+    int x0, x1, z0, z1;
+    sector_range(cam.pos.x, view + slack, &x0, &x1);
+    sector_range(cam.pos.z, view + slack, &z0, &z1);
+    for (unsigned i = 0; i < sizeof seen / sizeof seen[0]; i += 4)
+        seen[i] = seen[i + 1] = seen[i + 2] = seen[i + 3] = 0;
+    for (int sx = x0; sx <= x1; sx++)
+        for (int sz = z0; sz <= z1; sz++) {
             V3 c = r_cam(v3(sx * 8192 + 4096, 1500, sz * 8192 + 4096));
             const s32 rad = 7000;
             if (c.z < -rad || FOCAL * c.x - 121 * c.z > rad * FRX || -FOCAL * c.x - 121 * c.z > rad * FRX ||
