@@ -43,8 +43,9 @@ additional, optional dependency for rendering remix audio.
 
 The build patches a copy of the ROM; the `.bps` patch applies to the untouched Payback ROM.
 The car radio also plays our remixes of Payback's songs 1, 2 and 4 (a 32 MiB ROM): they are
-rendered from your ROM by `tools/music` at build time, which needs numpy and scipy and takes a
-few minutes the first time (cached in `build/radio`). `--no-remixes` skips rendering
+rendered from your ROM by `tools/music` at build time, which needs NumPy and SciPy.
+The first build renders one song at a time to limit peak memory. It saves each finished
+song in `build/radio` so an interrupted build can resume. `--no-remixes` skips rendering
 them and needs no SciPy; the radio then plays Payback's own songs. NumPy remains
 required by the world and planet tools, including builds without remixes.
 The same way the title song (Payback's song 0: the title, the menus, a few vehicles' radios) becomes a nu metal remix that

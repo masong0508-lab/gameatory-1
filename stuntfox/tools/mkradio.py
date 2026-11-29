@@ -2,7 +2,7 @@
 streams at the top of a 32 MiB cartridge, played by src/radio.c next to Payback's own songs.
 
 Everything is made from the player's own ROM at build time: tools/music/remix_song*.py render
-the remixes (minutes each, all three at once, so the renders are kept under build/radio/, keyed
+the remixes (minutes each, one at a time, with each render kept under build/radio/, keyed
 by a hash of the ROM and of every script in tools/music), and the streams are encoded from those
 renders. None of it is ever in this repository. The renders need numpy and scipy (tools/music);
 without SciPy, or with --no-remixes, the build goes on without remixes (Unavailable) and
@@ -25,6 +25,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MUSIC = os.path.join(HERE, 'music')
@@ -209,8 +210,7 @@ class Unavailable(Exception):
 
 
 def renders(rom_path, build):
-    """({song: mono float at RATE, full scale 1.0}, key), rendering (in parallel) whatever the
-    cache does not hold yet"""
+    """({song: mono float at RATE, full scale 1.0}, key), rendering each missing song once."""
     try:
         import numpy as np
         from scipy import signal
@@ -226,25 +226,22 @@ def renders(rom_path, build):
     if todo:
         print('radio: rendering the remixes of songs %s from the ROM (a few minutes, once)'
               % ', '.join(str(n) for n, _, _ in todo), flush=True)
-    jobs = []
     for n, base, script in todo:
-        log = open(base + '.log', 'w')
-        jobs.append((n, base, log, subprocess.Popen([sys.executable, os.path.join(MUSIC, script), base], env=env,
-                                                    stdout=log, stderr=subprocess.STDOUT, cwd=d)))
-    failed = []
-    for n, base, log, p in jobs:
-        if p.wait():
-            failed.append('song %d (%s.log)' % (n, base))
-        log.close()
-    if failed:
-        raise Unavailable('the remix of %s did not render' % ', '.join(failed))
+        # Each full-song process needs several GB. Publish its resampled cache
+        # before starting the next one so interrupted builds retain completed songs.
+        with tempfile.TemporaryDirectory(dir=d) as work:
+            output = os.path.join(work, 'remix%d' % n)
+            with open(base + '.log', 'w') as log:
+                job = subprocess.run([sys.executable, os.path.join(MUSIC, script), output],
+                                     env=env, stdout=log, stderr=subprocess.STDOUT, cwd=work)
+            if job.returncode:
+                raise Unavailable('the remix of song %d did not render (%s.log)' % (n, base))
+            rate, x = wavfile.read(output + '.wav')
+            assert rate == 44100 and x.dtype == np.int16
+            m = x.astype(np.float64).mean(axis=1) / 32768
+            np.save(output + '.npy', signal.resample_poly(m, 12001, 22050).astype(np.float32))
+            os.replace(output + '.npy', base + '.npy')
     out = {}
-    for n, base, _ in todo:
-        rate, x = wavfile.read(base + '.wav')
-        assert rate == 44100 and x.dtype == np.int16
-        m = x.astype(np.float64).mean(axis=1) / 32768
-        np.save(base + '.npy', signal.resample_poly(m, 12001, 22050).astype(np.float32))
-        os.remove(base + '.wav')
     for n, _ in SONGS:
         out[n] = np.load(os.path.join(d, 'remix%d.npy' % n)).astype(np.float64)
     for old in glob.glob(os.path.join(os.path.abspath(build), 'radio', 'render-*')):
