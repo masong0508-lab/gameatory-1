@@ -421,6 +421,11 @@ void r_polyn(V3 *v, u8 *oc, int n, int color, int bg)
             continue;
         n = clipf[k](cur, co, n, buf[w], obuf[w]);
         cur = buf[w], co = obuf[w], w ^= 1;
+        /* Earlier cuts can remove every outlier of a later plane. Its
+           fast cutter expects a crossing, so skip it when now all inside. */
+        any = 0;
+        for (int i = 0; i < n; i++)
+            any |= co[i];
     }
     if (n < 3)
         return;
