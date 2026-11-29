@@ -161,8 +161,17 @@ int pl_begin(s32 alt)
 /* what drawing the ground needs, copied to the stack (the fast RAM) from the frame's record and the camera */
 typedef struct { V3 e1, nd, e2; s32 alt, kq, qmax, dmax, cx, cz, t1; const s16 *sun; } Ctx;
 
-/* a ground point (units) in camera space, its height a little over the ground (lift); the point is
-   drawn no farther than the horizon (a radial clamp keeps the patches' edges shared). 1: it was clamped */
+static void groundv(const Ctx *c, V3 *o, s32 dx, s32 dz, s32 q, s32 lift)
+{
+    s32 h = c->alt - lift + (((q >> 9) * c->kq) >> 10);
+    dx >>= 3, dz >>= 3, h >>= 3;
+    o->x = (c->e1.x * dx + c->nd.x * h + c->e2.x * dz) >> 14;
+    o->y = (c->e1.y * dx + c->nd.y * h + c->e2.y * dz) >> 14;
+    o->z = (c->e1.z * dx + c->nd.z * h + c->e2.z * dz) >> 14;
+}
+
+/* A point (units) in camera space, its height a little over the ground (lift).
+   Clouds retain the radial horizon clamp; terrain footprints are clipped below. 1: it was clamped. */
 static int gv(const Ctx *c, V3 *o, s32 X, s32 Z, s32 lift)
 {
     s32 dx = X - c->cx, dz = Z - c->cz;
@@ -182,11 +191,7 @@ static int gv(const Ctx *c, V3 *o, s32 X, s32 Z, s32 lift)
         q = c->qmax;
         cl = 1;
     }
-    s32 h = c->alt - lift + (((q >> 9) * c->kq) >> 10);
-    dx >>= 3, dz >>= 3, h >>= 3;
-    o->x = (c->e1.x * dx + c->nd.x * h + c->e2.x * dz) >> 14;
-    o->y = (c->e1.y * dx + c->nd.y * h + c->e2.y * dz) >> 14;
-    o->z = (c->e1.z * dx + c->nd.z * h + c->e2.z * dz) >> 14;
+    groundv(c, o, dx, dz, q, lift);
     return cl;
 }
 
@@ -198,12 +203,90 @@ static int row(const Ctx *c, s32 X, s32 Z, s32 q)
     return (q * 2 < c->t1 ? (q * 6 < c->t1 ? 0 : 1) : 2) + (d < 0 ? 0 : d < 45 ? 3 : 6);
 }
 
+/* Ground footprints relative to the camera, in units of 32. The map and its
+   surrounding tiles fit s16. A horizon-crossing footprint is intersected with
+   a 24-sided horizon, then fanned around an interior point: all four corners
+   may be outside while an edge, or even the camera's nadir, is still inside.
+   The boundary is just outside qmax (still short of the physical limb), so no
+   in-range ground is cut away. Unlike radial clamping, this preserves each
+   tile's edges and cannot fold a narrow visible strip back over itself. */
+typedef struct { s16 x, z; } Ground2;
+#define GROUND_N 32                              /* 24 horizon corners + at most four footprint cuts */
+typedef struct { Ground2 p[2][GROUND_N]; s32 radius; } Horizon;
+
+static s32 ground_side(Ground2 p, Ground2 a, Ground2 b)
+{
+    return (b.x - a.x) * (p.z - a.z) - (b.z - a.z) * (p.x - a.x);
+}
+
+static Ground2 ground_cut(Ground2 a, Ground2 b, s32 da, s32 db)
+{
+    while (da > 262143 || da < -262143 || db > 262143 || db < -262143)
+        da >>= 1, db >>= 1;
+    s32 na = da < 0 ? -da : da, nb = db < 0 ? -db : db;
+    s32 t = fdiv(na * 4096, na + nb);
+    Ground2 p = {a.x + (((b.x - a.x) * t) >> 12), a.z + (((b.z - a.z) * t) >> 12)};
+    return p;
+}
+
+static void horizon_quad(const Ctx *c, Horizon *h, const Ground2 *q, int color)
+{
+    s32 x0 = q[0].x, x1 = x0, z0 = q[0].z, z1 = z0;
+    for (int i = 1; i < 4; i++) {
+        if (q[i].x < x0) x0 = q[i].x;
+        if (q[i].x > x1) x1 = q[i].x;
+        if (q[i].z < z0) z0 = q[i].z;
+        if (q[i].z > z1) z1 = q[i].z;
+    }
+    s32 dx = x0 > 0 ? x0 : x1 < 0 ? -x1 : 0, dz = z0 > 0 ? z0 : z1 < 0 ? -z1 : 0;
+    if (dx * dx + dz * dz > h->radius * h->radius)
+        return;                                  /* a lower bound for the whole footprint, not its corners */
+    Ground2 *in = h->p[0], *out = h->p[1];
+    for (int i = 0; i < NRING; i++) {
+        int a = i * (ANG_TURN / NRING);
+        in[i] = (Ground2){(h->radius * fcos(a)) >> 14, (h->radius * fsin(a)) >> 14};
+    }
+    int n = NRING;
+    for (int k = 0; k < 4 && n >= 3; k++) {
+        Ground2 a = q[k], b = q[(k + 1) & 3], prev = in[n - 1];
+        s32 da = ground_side(prev, a, b);
+        int m = 0;
+        for (int i = 0; i < n; i++) {
+            Ground2 next = in[i];
+            s32 db = ground_side(next, a, b);
+            if ((da >= 0) != (db >= 0))
+                out[m++] = ground_cut(prev, next, da, db);
+            if (db >= 0)
+                out[m++] = next;
+            prev = next, da = db;
+        }
+        Ground2 *swap = in;
+        in = out, out = swap, n = m;
+    }
+    if (n < 3)
+        return;
+    s32 sx = 0, sz = 0;
+    for (int i = 0; i < n; i++)
+        sx += in[i].x, sz += in[i].z;
+    sx = fdiv(sx, n), sz = fdiv(sz, n);
+    V3 v[3];
+    groundv(c, &v[0], sx * 32, sz * 32, sx * sx + sz * sz, 0);
+    groundv(c, &v[1], in[n - 1].x * 32, in[n - 1].z * 32,
+            in[n - 1].x * in[n - 1].x + in[n - 1].z * in[n - 1].z, 0);
+    for (int i = 0; i < n; i++) {
+        groundv(c, &v[2], in[i].x * 32, in[i].z * 32, in[i].x * in[i].x + in[i].z * in[i].z, 0);
+        r_poly(v, 3, color, 0, 1);
+        v[1] = v[2];
+    }
+}
+
 /* The map's own ground is drawn on a lattice of 8-cell steps (17 lines each way). The sag is a sum of a part of x
    and a part of z, and the rest is linear, so a lattice point's camera-space place is the sum of two vectors, one
-   per column and one per row: found once per line, a point costs three adds. Nearer than a point's own horizon only
-   (qm): past it the radial clamp (gv) is needed. */
+   per column and one per row: found once per line, a point costs three adds. Beyond the horizon
+   (qm), the whole footprint needs clipping instead of the corner-only lattice path. */
 typedef struct {
     const Ctx *c;
+    Horizon *h;
     s16 pc[17][3], pr[17][3];      /* a column's and a row's vector (the row's holds the height as well) */
     s16 ar[17], al[17], br[17], bl[17];   /* the view's right and left sides' distance (/ 256) of a column's and a row's vector: a point's is their sum */
     u16 qx[17], qz[17];            /* the squared distance's parts, in units / 32 squared / 512 */
@@ -275,8 +358,8 @@ static inline int lv(const Lat *L, V3 *o, int i, int j)
 
 static inline s32 mx(s32 a, s32 b) { return a > b ? a : b; }
 
-/* is the rectangle of the lattice (i0, j0) .. (i1, j1) wholly behind us or out at the view's right or left? Only
-   judged where none of it is near the horizon: its clamped points are not where these sums put them */
+/* Is the rectangle of the lattice (i0, j0) .. (i1, j1) wholly behind us or out at the view's right or left? Only
+   judged where none of it is near the horizon: the clipped footprint is not described by these corner sums. */
 static inline int off(const Lat *L, int i0, int j0, int i1, int j1)
 {
     if (mx(L->qx[i0], L->qx[i1]) + mx(L->qz[j0], L->qz[j1]) > L->qm)
@@ -290,57 +373,63 @@ static void lq(const Lat *L, int m, int i0, int j0, int i1, int j1, int r3)
 {
     if (off(L, i0, j0, i1, j1))
         return;
-    V3 v[4];
-    int c = lv(L, &v[0], i0, j0);
-    c &= lv(L, &v[1], i1, j0);
-    c &= lv(L, &v[2], i1, j1);
-    c &= lv(L, &v[3], i0, j1);
-    if (c)
-        return;
     s32 q = (L->qx[i0] + L->qx[i1] + L->qz[j0] + L->qz[j1]) >> 1;
-    r_poly(v, 4, 0x100 | pl_col[m][(q * 2 < L->t1 ? (q * 6 < L->t1 ? 0 : 1) : 2) + 3 * (r3 >> 3)][r3 & 7], 0, 1);
+    int color = 0x100 | pl_col[m][(q * 2 < L->t1 ? (q * 6 < L->t1 ? 0 : 1) : 2) + 3 * (r3 >> 3)][r3 & 7];
+    if (mx(L->qx[i0], L->qx[i1]) + mx(L->qz[j0], L->qz[j1]) > L->qm) {
+        const Ctx *c = L->c;
+        s32 x0 = ((i0 << 13) - c->cx) >> 5, x1 = ((i1 << 13) - c->cx) >> 5;
+        s32 z0 = ((j0 << 13) - c->cz) >> 5, z1 = ((j1 << 13) - c->cz) >> 5;
+        Ground2 p[4] = {{x0,z0}, {x1,z0}, {x1,z1}, {x0,z1}};
+        horizon_quad(c, L->h, p, color);
+        return;
+    }
+    V3 v[4];
+    lv(L, &v[0], i0, j0);
+    lv(L, &v[1], i1, j0);
+    lv(L, &v[2], i1, j1);
+    lv(L, &v[3], i0, j1);
+    r_poly(v, 4, color, 0, 1);
 }
 
-/* the rest of the planet round the map: 8 tiles of a lattice of 128-cell steps, corners nudged (jit); farther
-   out is past the horizon of anything we fly to. Which corners are on the horizon is told before any is worked out
-   (gv clamps them, with a division): a tile all of whose corners are is not there. xc: the corners' cells, x then z */
-static void surround(const Ctx *c, V3 *sv, s16 *xc)
+/* The rest of the planet round the map: eight tiles with nudged corners. Tiles
+   meeting the horizon share the same clipped boundary as the map's rectangles. */
+static void surround(const Ctx *c, Horizon *h)
 {
     const int m = map_now;
     const s8 *jt = pl_jit[m];
-    u32 on = 0, done = 0;
-    for (int n = 0; n < 16; n++) {
-        int i = (n & 3) + 1, j = (n >> 2) + 1;
-        s32 X = (i - 2) * 128 + jt[2 * (j * 6 + i)], Z = (j - 2) * 128 + jt[2 * (j * 6 + i) + 1];
-        xc[n] = X, xc[16 + n] = Z;
-        s32 dx = ((X << 10) - c->cx) >> 5, dz = ((Z << 10) - c->cz) >> 5;
-        if (dx * dx + dz * dz > c->qmax)
-            on |= 1u << n;
-    }
     for (int tz = 1; tz < 4; tz++)
         for (int tx = 1; tx < 4; tx++) {
             if (tx == 2 && tz == 2)
                 continue;
-            int ix[4] = {(tz - 1) * 4 + tx - 1, (tz - 1) * 4 + tx, tz * 4 + tx, tz * 4 + tx - 1};   /* (its corners in turn) */
-            u32 mk = 1u << ix[0] | 1u << ix[1] | 1u << ix[2] | 1u << ix[3];
-            if ((on & mk) == mk)
-                continue;
-            for (int k = 0; k < 4; k++)
-                if (!(done >> ix[k] & 1)) {
-                    done |= 1u << ix[k];
-                    gv(c, &sv[ix[k]], xc[ix[k]] << 10, xc[16 + ix[k]] << 10, 0);
-                }
-            s32 mx = (xc[ix[0]] + xc[ix[1]] + xc[ix[2]] + xc[ix[3]]) << 8, mz = (xc[16 + ix[0]] + xc[16 + ix[1]] + xc[16 + ix[2]] + xc[16 + ix[3]]) << 8;
+            Ground2 p[4];
+            s32 X[4], Z[4], mx = 0, mz = 0;
+            int inside = 1;
+            for (int k = 0; k < 4; k++) {
+                int i = tx + (k == 1 || k == 2), j = tz + (k >= 2);
+                X[k] = ((i - 2) * 128 + jt[2 * (j * 6 + i)]) * 1024;
+                Z[k] = ((j - 2) * 128 + jt[2 * (j * 6 + i) + 1]) * 1024;
+                p[k] = (Ground2){(X[k] - c->cx) >> 5, (Z[k] - c->cz) >> 5};
+                inside &= p[k].x * p[k].x + p[k].z * p[k].z <= c->qmax;
+                mx += X[k], mz += Z[k];
+            }
+            mx >>= 2, mz >>= 2;
             s32 dx = (mx - c->cx) >> 5, dz = (mz - c->cz) >> 5;
-            V3 v[4] = {sv[ix[0]], sv[ix[1]], sv[ix[2]], sv[ix[3]]};
-            r_poly(v, 4, 0x100 | pl_col[m][row(c, mx, mz, dx * dx + dz * dz)][pl_sur[m][tz * 5 + tx]], 0, 1);
+            int color = 0x100 | pl_col[m][row(c, mx, mz, dx * dx + dz * dz)][pl_sur[m][tz * 5 + tx]];
+            if (!inside) {
+                horizon_quad(c, h, p, color);
+                continue;
+            }
+            V3 v[4];
+            for (int k = 0; k < 4; k++)
+                gv(c, &v[k], X[k], Z[k], 0);
+            r_poly(v, 4, color, 0, 1);
         }
 }
 
 static void patch(const Ctx *c)
 {
     const int m = map_now;
-    struct { Lat l; V3 sv[16]; s16 xc[32]; } *B = r_scratch(sizeof *B);       /* (the pool's, not the stack's: see r_scratch) */
+    struct { Lat l; Horizon h; } *B = r_scratch(sizeof *B);   /* replaces the old surround cache: eight more bytes on GBA */
     if (!B)
         return;
     Lat *L = &B->l;
@@ -348,7 +437,9 @@ static void patch(const Ctx *c)
     /* (while the city is still drawn, over the patch, its fine blocks near us are not seen: 16 cells blocks only) */
     const int fine = c->alt >= PL_CITY_OFF;
     lat(L, c, hi ? 2 : !fine);
-    surround(c, B->sv, B->xc);
+    L->h = &B->h;
+    B->h.radius = (((s32)isqrt(c->qmax) * 16530 + ONE - 1) >> 14) + 2;  /* two grid units cover integer trig/sqrt rounding */
+    surround(c, &B->h);
     /* the map's rectangles. From 22000 up the 16-cell blocks merged across the map, looked at one at a time (all of it
        is in reach); lower, the squares within reach (three heights, c->t1, where the haze has taken the ground's own
        colour for the disc's), finer the nearer */
@@ -358,7 +449,11 @@ static void patch(const Ctx *c)
         for (int i = sb[0]; i < sb[1]; i++) {
             const u8 *r = pl_rect[i];
             int i0 = r[0] << 1, j0 = r[1] << 1, i1 = i0 + ((r[2] >> 4) << 1), j1 = j0 + ((r[2] & 15) << 1);
-            if (((L->qx[i0] + L->qx[i1] + L->qz[j0] + L->qz[j1]) >> 1) > far)
+            /* A long rectangle can cross the horizon with every corner far
+               away. Only its nearest point can prove the whole patch is out. */
+            int nx = c->cx < (i0 << 13) ? i0 : c->cx > (i1 << 13) ? i1 : -1;
+            int nz = c->cz < (j0 << 13) ? j0 : c->cz > (j1 << 13) ? j1 : -1;
+            if ((nx < 0 ? 0 : L->qx[nx]) + (nz < 0 ? 0 : L->qz[nz]) > far)
                 continue;
             lq(L, m, i0, j0, i1, j1, r[3]);
         }
