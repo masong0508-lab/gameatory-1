@@ -1,0 +1,22 @@
+# Authored additions load after every generated mNN file. Keep this append-only:
+# challenge completion is saved by chapter ordinal, not by the stable mission ID.
+
+chal city_relay "CROSSTOWN RELAY" map=0 par=240 pay=350 score=45 fail=time,death start=city_relay.s mode=drive
+  brief "CROSSTOWN RELAY" "THREE LEGS THROUGH THE CITY LANES.\nSTAY IN YOUR CAR AND FOLLOW THE GATES."
+  race city_relay.a1..city_relay.a12 mode=drive "REACH THE WEST END"
+  race city_relay.b1..city_relay.b9 mode=drive "CROSS BOULEVARD"
+  race city_relay.c1..city_relay.c12 mode=drive "CLOSE CITY LOOP"
+
+chal roof_orbit "ROOFS TO ORBIT" map=4 par=180 pay=450 score=60 fail=time,death start=roof_orbit.s mode=fly
+  brief "ROOFS TO ORBIT" "LAND AT THREE ROOFTOP RELAYS.\nTHEN CLIMB THE GATES AND DOCK."
+  land roof_orbit.north "LAND ON NORTH ROOF"
+  enter fly "TAKE OFF FOR MID"
+  rings roof_orbit.mid1..roof_orbit.mid2 "FLY TO MID ROOF"
+  land roof_orbit.mid "LAND ON MID ROOF"
+  enter fly "TAKE OFF FOR SOUTH"
+  rings roof_orbit.south1..roof_orbit.south2 "FLY TO SOUTH ROOF"
+  land roof_orbit.south "LAND ON SOUTH ROOF"
+  enter fly "TAKE OFF FOR ORBIT"
+  rings roof_orbit.up1..roof_orbit.up4 "CLIMB SKY GATES"
+  space "REACH ORBIT"
+  dock "DOCK AT SABLE"
