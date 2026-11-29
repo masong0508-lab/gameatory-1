@@ -224,7 +224,7 @@ static Ground2 ground_cut(Ground2 a, Ground2 b, s32 da, s32 db)
     while (da > 262143 || da < -262143 || db > 262143 || db < -262143)
         da >>= 1, db >>= 1;
     s32 na = da < 0 ? -da : da, nb = db < 0 ? -db : db;
-    s32 t = fdiv(na * 4096, na + nb);
+    s32 t = (s32)r_cut12(na, na + nb);
     Ground2 p = {a.x + (((b.x - a.x) * t) >> 12), a.z + (((b.z - a.z) * t) >> 12)};
     return p;
 }

@@ -14,10 +14,21 @@ HARNESS = r'''
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdint.h>
 #define MERGE
 #include "render.c"
+static unsigned generic_divisions;
+static s32 counted_planet_div(s32 a, s32 b);
+#define fdiv counted_planet_div
 #include "planet.c"
+#undef fdiv
 #include "fx.c"
+
+static s32 counted_planet_div(s32 a, s32 b)
+{
+    generic_divisions++;
+    return fdiv(a, b);
+}
 
 /* Synthetic colours and unjittered tiles exercise the production planet and
    renderer. No ROM-derived tables, geometry, palette or images are needed. */
@@ -34,6 +45,8 @@ const s8 pl_jit[11][72] = {{0}};
 const u16 pl_sb[11][4][65] = {[0] = {[3] = {[1] = 1}}};
 const u8 pl_rect[][4] = {{6, 0, 0x18, 2}};
 static const s16 sun[3] = {0, 0, 1};
+static uint64_t geometry_hash = UINT64_C(1469598103934665603);
+static void capture_geometry(void);
 
 static void draw(const Ctx *c)
 {
@@ -42,6 +55,7 @@ static void draw(const Ctx *c)
     focal = 136;
     map_now = 0;
     patch(c);
+    capture_geometry();
 }
 
 static const Poly *polygon(int i)
@@ -52,6 +66,23 @@ static const Poly *polygon(int i)
         exit(1);
     }
     return (const Poly *)(__pool_a + off);
+}
+
+static void hash_word(unsigned value)
+{
+    geometry_hash = (geometry_hash ^ value) * UINT64_C(1099511628211);
+}
+
+static void capture_geometry(void)
+{
+    hash_word(nbg);
+    for (int i = 0; i < nbg; i++) {
+        const Poly *p = polygon(i);
+        hash_word(p->n);
+        hash_word(p->color);
+        for (int j = 0; j < 2 * p->n; j++)
+            hash_word((u16)p->xy[j]);
+    }
 }
 
 static long long area(const Poly *p)
@@ -261,6 +292,52 @@ static int rounding(void)
     return 0;
 }
 
+static int exact_cuts(void)
+{
+    /* Crossing endpoints, zero distances, normalization boundaries and large
+       signed distances. Division is the independent old quotient reference;
+       only the production cut is counted for the costly generic call. */
+    const s32 distances[][2] = {
+        {0,-1}, {1,0}, {1,-1}, {-1,1}, {1,-262143}, {-262143,1},
+        {262143,-262143}, {262144,-262143}, {-262144,262143},
+        {1073741823,-1073741825}, {-2147483647,2147483647}
+    };
+    const Ground2 a = {-16384,32767}, b = {16383,-32768};
+    generic_divisions = 0;
+    for (unsigned i = 0; i < sizeof(distances) / sizeof(distances[0]); i++) {
+        s32 da = distances[i][0], db = distances[i][1];
+        Ground2 actual = ground_cut(a, b, da, db);
+        while (da > 262143 || da < -262143 || db > 262143 || db < -262143)
+            da >>= 1, db >>= 1;
+        s32 na = da < 0 ? -da : da, nb = db < 0 ? -db : db;
+        s32 t = (s32)((int64_t)na * 4096 / (na + nb));
+        Ground2 expected = {a.x + (((b.x - a.x) * t) >> 12),
+                            a.z + (((b.z - a.z) * t) >> 12)};
+        if (actual.x != expected.x || actual.z != expected.z) {
+            fprintf(stderr, "horizon intersection %u changed its exact integer position\n", i);
+            return 1;
+        }
+    }
+    if (generic_divisions) {
+        fprintf(stderr, "horizon intersections still used %u generic divisions\n", generic_divisions);
+        return 1;
+    }
+    return 0;
+}
+
+static int exact_geometry(void)
+{
+    if (budget()) return 1;
+    /* Ordered colours, vertex counts and every projected coordinate of the
+       existing 300-view fixture, recorded before the quotient refactor. */
+    if (geometry_hash != UINT64_C(0xdbff4d8b35e72056)) {
+        fprintf(stderr, "300-view horizon geometry changed: %016llx\n",
+                (unsigned long long)geometry_hash);
+        return 1;
+    }
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 2) return 2;
@@ -272,6 +349,8 @@ int main(int argc, char **argv)
     if (!strcmp(argv[1], "interior")) return interior();
     if (!strcmp(argv[1], "budget")) return budget();
     if (!strcmp(argv[1], "rounding")) return rounding();
+    if (!strcmp(argv[1], "exact_cuts")) return exact_cuts();
+    if (!strcmp(argv[1], "exact_geometry")) return exact_geometry();
     return 2;
 }
 '''
@@ -290,19 +369,25 @@ class PlanetHorizonTests(unittest.TestCase):
         reciprocal = ",".join(str(0x80000000 // (2048 + i)) + "u" for i in range(2048))
         sine = ",".join(str(round(16384 * math.sin(2 * math.pi * i / 4096))) for i in range(4096))
         program.write_text(HARNESS.replace("RTAB", reciprocal).replace("SINTAB", sine))
-        cls.binary = work / "planet_horizon"
-        build = subprocess.run([
-            compiler, "-std=gnu11", "-O2", "-ffunction-sections", "-fdata-sections",
-            "-Wno-attributes", "-Wno-pointer-to-int-cast", "-Wno-int-to-pointer-cast",
-            "-I", str(SRC), str(program), "-Wl,--gc-sections",
-            "-Wl,--defsym=__pool_a_end=__pool_a+65536", "-o", str(cls.binary),
-        ], capture_output=True, text=True)
-        if build.returncode:
-            raise AssertionError(build.stdout + build.stderr)
+        cls.binaries = {}
+        for name, defines in (("reciprocal", []), ("ps1_division", ["-DPS1"])):
+            binary = work / ("planet_horizon_" + name)
+            build = subprocess.run([
+                compiler, "-std=gnu11", "-O2", "-ffunction-sections", "-fdata-sections",
+                "-Wno-attributes", "-Wno-pointer-to-int-cast", "-Wno-int-to-pointer-cast",
+                *defines, "-I", str(SRC), str(program), "-Wl,--gc-sections",
+                "-Wl,--defsym=__pool_a_end=__pool_a+65536", "-o", str(binary),
+            ], capture_output=True, text=True)
+            if build.returncode:
+                raise AssertionError(build.stdout + build.stderr)
+            cls.binaries[name] = binary
 
     def run_case(self, name):
-        result = subprocess.run([str(self.binary), name], capture_output=True, text=True, timeout=15)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for platform, binary in self.binaries.items():
+            with self.subTest(platform=platform):
+                result = subprocess.run([str(binary), name], capture_output=True,
+                                        text=True, timeout=15)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_surround_edge_is_visible_with_all_corners_outside(self):
         self.run_case("surround")
@@ -327,6 +412,12 @@ class PlanetHorizonTests(unittest.TestCase):
 
     def test_integer_rounding_does_not_shorten_the_horizon(self):
         self.run_case("rounding")
+
+    def test_horizon_cuts_keep_exact_points_without_generic_division(self):
+        self.run_case("exact_cuts")
+
+    def test_all_300_views_keep_exact_ordered_geometry(self):
+        self.run_case("exact_geometry")
 
 
 if __name__ == "__main__":

@@ -181,10 +181,14 @@ int fog_of(int z)
 
 /* ---- clipping ---- */
 
-/* (n << 12) / d exactly, for 0 <= n <= d < 2^20 (where a plane cuts an edge): from the
-   reciprocal table, then put right (a division is a slow BIOS call) */
-HOT8 static u32 cut12(u32 n, u32 d)
+/* (n << 12) / d exactly, for 0 <= n <= d < 2^19 and d != 0. The callers scale
+   signed plane distances until their absolute sum fits this range. */
+HOT8 u32 r_cut12(u32 n, u32 d)
 {
+#ifdef PS1
+    return (n << 12) / d;                     /* native hardware division; no reciprocal search */
+#else
+    /* The GBA has a slow BIOS divide: table estimate, then exact correction. */
     int e = 0;
     u32 m = d;
     if (m >= 1 << 16) m >>= 4, e += 4;
@@ -197,9 +201,10 @@ HOT8 static u32 cut12(u32 n, u32 d)
     while (q * d > n) q--;
     while ((q + 1) * d <= n) q++;
     return q;
+#endif
 }
 /* (na << 12) / (na - nb) for na, nb of opposite signs */
-#define CUT(na, nb) (s32)cut12((na) < 0 ? -(na) : (na), (na) < (nb) ? (nb) - (na) : (na) - (nb))
+#define CUT(na, nb) (s32)r_cut12((na) < 0 ? -(na) : (na), (na) < (nb) ? (nb) - (na) : (na) - (nb))
 
 /* signed distance of v from clip plane k: 0 near, 1 right, 2 left, 3 top, 4 bottom */
 #define PLANE(v, k) ((k) == 0 ? (v)->z - NEAR : (k) == 1 ? (v)->z * 121 - (v)->x * fl : \

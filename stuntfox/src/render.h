@@ -33,6 +33,8 @@ V3 r_cam_far(V3 world, int shift);/* same, with the offset scaled down by 2^shif
    for surfaces things stand on); bg: draw before everything else, in submission order (sky,
    ground, lots) */
 void r_poly(const V3 *v, int n, int color, int key, int bg);
+/* Exact clipping fraction (n << 12) / d, for 0 <= n <= d < 2^19 and d != 0. */
+u32 r_cut12(u32 n, u32 d);
 #ifdef MERGE
 /* a convex polygon of up to 26 vertices (a planet's limb); background only, no sort key. Its corners come with their sides
    (r_ocode: bit 0 the near plane, 1 .. 4 the view's right, left, top and bottom; fl: the projection's scale), in buffers of
