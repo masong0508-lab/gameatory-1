@@ -18,7 +18,7 @@ void sg_tick(Ship *s, u16 keys, u16 hit);
 int sg_select(Ship *s);            /* SELECT held while flying: 1 if the space game took it (docking) */
 void sg_landed(Ship *s);           /* the Arwing came to rest on the station's deck */
 void sg_draw(const Ship *s);       /* 3D: pirates, shots, pods, medals, gates, the hangar's crew */
-void sg_hud(const Ship *s);        /* 2D, over the finished picture */
+int sg_hud(const Ship *s);         /* 2D, over the finished picture; 1 if it drew the docking hint */
 void sg_paint(void);               /* sets model_hull and model_body for the Arwing */
 V3 sg_pad(void);                   /* where the Arwing stands in the hangar (units) */
 void sg_dock_now(Ship *s);         /* put it in the hangar, on the pad */

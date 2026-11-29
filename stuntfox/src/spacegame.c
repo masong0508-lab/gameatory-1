@@ -2000,10 +2000,10 @@ static void menu_draw(void)
         d_text(x, y0 + 64, "A CHANGES IT", HELP);
 }
 
-void sg_hud(const Ship *s)
+int sg_hud(const Ship *s)
 {
 #ifdef NOHUD
-    return;
+    return 0;
 #endif
     char b[48], *p;
     banner_draw(1);
@@ -2012,10 +2012,10 @@ void sg_hud(const Ship *s)
             opt_draw();
         else
             opt_hud(1), menu_draw();               /* (opt_hud: Payback's sprites back, off the page) */
-        return;
+        return 0;
     }
     if (sg_state == SG_DOCKING || sg_state == SG_DEAD)
-        return;
+        return 0;
     /* shield, credits, missiles: top left, beside Payback's weapon icon, left of its hearts */
     d_text(16, 20, "SHIELD", INK);
     bar(54, 22, 40, shield, shield_max, shield * 4 < shield_max ? COLOR(M_STUNT, 3, 0) : COLOR(M_GRASS, 3, 0));
@@ -2082,6 +2082,7 @@ void sg_hud(const Ship *s)
         brackets(x, y, r, HI);
     }
     /* the job */
+    int docking = 0;
     p = b;
     *p = 0;
     switch (job) {
@@ -2122,6 +2123,7 @@ void sg_hud(const Ship *s)
             break;
         if (s->b.pos.y >> FX > SPACE_LO) {
             d_cat(p, "HOLD SELECT NEAR STATION");
+            docking = 1;
             if (!near_cam(station_pos, 12000))
                 marker(station_pos, INK);
         }
@@ -2132,8 +2134,10 @@ void sg_hud(const Ship *s)
         while (b[n]) n++;
         d_fill(0, 115, n * TEXT_W + 8, 11, PANEL);
         d_text(4, 117, b, HI);
-    }
+    } else
+        docking = 0;
     sgx_boss_bar();
+    return docking;
 }
 
 /* ---- stage 2: for sgx.c, the station's walker, the shops and the missions (spacegame.h, sgint.h) ---- */

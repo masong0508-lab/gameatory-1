@@ -370,6 +370,7 @@ static s32 clamp(s32 v, s32 lo, s32 hi) { return v < lo ? lo : v > hi ? hi : v; 
 #define TICK_STATE (*(volatile u8 *)0x02002674)    /* 2: idle, else typing a line out */
 #define TICK_WAITING (*(volatile s32 *)0x02002684) /* lines queued behind that one */
 enum { H_FOOT, H_CAR, H_ARWING, H_CLIMB, H_SPACE, H_CAMERA, H_N };
+enum { TOLD_SWIM_FIRST = 1 << 6, TOLD_SWIM_FAR = 1 << 7 };
 static const char *const hint_text[H_N] = {
     "Hold SELECT to call your Arwing.",
     "Stunt car: A gas, B brake, A+B slides, R boost.",
@@ -1743,8 +1744,8 @@ static void swim_in(u8 *me, V3 p)
     swim_head = entity_heading(me);
     swim_t = 0;
     swim_hold(me);
-    if (!(told & 16)) {
-        told |= 16;
+    if (!(told & TOLD_SWIM_FIRST)) {
+        told |= TOLD_SWIM_FIRST;
         swim_hint = 240;                               /* 2 s (on screen, not on Payback's ticker) */
         swim_msg = 0;
     }
@@ -4110,15 +4111,19 @@ int sf_draw(int view)
         d_text(point_x, 69, "PHONE", point_c);
     if (paused || done)
         ;                                              /* (off Payback's menu) */
-    else if (mode == FLY)
-        sg_hud(&ship);
-    else
+    else if (mode == FLY) {
+        if (sg_hud(&ship)) {
+            told |= 1 << H_SPACE;
+            if (hint_now == H_SPACE)
+                hint_now = -1;
+        }
+    } else
         sg_banner();
     if (!(mode == FLY && sg_state == SG_DOCKED))
         opt_hud(paused || done);                       /* (it gives Payback's sprites back first) */
     radio_hud(mode == DRIVE && !paused && !done, ticks, PB_BTN[B_START]);
-    if (swimming && swim_far && !swim_hint && !(told & 32) && mode == FOOT) {
-        told |= 32;                                    /* (once: the arrow says it from then on) */
+    if (swimming && swim_far && !swim_hint && !(told & TOLD_SWIM_FAR) && mode == FOOT) {
+        told |= TOLD_SWIM_FAR;                          /* (once: the arrow says it from then on) */
         swim_hint = 360;
         swim_msg = 1;
     }
