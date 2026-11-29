@@ -6,6 +6,7 @@ import tempfile
 import unittest
 
 BUILDER = pathlib.Path(__file__).resolve().parents[1] / 'stage7/integration/tools7/mkdisc2.py'
+VERIFIER = pathlib.Path(__file__).resolve().parents[1] / 'stage5/discpack/verify_disc.py'
 SECTOR = 2352
 
 
@@ -74,6 +75,35 @@ class DiscMode2ECC(unittest.TestCase):
                 with self.subTest(region=region, lba=lba):
                     self.assertTrue(check_parity(sec, 86, 24, 2, 86, 0x81c))
                     self.assertTrue(check_parity(sec, 52, 43, 86, 88, 0x8c8))
+
+
+class DiscVerifierECC(unittest.TestCase):
+    def test_valid_xa_disc_and_independent_damage_checks(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            iso = bytearray(18 * 2048)
+            iso[16 * 2048:16 * 2048 + 7] = b'\x01CD001\x01'
+            iso[16 * 2048 + 40:16 * 2048 + 72] = b'PARITY TEST'.ljust(32)
+            (root / 'test.iso').write_bytes(iso)
+            for region in 'UEJ':
+                out = root / region
+                subprocess.run([sys.executable, str(BUILDER), '--iso', str(root / 'test.iso'),
+                                '--out', str(out), '--region', region], check=True, capture_output=True)
+                binary = out.with_suffix('.bin')
+                original = binary.read_bytes()
+                # An MSF header change must still fail its address check even
+                # though XA parity treats those four bytes as zero.
+                for label, offset in [('valid', None), ('header', 12), ('payload', 24),
+                                      ('P parity', 0x81c), ('Q parity', 0x8c8)]:
+                    data = bytearray(original)
+                    if offset is not None:
+                        data[17 * SECTOR + offset] ^= 1
+                    binary.write_bytes(data)
+                    run = subprocess.run([sys.executable, str(VERIFIER), str(out.with_suffix('.cue'))],
+                                         capture_output=True, text=True)
+                    with self.subTest(region=region, damage=label):
+                        self.assertEqual(run.returncode, 0 if offset is None else 1,
+                                         run.stdout + run.stderr)
 
 
 if __name__ == '__main__':

@@ -41,6 +41,9 @@ def check_sector(sec, lba, expect_mode2form):
 # independent ECC: Reed-Solomon (26,24)/(45,43) syndromes; ECMA-130 defines P/Q parity so that for each codeword
 # the two syndromes  S0 = XOR c_i  and  S1 = XOR(c_i * alpha^(n-1-i))  are both zero (c includes the 2 parity bytes).
 def ecc_ok(sec):
+    # XA Mode 2 Form 1 treats the address/mode bytes as zero for P and Q.
+    # check_sector validates the stored MSF/mode independently above.
+    sec = sec[:12] + bytes(4) + sec[16:]
     def run(major, minor, mult, inc, par, n):
         size = major * minor
         for mj in range(major):
