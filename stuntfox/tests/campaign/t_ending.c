@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "../../src/campaign.c"
+#include "../../src/station.h"
 
 PbMock pbm;
 S2Frame s2f;
@@ -13,7 +14,7 @@ u8 cpm_rampage, cpm_was_rampage;
 s16 cpm_sub, cpm_map, cpm_trophies[6];
 s32 cpm_num_last = -1;
 static int docks, rooms, armed, paid, checks, has_station = 1, text_count, entered_on;
-static int device_mode;
+static int device_mode, fill_count;
 static u8 native_eeprom[8192];
 static SgProgress ship_progress;
 static char drawn[24][64];
@@ -70,7 +71,7 @@ void d_text(int x, int y, const char *text, int color)
     if (text_count < 24)
         snprintf(drawn[text_count++], 64, "%s", text);
 }
-void d_fill(int x, int y, int w, int h, int color) {}
+void d_fill(int x, int y, int w, int h, int color) { fill_count++; }
 void d_rect(int x, int y, int w, int h, int color) {}
 void d_hline(int x0, int x1, int y, int color) {}
 char *d_num(char *p, int n) { return p + sprintf(p, "%d", n); }
@@ -147,8 +148,46 @@ static int progress_kept(void)
            && cp_prog.contracts[0] == 2 && cp_prog.spare[CP_SPARE_EVA] == 5;
 }
 
-int main(void)
+static void room_hud(void) { text_count = fill_count = 0; st_hud(); }
+
+static int station_hud_checks(void)
 {
+    fixture(0);
+    memset(&stw, 0, sizeof stw);
+    stw.room = R_HUB;
+    stw.near = U_TALK << 5 | 1;
+    s2f.docked = 1;
+    room_hud();
+    CHECK(seen("ROOM LABEL") && seen("ROOM TITLE") && seen("A: TALK TO CREW"));
+    s2f.paused = 1;
+    room_hud(); CHECK(text_count == 0 && fill_count == 0);
+    s2f.paused = 0;
+    room_hud(); CHECK(seen("ROOM LABEL") && seen("A: TALK TO CREW"));
+
+    cp_open_at(3);                 /* the actual campaign's Show Code page */
+    CHECK(cp_quick_open());
+    room_hud(); CHECK(text_count == 0 && fill_count == 0);
+    cp_dock_keys(KEY_B, KEY_B, 1); /* back to Main still owns the HUD */
+    CHECK(cp_quick_open());
+    room_hud(); CHECK(text_count == 0 && fill_count == 0);
+    s2f.paused = 1;
+    room_hud(); CHECK(text_count == 0 && fill_count == 0);
+    s2f.paused = 0;
+    room_hud(); CHECK(text_count == 0 && fill_count == 0);
+    cp_dock_keys(KEY_B, KEY_B, 1);
+    CHECK(!cp_quick_open());
+    room_hud();
+    CHECK(seen("ROOM LABEL") && seen("ROOM TITLE") && seen("A: TALK TO CREW"));
+    stw.near = 0;
+    room_hud(); CHECK(seen("ROOM LABEL") && seen("L: MENU   B: BACK   R: RUN"));
+    printf("%d station HUD checks passed\n", checks);
+    return 0;
+}
+
+int main(int argc, char **argv)
+{
+    if (argc == 2 && !strcmp(argv[1], "station_hud"))
+        return station_hud_checks();
     fixture(1);
     CHECK(armed == 3 && cp_ending() == CP_END_NONE);
     cp_set(CP_FLAG_FINALE, 1);          /* the final mission's SET, before FINISH */
@@ -258,11 +297,31 @@ int main(void)
     /* The station's SAVE...: the note says how the save went once it has (the header's word), and the B that closes the
        menu is the menu's own (the station would otherwise change room on it). */
     for (int i = 0; i < 400 && sw.busy; i++) cp_tick();
+    CHECK(!cp_quick_open());
     cp_open_at(2); card();
+    CHECK(cp_quick_open());
     CHECK(sw.busy && C.sv == 1 && seen("SAVING...") && seen("SAVING"));
     for (int i = 0; i < 400 && sw.busy; i++) cp_tick();
     card(); CHECK(C.sv == 2 && seen("SAVED") && !seen("SAVING...") && !strcmp(msg, "SAVED"));
     CHECK(cp_dock_keys(KEY_B, KEY_B, 1) && !C.q);
+    CHECK(!cp_quick_open());
+
+    /* All quick-menu pages own the room's HUD until the actual close, not
+       just the main menu. Back from a child page keeps the overlay active. */
+    cp_open_at(3);
+    CHECK(cp_quick_open() && C.q == Q_CODE);
+    cp_dock_keys(KEY_B, KEY_B, 1);
+    CHECK(cp_quick_open() && C.q == Q_MAIN);
+    cp_dock_keys(KEY_B, KEY_B, 1);
+    CHECK(!cp_quick_open());
+    cp_open_at(1);
+    CHECK(cp_quick_open() && C.q == Q_MAIN);
+    cp_dock_keys(KEY_A, KEY_A, 1);
+    CHECK(cp_quick_open() && C.q == Q_TRAVEL);
+    cp_dock_keys(KEY_B, KEY_B, 1);
+    CHECK(cp_quick_open() && C.q == Q_MAIN);
+    cp_dock_keys(KEY_B, KEY_B, 1);
+    CHECK(!cp_quick_open());
 
     /* The station writes to a stopped campaign's image (a talk heard, the flag
        it raises) and nothing seals it again. CONTINUE must go on with that

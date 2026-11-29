@@ -4,6 +4,7 @@
 #include "render.h"
 #include "palette.h"
 #include "loops.h"
+#include "tree_lod.h"
 #ifndef MERGE
 #define pl_cover 0
 #define pl_on 0
@@ -12,6 +13,7 @@
 #ifdef MERGE
 #include "tex.h"
 #include "planet.h"
+#include "settings.h"
 static TexFloor ground = {65536, 65536, 0};      /* (the tiles: this map's, world_draw) */
 /* Payback's own colour for a tile seen from afar (light 0..3), as a raw palette index */
 static int tile_color(int id, int l, int fallback)
@@ -409,8 +411,6 @@ static inline int in_the_way(V3 p, s32 halfw)
 #else
 #define in_the_way(p, halfw) ((p).z < 64)
 #endif
-#define TREE_NEAR 2600            /* trees nearer than this get all their pieces, nearer than TREE_MID most */
-#define TREE_MID 4200
 #ifdef MERGE
 #define DASH_FAR 6000              /* centre line dashes nearer than this */
 #define ZEBRA_FAR 3500             /* zebra crossings nearer than this */
@@ -580,7 +580,7 @@ static void draw_prop(const Tree *t)
 
 /* a park tree, drawn as a cut-out facing the camera: trunk, crown and a lit side; one of Payback's
    is as wide as the circle Payback stops people and cars at */
-static void draw_tree(const Tree *t)
+static void draw_tree(const Tree *t, int cap)
 {
 #ifdef MERGE
     if (t->kind >= 6) {
@@ -604,9 +604,10 @@ static void draw_tree(const Tree *t)
     if (r < t->r << 2)
         r = t->r << 2;
     int tz = p.z;
-    /* detail by distance: all of it near, the old two-piece shape far (the same shapes' cost per frame as
-       before: a few near trees, many far ones) */
-    int near = tz < TREE_NEAR, mid = tz < TREE_MID;
+    /* The original distance tiers, optionally capped by Game options.
+       Visibility, reach, furniture, fences and collision stay as before. */
+    int detail = tree_detail_lod(tz, cap);
+    int near = detail == SF_TREE_NORMAL, mid = detail != SF_TREE_SIMPLE;
     /* pieces are submitted last-drawn first (same depth key: the last submitted is drawn first) */
     if (t->kind) {
         /* a fir: three tiers of triangles, each with its left half lit, on a trunk */
@@ -865,6 +866,11 @@ void world_draw(void)
     }
     if (!view)
         return;
+#ifdef MERGE
+    int tree_detail = opt_tree_detail(); /* decode once, outside the object loop */
+#else
+    int tree_detail = SF_TREE_NORMAL;
+#endif
     int x0, x1, z0, z1;
     sector_range(cam.pos.x, view + slack, &x0, &x1);
     sector_range(cam.pos.z, view + slack, &z0, &z1);
@@ -895,7 +901,7 @@ void world_draw(void)
                     if (first_visit(SEEN_LINE + i)) draw_line(&world.line[i]);
                     break;
                 case 5:
-                    if (first_visit(SEEN_TREE + i)) draw_tree(&world.tree[i]);
+                    if (first_visit(SEEN_TREE + i)) draw_tree(&world.tree[i], tree_detail);
                     break;
                 }
             }
