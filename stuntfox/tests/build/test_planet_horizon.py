@@ -18,9 +18,16 @@ HARNESS = r'''
 #define MERGE
 #include "render.c"
 static unsigned generic_divisions;
+static unsigned trig_lookups;
 static s32 counted_planet_div(s32 a, s32 b);
+static s32 counted_planet_sin(s32 a) { trig_lookups++; return fsin(a); }
+static s32 counted_planet_cos(s32 a) { trig_lookups++; return fcos(a); }
 #define fdiv counted_planet_div
+#define fsin counted_planet_sin
+#define fcos counted_planet_cos
 #include "planet.c"
+#undef fcos
+#undef fsin
 #undef fdiv
 #include "fx.c"
 
@@ -35,27 +42,59 @@ static s32 counted_planet_div(s32 a, s32 b)
 u8 __pool_a[65536];
 const u32 rtab[2048] = { RTAB };
 const s16 sin_table[4096] = { SINTAB };
-const u8 pl_col[11][9][8] = {[0] = {
-    {5,10,15}, {5,10,15}, {5,10,15},
-    {5,10,15}, {5,10,15}, {5,10,15},
-    {5,10,15}, {5,10,15}, {5,10,15}
-}};
+const u8 pl_col[11][9][8] = {
+    [0] = {
+        {5,10,15,20,25}, {5,10,15,20,25}, {5,10,15,20,25},
+        {5,10,15,20,25}, {5,10,15,20,25}, {5,10,15,20,25},
+        {5,10,15,20,25}, {5,10,15,20,25}, {5,10,15,20,25}
+    },
+    [1] = {{5,11,16}, {5,10,15}, {5,12,17}},
+    [2] = {{5,10,15}},
+    [3] = {[0 ... 8] = {5,10,15}},
+    [4] = {[0 ... 8] = {5,10,15}}
+};
 const u8 pl_sur[11][25] = {[0] = {[11] = 1}};
 const s8 pl_jit[11][72] = {{0}};
-const u16 pl_sb[11][4][65] = {[0] = {[3] = {[1] = 1}}};
-const u8 pl_rect[][4] = {{6, 0, 0x18, 2}};
+const u16 pl_sb[11][4][65] = {
+    [0] = {
+        [1] = {[0 ... 36] = 5, [37 ... 64] = 6},
+        [2] = {[0 ... 36] = 6, [37 ... 64] = 7},
+        [3] = {0, 1}
+    },
+    [1] = {[3] = {1, 4}},
+    [2] = {[3] = {4, 5}},
+    [3] = {[3] = {7, 8}},
+    [4] = {[3] = {8, 10}}
+};
+const u8 pl_rect[][4] = {
+    {6, 0, 0x18, 2},
+    {2, 1, 0x26, 1},
+    {4, 1, 0x23, 2},
+    {4, 4, 0x23, 2},
+    {6, 3, 0x11, 2},
+    {8, 8, 0x22, 3},
+    {4, 4, 0x11, 4},
+    {4, 5, 0x12, 2},
+    {3, 6, 0x11, 1},
+    {4, 6, 0x11, 2}
+};
 static const s16 sun[3] = {0, 0, 1};
 static uint64_t geometry_hash = UINT64_C(1469598103934665603);
 static void capture_geometry(void);
 
-static void draw(const Ctx *c)
+static void draw_map(const Ctx *c, int map)
 {
     pool_at = __pool_a;
     npoly = nbg = 0;
     focal = 136;
-    map_now = 0;
+    map_now = map;
     patch(c);
     capture_geometry();
+}
+
+static void draw(const Ctx *c)
+{
+    draw_map(c, 0);
 }
 
 static const Poly *polygon(int i)
@@ -135,6 +174,93 @@ static int edge_surround(void)
     return 0;
 }
 
+static int merged_seam(void)
+{
+    /* The long western rectangle shares x = 65536 with two eastern
+       neighbors. The samples lie between the old projected chord and
+       the midpoint of its curved edge. */
+    Ctx c = {{16384,0,0}, {0,0,16384}, {0,16384,0},
+             35000, 819, 14000000, 115000, 49536, 65536, 10000000, sun};
+    draw_map(&c, 1);
+    int holes = 0;
+    for (int x = 2812; x < 2904; x += 8) {
+        int covered = 0;
+        for (int i = 0; i < nbg; i++) {
+            const Poly *p = polygon(i);
+            if ((p->color == 10 || p->color == 15) && pixel_covered(p, x, 1279))
+                covered = 1;
+        }
+        holes += !covered;
+    }
+    if (holes) {
+        fprintf(stderr, "uncovered seam sample points: %d of 12\n", holes);
+        return 1;
+    }
+    /* All three original rectangles use haze row 1. Their individual
+       cells would select different rows if they were shaded separately. */
+    for (int i = 0; i < nbg; i++) {
+        int color = polygon(i)->color;
+        if (color != 5 && color != 10 && color != 15) {
+            fprintf(stderr, "map cell changed its original rectangle's haze color: %d\n", color);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int horizon_transition(void)
+{
+    /* The near child ends at z = 98304. The farther child crosses the
+       horizon and must use the same camera-space vertices on that edge. */
+    const Ctx c = {{16384,0,0}, {0,-14189,8192}, {0,8192,14189},
+                   22000, 819, 12278016, 105138, 63520, 64, 4247721, sun};
+    draw_map(&c, 3);
+    for (int i = 0; i < nbg; i++) {
+        const Poly *p = polygon(i);
+        if (p->color == 15 && pixel_covered(p, 2088, 920))
+            return 0;
+    }
+    fprintf(stderr, "pixel center (2088, 920) fell between the clipped and unclipped children\n");
+    return 1;
+}
+
+static int shared_edge(const Poly *p, const Poly *q)
+{
+    for (int i = 0; i < p->n; i++) {
+        int j = (i + 1) % p->n;
+        if (p->xy[2*i] == p->xy[2*j] && p->xy[2*i+1] == p->xy[2*j+1])
+            continue;
+        for (int k = 0; k < q->n; k++) {
+            int l = (k + 1) % q->n;
+            if (p->xy[2*i] == q->xy[2*l] && p->xy[2*i+1] == q->xy[2*l+1] &&
+                p->xy[2*j] == q->xy[2*k] && p->xy[2*j+1] == q->xy[2*k+1])
+                return 1;
+        }
+    }
+    return 0;
+}
+
+static int shared_horizon_cut(void)
+{
+    /* Two differently colored cells straddle the horizon and share an
+       edge at x = 65536. That edge must end at one projected intersection. */
+    const Ctx c = {{16384,0,0}, {0,-14189,8192}, {0,8192,14189},
+                   22000, 819, 12278016, 105138, 57000, 2600, 4247721, sun};
+    draw_map(&c, 4);
+    for (int i = 0; i < nbg; i++) {
+        const Poly *p = polygon(i);
+        if (p->color != 10 || !area(p))
+            continue;
+        for (int j = 0; j < nbg; j++) {
+            const Poly *q = polygon(j);
+            if (q->color == 15 && area(q) && shared_edge(p, q))
+                return 0;
+        }
+    }
+    fprintf(stderr, "adjacent horizon-clipped cells emitted different edges\n");
+    return 1;
+}
+
 static int edge_map(void)
 {
     /* The map rectangle [98304,114688] x [0,131072] intersects the horizon
@@ -198,12 +324,12 @@ static int outside(void)
 
 static int interior(void)
 {
-    /* Hand-derived flat-ground projection. The map rectangle is wholly
-       inside the horizon and view; its existing fast path stays exact. */
-    const s16 expected[] = {1784,2368, 2056,2368, 2056,192, 1784,192};
+    /* Hand-derived flat-ground projection of one 16-cell map rectangle.
+       It is wholly inside the horizon and view. */
+    const s16 expected[] = {1784,1416, 2056,1416, 2056,1144, 1784,1144};
     Ctx c = {{16384,0,0}, {0,0,16384}, {0,16384,0},
-             131072, 0, 87890625, 281250, 106496, 65536, 150994944, sun};
-    draw(&c);
+             131072, 0, 87890625, 281250, 106496, 57344, 150994944, sun};
+    draw_map(&c, 2);
     int found = 0;
     for (int i = 0; i < nbg; i++) {
         const Poly *p = polygon(i);
@@ -221,12 +347,12 @@ static int interior(void)
     return 0;
 }
 
-static int budget(void)
+static int budget(int alt_count)
 {
-    /* Nine source footprints (eight surround tiles plus one map rectangle),
-       each bounded by 24 horizon edges and four footprint edges. A clipped
-       triangle needs at most eight projected vertices after the five view
-       planes. Neither the horizon fan nor its scratch may grow with view. */
+    /* Up to sixteen footprints (eight surround tiles and eight cells of the
+       map rectangle), each bounded by 24 horizon edges and four footprint
+       edges. View clipping can add at most five vertices to a triangle or
+       quad. Check practical geometry and scratch bounds across the views. */
     const int positions[] = {0, 32768, 65536, 98304, 131071};
     const int alts[] = {10000, 14000, 22000, 60000};
     const int radii[] = {3350, 2999, 3504, 5712};
@@ -237,7 +363,7 @@ static int budget(void)
         {{0,5604,15396}, {0,-15396,5604}, {-16384,0,0}}
     };
     int cases = 0, total = 0, peak = 0, bytes = 0;
-    for (int a = 0; a < 4; a++)
+    for (int a = 0; a < alt_count; a++)
         for (int x = 0; x < 5; x++)
             for (int z = 0; z < 5; z++)
                 for (int view = 0; view < 3; view++) {
@@ -325,13 +451,46 @@ static int exact_cuts(void)
     return 0;
 }
 
+static int consecutive_footprints(void)
+{
+    const Ctx c = {{16384,0,0}, {0,0,16384}, {0,16384,0},
+                   100000, 819, 11356900, 100500, 65536, 65536, 87890625, sun};
+    Horizon h = {.radius = 3400};
+    const Ground2 outside[4] = {{4500,2100}, {4600,2100}, {4600,2700}, {4500,2700}};
+    const Ground2 west[4] = {{-4500,-2100}, {1250,-2100}, {1250,2700}, {-4500,2700}};
+    const Ground2 east[4] = {{-1250,-2550}, {4600,-2550}, {4600,2000}, {-1250,2000}};
+    pool_at = __pool_a;
+    npoly = nbg = 0;
+    focal = 136;
+    trig_lookups = 0;
+    horizon_quad(&c, &h, outside, 0x105, 0);
+    if (trig_lookups || nbg) {
+        fprintf(stderr, "a rejected footprint used horizon geometry\n");
+        return 1;
+    }
+    horizon_quad(&c, &h, west, 0x10a, 0);
+    horizon_quad(&c, &h, east, 0x10f, 0);
+    capture_geometry();
+    /* Ordered output of both visible footprints from the uncached renderer. */
+    if (geometry_hash != UINT64_C(0xf7031e2d566a900a)) {
+        fprintf(stderr, "consecutive horizon footprint geometry: %016llx (%d polygons, %u trig lookups)\n",
+                (unsigned long long)geometry_hash, nbg, trig_lookups);
+        return 1;
+    }
+    if (trig_lookups != 48) {
+        fprintf(stderr, "shared horizon needed %u trig lookups instead of 48\n", trig_lookups);
+        return 1;
+    }
+    return 0;
+}
+
 static int exact_geometry(void)
 {
-    if (budget()) return 1;
-    /* Ordered colours, vertex counts and every projected coordinate of the
-       existing 300-view fixture, recorded before the quotient refactor. */
-    if (geometry_hash != UINT64_C(0xdbff4d8b35e72056)) {
-        fprintf(stderr, "300-view horizon geometry changed: %016llx\n",
+    if (budget(2)) return 1;
+    /* Ordered colours, vertex counts and all projected coordinates below
+       the threshold for subdividing map rectangles. */
+    if (geometry_hash != UINT64_C(0xa0f2046d7775c59b)) {
+        fprintf(stderr, "150-view low-altitude horizon geometry changed: %016llx\n",
                 (unsigned long long)geometry_hash);
         return 1;
     }
@@ -342,14 +501,18 @@ int main(int argc, char **argv)
 {
     if (argc != 2) return 2;
     if (!strcmp(argv[1], "surround")) return edge_surround();
+    if (!strcmp(argv[1], "merged_seam")) return merged_seam();
+    if (!strcmp(argv[1], "horizon_transition")) return horizon_transition();
+    if (!strcmp(argv[1], "shared_horizon_cut")) return shared_horizon_cut();
     if (!strcmp(argv[1], "map")) return edge_map();
     if (!strcmp(argv[1], "map_far")) return edge_map_far();
     if (!strcmp(argv[1], "enclosing")) return enclosing();
     if (!strcmp(argv[1], "outside")) return outside();
     if (!strcmp(argv[1], "interior")) return interior();
-    if (!strcmp(argv[1], "budget")) return budget();
+    if (!strcmp(argv[1], "budget")) return budget(4);
     if (!strcmp(argv[1], "rounding")) return rounding();
     if (!strcmp(argv[1], "exact_cuts")) return exact_cuts();
+    if (!strcmp(argv[1], "consecutive_footprints")) return consecutive_footprints();
     if (!strcmp(argv[1], "exact_geometry")) return exact_geometry();
     return 2;
 }
@@ -370,7 +533,7 @@ class PlanetHorizonTests(unittest.TestCase):
         sine = ",".join(str(round(16384 * math.sin(2 * math.pi * i / 4096))) for i in range(4096))
         program.write_text(HARNESS.replace("RTAB", reciprocal).replace("SINTAB", sine))
         cls.binaries = {}
-        for name, defines in (("reciprocal", []), ("ps1_division", ["-DPS1"])):
+        for name, defines in (("gba_reciprocal", []), ("ps1_division", ["-DPS1"])):
             binary = work / ("planet_horizon_" + name)
             build = subprocess.run([
                 compiler, "-std=gnu11", "-O2", "-ffunction-sections", "-fdata-sections",
@@ -391,6 +554,15 @@ class PlanetHorizonTests(unittest.TestCase):
 
     def test_surround_edge_is_visible_with_all_corners_outside(self):
         self.run_case("surround")
+
+    def test_curved_merged_rectangles_cover_their_shared_border(self):
+        self.run_case("merged_seam")
+
+    def test_horizon_clipped_child_shares_its_edge_with_an_unclipped_child(self):
+        self.run_case("horizon_transition")
+
+    def test_horizon_clipped_neighbors_share_their_projected_intersection(self):
+        self.run_case("shared_horizon_cut")
 
     def test_merged_map_edge_is_visible_with_all_corners_outside(self):
         self.run_case("map")
@@ -416,7 +588,10 @@ class PlanetHorizonTests(unittest.TestCase):
     def test_horizon_cuts_keep_exact_points_without_generic_division(self):
         self.run_case("exact_cuts")
 
-    def test_all_300_views_keep_exact_ordered_geometry(self):
+    def test_consecutive_footprints_keep_exact_geometry_and_reuse_the_horizon(self):
+        self.run_case("consecutive_footprints")
+
+    def test_all_low_altitude_views_keep_exact_ordered_geometry(self):
         self.run_case("exact_geometry")
 
 

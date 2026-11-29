@@ -212,7 +212,47 @@ static int row(const Ctx *c, s32 X, s32 Z, s32 q)
    tile's edges and cannot fold a narrow visible strip back over itself. */
 typedef struct { s16 x, z; } Ground2;
 #define GROUND_N 32                              /* 24 horizon corners + at most four footprint cuts */
-typedef struct { Ground2 p[2][GROUND_N]; s32 radius; } Horizon;
+typedef struct {
+    Ground2 p[2][GROUND_N], ring[NRING];
+    s32 radius;
+    int ready;
+} Horizon;
+
+/* The map's own ground is drawn on a lattice of 8-cell steps (17 lines each way). The sag is a sum of a part of x
+   and a part of z, and the rest is linear, so a lattice point's camera-space place is the sum of two vectors, one
+   per column and one per row: found once per line, a point costs three adds. Beyond the horizon
+   (qm), the whole footprint needs clipping instead of the corner-only lattice path. */
+typedef struct {
+    const Ctx *c;
+    Horizon *h;
+    s16 pc[17][3], pr[17][3];      /* a column's and a row's vector (the row's holds the height as well) */
+    s16 ar[17], al[17], br[17], bl[17];   /* the view's right and left sides' distance (/ 256) of a column's and a row's vector: a point's is their sum */
+    s16 at[9], ab[9], bt[9], bb[9]; /* high-altitude top/bottom margins for the 16-cell lines */
+    u16 qx[17], qz[17];            /* the squared distance's parts, in units / 32 squared / 512 */
+    s32 qm, t1;                    /* qmax / 512; the patch's reach (c->t1) / 512 */
+    u32 ux, uz;                    /* the columns' and rows' lines that are worked out (a square within reach needs its three) */
+} Lat;
+
+static inline void lattice_v(const Lat *L, V3 *o, int i, int j)
+{
+    o->x = L->pc[i][0] + L->pr[j][0];
+    o->y = L->pc[i][1] + L->pr[j][1];
+    o->z = L->pc[i][2] + L->pr[j][2];
+}
+
+static void horizon_v(const Ctx *c, const Lat *L, V3 *o, Ground2 p)
+{
+    if (L) {
+        /* Original 16-cell corners use the same rounded column and row
+           vectors as the adjacent cells that do not reach the horizon. */
+        int x = p.x - (-c->cx >> 5), z = p.z - (-c->cz >> 5);
+        if (!((x | z) & 511)) {
+            lattice_v(L, o, x >> 8, z >> 8);
+            return;
+        }
+    }
+    groundv(c, o, p.x * 32, p.z * 32, p.x * p.x + p.z * p.z, 0);
+}
 
 static s32 ground_side(Ground2 p, Ground2 a, Ground2 b)
 {
@@ -229,7 +269,7 @@ static Ground2 ground_cut(Ground2 a, Ground2 b, s32 da, s32 db)
     return p;
 }
 
-static void horizon_quad(const Ctx *c, Horizon *h, const Ground2 *q, int color)
+static void horizon_quad(const Ctx *c, Horizon *h, const Ground2 *q, int color, const Lat *L)
 {
     s32 x0 = q[0].x, x1 = x0, z0 = q[0].z, z1 = z0;
     for (int i = 1; i < 4; i++) {
@@ -241,27 +281,37 @@ static void horizon_quad(const Ctx *c, Horizon *h, const Ground2 *q, int color)
     s32 dx = x0 > 0 ? x0 : x1 < 0 ? -x1 : 0, dz = z0 > 0 ? z0 : z1 < 0 ? -z1 : 0;
     if (dx * dx + dz * dz > h->radius * h->radius)
         return;                                  /* a lower bound for the whole footprint, not its corners */
-    Ground2 *in = h->p[0], *out = h->p[1];
-    for (int i = 0; i < NRING; i++) {
-        int a = i * (ANG_TURN / NRING);
-        in[i] = (Ground2){(h->radius * fcos(a)) >> 14, (h->radius * fsin(a)) >> 14};
+    if (!h->ready) {
+        for (int i = 0; i < NRING; i++) {
+            int a = i * (ANG_TURN / NRING);
+            h->ring[i] = (Ground2){(h->radius * fcos(a)) >> 14, (h->radius * fsin(a)) >> 14};
+        }
+        h->ready = 1;
     }
-    int n = NRING;
-    for (int k = 0; k < 4 && n >= 3; k++) {
-        Ground2 a = q[k], b = q[(k + 1) & 3], prev = in[n - 1];
+    /* Adjacent lattice cells cut their common edge against the same horizon
+       planes in the same order. Other footprints clip the ring as before. */
+    const Ground2 *in = L ? q : h->ring;
+    const Ground2 *planes = L ? h->ring : q;
+    int n = L ? 4 : NRING, count = L ? NRING : 4;
+    for (int k = 0; k < count && n >= 3; k++) {
+        Ground2 *out = h->p[k & 1];
+        Ground2 a = planes[k], b = planes[k + 1 == count ? 0 : k + 1], prev = in[n - 1];
         s32 da = ground_side(prev, a, b);
         int m = 0;
         for (int i = 0; i < n; i++) {
             Ground2 next = in[i];
             s32 db = ground_side(next, a, b);
-            if ((da >= 0) != (db >= 0))
-                out[m++] = ground_cut(prev, next, da, db);
+            if ((da >= 0) != (db >= 0)) {
+                /* Start a lattice cut at its inside endpoint on both sides
+                   of the shared edge, so fixed-point rounding agrees. */
+                out[m++] = L && da < 0 ? ground_cut(next, prev, db, da)
+                                      : ground_cut(prev, next, da, db);
+            }
             if (db >= 0)
                 out[m++] = next;
             prev = next, da = db;
         }
-        Ground2 *swap = in;
-        in = out, out = swap, n = m;
+        in = out, n = m;
     }
     if (n < 3)
         return;
@@ -271,28 +321,13 @@ static void horizon_quad(const Ctx *c, Horizon *h, const Ground2 *q, int color)
     sx = fdiv(sx, n), sz = fdiv(sz, n);
     V3 v[3];
     groundv(c, &v[0], sx * 32, sz * 32, sx * sx + sz * sz, 0);
-    groundv(c, &v[1], in[n - 1].x * 32, in[n - 1].z * 32,
-            in[n - 1].x * in[n - 1].x + in[n - 1].z * in[n - 1].z, 0);
+    horizon_v(c, L, &v[1], in[n - 1]);
     for (int i = 0; i < n; i++) {
-        groundv(c, &v[2], in[i].x * 32, in[i].z * 32, in[i].x * in[i].x + in[i].z * in[i].z, 0);
+        horizon_v(c, L, &v[2], in[i]);
         r_poly(v, 3, color, 0, 1);
         v[1] = v[2];
     }
 }
-
-/* The map's own ground is drawn on a lattice of 8-cell steps (17 lines each way). The sag is a sum of a part of x
-   and a part of z, and the rest is linear, so a lattice point's camera-space place is the sum of two vectors, one
-   per column and one per row: found once per line, a point costs three adds. Beyond the horizon
-   (qm), the whole footprint needs clipping instead of the corner-only lattice path. */
-typedef struct {
-    const Ctx *c;
-    Horizon *h;
-    s16 pc[17][3], pr[17][3];      /* a column's and a row's vector (the row's holds the height as well) */
-    s16 ar[17], al[17], br[17], bl[17];   /* the view's right and left sides' distance (/ 256) of a column's and a row's vector: a point's is their sum */
-    u16 qx[17], qz[17];            /* the squared distance's parts, in units / 32 squared / 512 */
-    s32 qm, t1;                    /* qmax / 512; the patch's reach (c->t1) / 512 */
-    u32 ux, uz;                    /* the columns' and rows' lines that are worked out (a square within reach needs its three) */
-} Lat;
 
 /* mode 2: every second line (the merged blocks' corners), all of them. Else only the lines of squares within the patch's reach: all
    of them (mode 0), or every second (mode 1: blocks of 16 cells). The squares' distances (qx, qz) are always worked out */
@@ -350,9 +385,7 @@ static inline int lv(const Lat *L, V3 *o, int i, int j)
 {
     if (L->qx[i] + L->qz[j] > L->qm)
         return gv(L->c, o, i << 13, j << 13, 0);
-    o->x = L->pc[i][0] + L->pr[j][0];
-    o->y = L->pc[i][1] + L->pr[j][1];
-    o->z = L->pc[i][2] + L->pr[j][2];
+    lattice_v(L, o, i, j);
     return 0;
 }
 
@@ -368,19 +401,22 @@ static inline int off(const Lat *L, int i0, int j0, int i1, int j1)
            mx(L->ar[i0], L->ar[i1]) + mx(L->br[j0], L->br[j1]) < -2 || mx(L->al[i0], L->al[i1]) + mx(L->bl[j0], L->bl[j1]) < -2;
 }
 
-/* a rectangle of the lattice: r3 is its class (bits 0-2) and the sun's side at its middle (day, dusk, night), the haze from how far */
-static void lq(const Lat *L, int m, int i0, int j0, int i1, int j1, int r3)
+/* r3 records the rectangle's terrain class (bits 0-2) and sunlight band.
+   Pick its haze from the original corners even when it spans several cells. */
+static inline int lq_color(const Lat *L, int m, int i0, int j0, int i1, int j1, int r3)
 {
-    if (off(L, i0, j0, i1, j1))
-        return;
     s32 q = (L->qx[i0] + L->qx[i1] + L->qz[j0] + L->qz[j1]) >> 1;
-    int color = 0x100 | pl_col[m][(q * 2 < L->t1 ? (q * 6 < L->t1 ? 0 : 1) : 2) + 3 * (r3 >> 3)][r3 & 7];
+    return 0x100 | pl_col[m][(q * 2 < L->t1 ? (q * 6 < L->t1 ? 0 : 1) : 2) + 3 * (r3 >> 3)][r3 & 7];
+}
+
+static void lq_draw(const Lat *L, int i0, int j0, int i1, int j1, int color)
+{
     if (mx(L->qx[i0], L->qx[i1]) + mx(L->qz[j0], L->qz[j1]) > L->qm) {
         const Ctx *c = L->c;
         s32 x0 = ((i0 << 13) - c->cx) >> 5, x1 = ((i1 << 13) - c->cx) >> 5;
         s32 z0 = ((j0 << 13) - c->cz) >> 5, z1 = ((j1 << 13) - c->cz) >> 5;
         Ground2 p[4] = {{x0,z0}, {x1,z0}, {x1,z1}, {x0,z1}};
-        horizon_quad(c, L->h, p, color);
+        horizon_quad(c, L->h, p, color, c->alt >= 22000 ? L : 0);
         return;
     }
     V3 v[4];
@@ -389,6 +425,12 @@ static void lq(const Lat *L, int m, int i0, int j0, int i1, int j1, int r3)
     lv(L, &v[2], i1, j1);
     lv(L, &v[3], i0, j1);
     r_poly(v, 4, color, 0, 1);
+}
+
+static void lq(const Lat *L, int m, int i0, int j0, int i1, int j1, int r3)
+{
+    if (!off(L, i0, j0, i1, j1))
+        lq_draw(L, i0, j0, i1, j1, lq_color(L, m, i0, j0, i1, j1, r3));
 }
 
 /* The rest of the planet round the map: eight tiles with nudged corners. Tiles
@@ -416,7 +458,7 @@ static void surround(const Ctx *c, Horizon *h)
             s32 dx = (mx - c->cx) >> 5, dz = (mz - c->cz) >> 5;
             int color = 0x100 | pl_col[m][row(c, mx, mz, dx * dx + dz * dz)][pl_sur[m][tz * 5 + tx]];
             if (!inside) {
-                horizon_quad(c, h, p, color);
+                horizon_quad(c, h, p, color, 0);
                 continue;
             }
             V3 v[4];
@@ -426,10 +468,37 @@ static void surround(const Ctx *c, Horizon *h)
         }
 }
 
+/* The vertical planes are separable just like the sides in off(). Scale to
+   signed 16 bits even with the wider lens and a full-range lattice component. */
+static void lat_vertical(Lat *L)
+{
+    const s32 fl = FOCAL;
+    for (int i = 0; i < 9; i++) {
+        const s16 *col = L->pc[i * 2], *row = L->pr[i * 2];
+        s32 cz = 81 * col[2], cy = fl * col[1], rz = 81 * row[2], ry = fl * row[1];
+        L->at[i] = (cz - cy) >> 9;
+        L->ab[i] = (cz + cy) >> 9;
+        L->bt[i] = (rz - ry) >> 9;
+        L->bb[i] = (rz + ry) >> 9;
+    }
+}
+
+static inline int off_vertical(const Lat *L, int i, int j)
+{
+    /* A clipped footprint can reach the view even when all corners miss it. */
+    if (mx(L->qx[i], L->qx[i + 2]) + mx(L->qz[j], L->qz[j + 2]) > L->qm)
+        return 0;
+    i >>= 1;
+    j >>= 1;
+    /* Allow for rounding both line contributions down before adding them. */
+    return mx(L->at[i], L->at[i + 1]) + mx(L->bt[j], L->bt[j + 1]) < -2 ||
+           mx(L->ab[i], L->ab[i + 1]) + mx(L->bb[j], L->bb[j + 1]) < -2;
+}
+
 static void patch(const Ctx *c)
 {
     const int m = map_now;
-    struct { Lat l; Horizon h; } *B = r_scratch(sizeof *B);   /* replaces the old surround cache: eight more bytes on GBA */
+    struct { Lat l; Horizon h; } *B = r_scratch(sizeof *B);
     if (!B)
         return;
     Lat *L = &B->l;
@@ -439,12 +508,14 @@ static void patch(const Ctx *c)
     lat(L, c, hi ? 2 : !fine);
     L->h = &B->h;
     B->h.radius = (((s32)isqrt(c->qmax) * 16530 + ONE - 1) >> 14) + 2;  /* two grid units cover integer trig/sqrt rounding */
+    B->h.ready = 0;
     surround(c, &B->h);
     /* the map's rectangles. From 22000 up the 16-cell blocks merged across the map, looked at one at a time (all of it
        is in reach); lower, the squares within reach (three heights, c->t1, where the haze has taken the ground's own
        colour for the disc's), finer the nearer */
     const s32 far = ((c->dmax + 16000) >> 5) * ((c->dmax + 16000) >> 5) >> 9;
     if (hi) {
+        lat_vertical(L);
         const u16 *sb = pl_sb[m][3];
         for (int i = sb[0]; i < sb[1]; i++) {
             const u8 *r = pl_rect[i];
@@ -455,7 +526,13 @@ static void patch(const Ctx *c)
             int nz = c->cz < (j0 << 13) ? j0 : c->cz > (j1 << 13) ? j1 : -1;
             if ((nx < 0 ? 0 : L->qx[nx]) + (nz < 0 ? 0 : L->qz[nz]) > far)
                 continue;
-            lq(L, m, i0, j0, i1, j1, r[3]);
+            /* Neighbors share each 16-cell edge, including its curved height.
+               Frustum culling uses cell corners so it sees the interior sag. */
+            int color = lq_color(L, m, i0, j0, i1, j1, r[3]);
+            for (int x = i0; x < i1; x += 2)
+                for (int z = j0; z < j1; z += 2)
+                    if (!off(L, x, z, x + 2, z + 2) && !off_vertical(L, x, z))
+                        lq_draw(L, x, z, x + 2, z + 2, color);
         }
         return;
     }
