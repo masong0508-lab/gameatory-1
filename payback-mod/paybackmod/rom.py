@@ -15,10 +15,14 @@ BASE_LITERALS = (0x3c674, 0x3cf50)   # the only two references to the column tab
 MAX_COLUMNS = 1 << 15                # grid literals are 15 bits
 STRING_BASE = 0x31ce20               # string table entries are offsets from here
 ENGLISH_TABLES = ((0x30b2e4, 0x30c7f8), (0x312560, 0x3149dc))
-RUNTIME_SOURCES = ('asm/build.sh', 'asm/editor.c', 'asm/hook.s', 'asm/link.ld')
-RUNTIME_BASE, RUNTIME_LIMIT = 0x081b0000, 0x081c0000
+RUNTIME_SOURCES = ('asm/build.sh', 'asm/editor.c', 'asm/hook.s', 'asm/link.ld', 'asm/titlecard.py',
+                   '../stuntfox/src/gba.h', '../stuntfox/src/title.c', '../stuntfox/src/rt.s',
+                   '../stuntfox/tools/mklogo.py', '../stuntfox/tools/mkassets.py')
+# Both the code and the static 240x160 BGR555 card fit inside the relocated column table.
+RUNTIME_BASE, RUNTIME_LIMIT = 0x081b0000, 0x081d0000
 RUNTIME_COLUMNS, RUNTIME_MAPS = 85, 3
 REBUILD_RUNTIME = 'rebuild the runtime with sh payback-mod/asm/build.sh'
+FILM_CALLS = ((0x236bc, 0x086f7cd8, 'sf_studio_film'), (0x25530, 0x08700ccc, 'sf_intro_film'))
 
 
 def validate_runtime(code, metadata, source_root=None):
@@ -43,12 +47,13 @@ def validate_runtime(code, metadata, source_root=None):
         if (not isinstance(digest, str) or len(digest) != 64 or
                 any(c not in '0123456789abcdef' for c in digest)):
             raise ValueError('runtime source hash is invalid: ' + name)
-    for name in ('hook', 'cols', 'maps'):
+    for name in ('hook', 'sf_studio_film', 'sf_intro_film', 'cols', 'maps'):
         if type(metadata.get(name)) is not int:
             raise ValueError('runtime symbol must be an integer: ' + name)
     hook, cols, maps = (metadata[k] for k in ('hook', 'cols', 'maps'))
-    if not RUNTIME_BASE <= (hook & ~1) <= RUNTIME_BASE + len(code) - 2:
-        raise ValueError('runtime hook is outside the compiled code')
+    for address in (hook, metadata['sf_studio_film'], metadata['sf_intro_film']):
+        if not RUNTIME_BASE <= (address & ~1) <= RUNTIME_BASE + len(code) - 2:
+            raise ValueError('runtime hook is outside the compiled code')
     if cols != ((RUNTIME_BASE + len(code) + 3) & ~3):
         raise ValueError('runtime column table must immediately follow aligned code')
     if maps != cols + 4 * RUNTIME_COLUMNS:
@@ -297,12 +302,17 @@ class PaybackRom:
         off = (syms['hook'] & ~1) - (self.HOOK_CALL + 4)
         if off & 1 or not -(1 << 22) <= off < (1 << 22):
             raise ValueError('runtime hook is outside Thumb BL range')
+        for site, film, _ in FILM_CALLS:
+            if struct.unpack_from('<II', self.d, site) != (film, 0x03001660):
+                raise ValueError(f'unexpected film or player at {site:#x}')
         o = self.BUILD_BASE - GBA
         self.d[o:o + len(code)] = code
         table = [self.col_ptr(self.add_column(c)) for c in records]
         struct.pack_into('<%dI' % len(table), self.d, syms['cols'] - GBA, *table)
         struct.pack_into('<HH', self.d, self.HOOK_CALL - GBA,
                          0xf000 | ((off >> 12) & 0x7ff), 0xf800 | ((off >> 1) & 0x7ff))
+        for site, _, symbol in FILM_CALLS:
+            struct.pack_into('<I', self.d, site + 4, syms[symbol] | 1)
         self.runtime_metadata = dict(syms, source_sha256=dict(syms['source_sha256']))
 
     def col_ptr(self, idx):

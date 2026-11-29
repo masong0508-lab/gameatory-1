@@ -7,6 +7,9 @@ repository and the runtime metadata bundled here.
 
 ## What changed in play
 
+- **Startup and intro replay.** The stadium uses the merged game's stationary
+  STAR-FLYBACK title card and slow fade. The card credits Apex Designs and ZOO
+  Digital Publishing. The original menu still provides the game's full credits.
 - **Stadium retry:** SELECT+START while driving a road vehicle in free-roam
   Mute/Neo City stops the car at the stadium loop run-up. It resets the game's
   separate longitudinal speed as well as XYZ velocity, clears stunt state, and
@@ -40,19 +43,26 @@ never part of CI or source artifacts.
 
 ### ROM-free checks
 
-The 37-test suite includes map codec/BPS tests, source/runtime integrity checks,
+The 39-test suite includes map codec/BPS tests, source/runtime integrity checks,
 and 13 tests executing the actual production runtime C against synthetic memory.
 The C tests cover inclusive entity indices, bounded pointers, cursor ownership,
 same-address map reloads, landed Arwing exits, neighboring-field preservation,
 loop physics/input boundaries, retry restrictions and signed headings.
 
-The builder's runtime metadata records the compiled code's length/hash and hashes
-of C, assembly, linker input and build script. Compilation uses a snapshot and
-rejects a source change during the build. Injection checks the exact original
-keypad call before modifying it, validates all 85 build-column entries and three
-map pointers, and preflights allocation limits.
+The builder's runtime metadata records the compiled code's length and hash,
+along with hashes of its sources, title generator and shared Stunt Fox artwork
+and player. Compilation uses a snapshot and rejects a source change during the
+build. Injection checks the original keypad and film calls, validates all
+85 build-column entries and three map pointers, and preflights allocation limits.
 
 ### Actual mGBA checks
+
+The revised boot and the menu's intro replay each displayed the generated
+title card for 365 video frames. Across a 1,912-frame startup route, the
+original films produced three pairs of opposing large-area luminance changes within
+16 frames. The revised route had two isolated pairs, with at most one per
+60 frames and zero saturated-red pairs. Each pair counts opposing changes
+covering at least a quarter of the screen.
 
 `harness/smoke_gameplay.py` cold-boots, enters a vehicle, stages repeatable stadium
 lanes, records a full loop completion, exercises every builder action and cursor

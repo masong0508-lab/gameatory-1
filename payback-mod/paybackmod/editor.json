@@ -1,14 +1,22 @@
 {
-  "code_sha256": "ecdbe986e383be52a38080e015b2685ce3565f77d4cc9c592b1a86a2123de09b",
-  "code_size": 4880,
-  "cols": 135992080,
+  "code_sha256": "993ed461767cf9bc0e3ac7b48b9eb709ec37636f809a6a7df91d04c057cc4476",
+  "code_size": 82220,
+  "cols": 136069420,
   "format_version": 1,
   "hook": 135987216,
-  "maps": 135992420,
+  "maps": 136069760,
+  "sf_intro_film": 135991836,
+  "sf_studio_film": 135991832,
   "source_sha256": {
-    "asm/build.sh": "30cd91a5b05152a8b3ee0ac4b91db7380a2c7191ac66a4772d87f043cf9ce354",
+    "../stuntfox/src/gba.h": "4eac95c7a2ee8edcc5cd3a996efe40915997ea9730023fd9050d09ed73158530",
+    "../stuntfox/src/rt.s": "27bceed499df5d4295ac3fd80df77f1588e228633cbe1a2b526d709c36acf5d5",
+    "../stuntfox/src/title.c": "e028565f4b80722356e4d28ceb576ea076387e5e7778eb649c9e128925cadfd9",
+    "../stuntfox/tools/mkassets.py": "ebdfadb17972f1d37f6d1befa48e9f4e43bee96cc9e0ff1920bae5249f9048ec",
+    "../stuntfox/tools/mklogo.py": "41c523b685eeb2875793b6cf93a8674a5f8ec5a54e72846c25b9a3f0ab7b647c",
+    "asm/build.sh": "9758f1c3009b083168301880abc7ce7befbabccab5223aaf5b52b9d9bd2cc41e",
     "asm/editor.c": "9195c54d34c7835acb1b1e2ce6a8ec62f54a7b6da09f95a7a3266285bb462926",
     "asm/hook.s": "4b70f859881e5cce62673d9e5dde41b675c7248499b8f3cdd2eaa030d820bb16",
-    "asm/link.ld": "c528d323af3db8523b7ee2d0cbe38cfa8e82902ecb422eac4e32ef69054ad138"
+    "asm/link.ld": "c528d323af3db8523b7ee2d0cbe38cfa8e82902ecb422eac4e32ef69054ad138",
+    "asm/titlecard.py": "e4df0474e95013d7a2b5d100c9d89d31c706135718c1531f105058ebf3ec4a54"
   }
 }
