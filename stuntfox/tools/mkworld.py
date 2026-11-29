@@ -25,7 +25,7 @@ Output (little endian), see src/world.h:
     sectors  16 x 16 sectors of 8 x 8 cells: index into the item list
     items    u16: kind << 13 | index
     height   128 x 128 cells: s16 low, s16 high, u8 shape, u8 material (collision and minimap)
-    far      16 x 16 sectors: material and average height for distant rendering
+    far      16 x 16 sectors: u8 material, u8 palette color (0: material fog), s16 average height
     deck     128 x 128 cells: s8 bottom, s8 top, s8 top's low end (units / 64 - HBIAS), u8 shape of its
              top (as a cell's) of a deck over the cell, all 0: none
     wall     128 x 128 cells: u8 edges (bits -z, +x, +z, -x) a car in the cell is stopped at;
@@ -47,6 +47,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..', '..', 'payback-mod'))
 from paybackmod.rom import PaybackRom   # noqa: E402
 import amiga_classify   # noqa: E402
+import mkfar            # noqa: E402
 
 CELL = 1024
 N = 128
@@ -1181,6 +1182,7 @@ def build(rom_bytes, merge=False, level=0, rom=None, limits=True, loops=None):
         items += s
 
     far = []
+    far_colors = mkfar.far_colours(rom_bytes, ctex, dtex) if merge else bytes(256)
     for sx in range(16):
         for sy in range(16):
             hs = [cells[(sx * 8 + i) * N + sy * 8 + j] for i in range(8) for j in range(8)]
@@ -1189,7 +1191,8 @@ def build(rom_bytes, merge=False, level=0, rom=None, limits=True, loops=None):
                 M_GRASS if sum(c[4] == M_GRASS for c in hs) > 32 else \
                 WATER_MAT if sum(c[4] == WATER_MAT for c in hs) > 32 else M_ROAD
             avg = sum(c[2] for c in b) // max(1, len(b)) if len(b) > 20 else 0
-            far.append((mat, avg))
+            color = far_colors[sx * 16 + sy] if mat and mat != M_ROAD else 0
+            far.append((mat, color, avg))
 
     blob = bytearray()
     parts = []
@@ -1222,7 +1225,7 @@ def build(rom_bytes, merge=False, level=0, rom=None, limits=True, loops=None):
     section(b''.join(struct.pack('<HH', a, b) for a, b in starts))
     section(b''.join(struct.pack('<H', v) for v in items))
     section(b''.join(struct.pack('<hhBB', c[1], c[2], c[3], c[4]) for c in cells))
-    section(b''.join(struct.pack('<Bxh', m, h) for m, h in far))
+    section(b''.join(struct.pack('<BBh', m, c, h) for m, c, h in far))
     section(b''.join(struct.pack('<BBBB', *ln) for ln in lines))
     # (then, inside Payback, the street objects of the world data's kinds it leaves out, as cell << 2
     # | record, sorted: a count and the list; props.c hit_cell)

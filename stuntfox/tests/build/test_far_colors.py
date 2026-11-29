@@ -1,0 +1,218 @@
+"""Check SFW4 far colors with synthetic tiles and the production city renderer."""
+import os
+from pathlib import Path
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+
+STUNTFOX = Path(__file__).resolve().parents[2]
+SRC = STUNTFOX / 'src'
+sys.path.insert(0, str(STUNTFOX / 'tools'))
+import mkfar  # noqa: E402
+import mkpal  # noqa: E402
+import mkworld  # noqa: E402
+
+
+def surface_data(colors, tiles):
+    """Put synthetic RGB5 colors and 32-by-32 tiles at the normal input offsets."""
+    rom = bytearray(mkpal.PALETTE + 512)
+    for i in range(256):
+        r, g, b = colors.get(i, (31, 31, 0))
+        struct.pack_into('<H', rom, mkpal.PALETTE + i * 2, r << 10 | g << 5 | b)
+    for tile, pixels in tiles.items():
+        at = mkpal.WATER if tile == mkpal.TEX_WATER else mkpal.TILE_BANK + tile * 1024
+        rom[at:at + 1024] = pixels
+    return rom
+
+
+class SurfaceColorTests(unittest.TestCase):
+    def setUp(self):
+        self.ctex = [0xffff] * (128 * 128)
+        self.dtex = self.ctex.copy()
+
+    def colors(self, palette, tiles):
+        return mkfar.far_colours(surface_data(palette, tiles), self.ctex, self.dtex)
+
+    def test_uses_deck_then_ground_with_x_major_records(self):
+        self.ctex[11 * 128 + 19] = 1
+        self.dtex[11 * 128 + 19] = 0  # Tile ID zero is a valid deck over tile 1.
+        self.ctex[19 * 128 + 11] = 1
+        self.dtex[19 * 128 + 11] = mkpal.TILE_IDS
+        self.ctex[19 * 128 + 19] = mkpal.TILE_IDS
+        colors = self.colors({6: (6, 8, 10), 14: (14, 14, 14),
+                              21: (10, 13, 15), 22: (16, 17, 18)},
+                             {0: bytes([6]) * 1024, 1: bytes([14]) * 1024})
+        expected = bytearray(256)
+        expected[1 * 16 + 2] = 21
+        expected[2 * 16 + 1] = 22
+        self.assertIsInstance(colors, bytes)
+        self.assertEqual(colors, bytes(expected))
+
+    def test_water_alias_and_canonical_tile_use_the_external_image(self):
+        self.ctex[0] = mkpal.WATER_ID
+        self.dtex[8] = mkpal.TEX_WATER
+        colors = self.colors({6: (6, 8, 10), 21: (10, 13, 15)},
+                             {mkpal.TEX_WATER: bytes([6]) * 1024})
+        self.assertEqual(colors[:3], bytes([21, 21, 0]))
+
+    def test_rgb_mean_counts_zero_index_texels_and_repeated_cells(self):
+        self.ctex[:4] = [1, 2, 3, 3]
+        colors = self.colors({0: (0, 0, 0), 3: (13, 14, 15), 7: (18, 19, 20),
+                              8: (12, 13, 14), 125: (29, 5, 29), 200: (16, 16, 16)},
+                             {1: bytes([0, 200]) * 512, 2: bytes(1024), 3: bytes([200]) * 1024})
+        # The cell RGB means are 8, 0, 16, 16 in each channel. The hazed RGB is (13, 14, 15).
+        # The mean of the palette indices is 125, which is an unrelated color.
+        self.assertEqual(colors[0], 3)
+
+    def test_search_weights_the_fractional_target_before_quantizing(self):
+        self.ctex[0] = 1
+        colors = self.colors({31: (12, 12, 12), 32: (13, 11, 13), 200: (9, 6, 6)},
+                             {1: bytes([200]) * 1024})
+        # The target is (12.25, 11, 12). The two weighted errors are 4.1875 and 3.6875.
+        # Equal weights or rounding the target first would choose 31.
+        self.assertEqual(colors[0], 32)
+
+    def test_search_skips_zero_and_keeps_first_index_on_ties(self):
+        self.ctex[0] = 1
+        colors = self.colors({0: (25, 26, 27), 43: (24, 26, 27), 44: (26, 26, 27), 200: (26, 26, 26)},
+                             {1: bytes([200]) * 1024})
+        # Zero matches exactly. Both usable neighbors are one red step away.
+        self.assertEqual(colors[0], 43)
+
+
+class SyntheticMap:
+    """Map columns supplied to the real SFW4 builder without loading a cartridge."""
+    def __init__(self):
+        self.d = surface_data({6: (6, 8, 10), 21: (10, 13, 15)},
+                              {tile: bytes([6]) * 1024 for tile in (0x2b, 0x0b, 1)})
+        self.columns = [struct.pack('<BBBBHHBBBB4H', 0, 0, 0, 0, height, height,
+                                    1, 0, tile, 0x10, 0, 0, 0, 0) + bytes(40)
+                        for tile, height in ((0x2b, 0x100), (0x0b, 0x100), (1, 0x140), (0x0d, 0x100))]
+        grid = [0] * (128 * 128)
+        for sx, sz, column in ((2, 3, 1), (3, 2, 2), (3, 3, 3)):
+            for x in range(sx * 8, sx * 8 + 8):
+                for z in range(sz * 8, sz * 8 + 8):
+                    grid[x * 128 + z] = column
+        self.painted = {0: grid}
+
+    def column(self, index):
+        return self.columns[index]
+
+
+class WorldFarRecordTests(unittest.TestCase):
+    def test_packs_only_merge_drawable_colors_alongside_material_and_height(self):
+        fixture = SyntheticMap()
+        for merge, color in ((True, 21), (False, 0)):
+            with self.subTest(merge=merge):
+                world, _ = mkworld.build(fixture.d, merge=merge, rom=fixture, loops={0: []})
+                far, next_section = struct.unpack_from('<II', world, 16 * 4)
+                self.assertEqual(next_section - far, 256 * 4)
+                records = list(struct.iter_unpack('<BBh', world[far:next_section]))
+                self.assertEqual(records[0], (1, 0, 0))  # Road with a usable texture.
+                self.assertEqual(records[2 * 16 + 3], (3, color, 0))  # Grass.
+                self.assertEqual(records[3 * 16 + 2], (9, color, 512))  # Building.
+                self.assertEqual(records[3 * 16 + 3], (3, 0, 0))  # Grass with an unavailable texture.
+
+
+HARNESS = r'''
+#include <stdio.h>
+#include <stdlib.h>
+#include "render.h"
+#include "world.h"
+
+/* No near objects are placed. The branches that use these tables are dormant. */
+const s16 sin_table[4096];
+#ifdef MERGE
+#include "planet.h"
+#include "tex.h"
+const u32 rtab[2048];
+const u8 pb_avg[TEX_IDS];
+const u32 pb_mesh[(TEX_IDS + 31) / 32];
+u8 pb_shade[3][256];
+u8 pl_cover;
+u16 pl_on;
+int tex_on;
+s32 tex_wall_far;
+void tex_floor(TexFloor *fl, s32 h) { abort(); }
+const u8 *tex_tile(int id) { abort(); }
+void tex_wall_setup(TexWall *t, V3 o, V3 along, V3 down) { abort(); }
+void __wrap_r_poly_tex(const V3 *v, int n, int color, int key, int bg, int type, const void *info) { abort(); }
+#else
+u16 prop_k;
+#endif
+
+void __wrap_r_poly(const V3 *v, int n, int color, int key, int bg)
+{
+    printf("%d %d %d %d", n, color, key, bg);
+    for (int i = 0; i < n; i++) printf(" %d %d %d", v[i].x, v[i].y, v[i].z);
+    puts("");
+}
+
+int main(int argc, char **argv)
+{
+    static const Cell cells[CITY * CITY];
+    static const u16 sectors[512], items[1];
+    static u16 far[512];
+    if (argc != 3) return 2;
+    world.cell = cells;
+    world.sector = sectors;
+    world.item = items;
+    world.far = far;
+    far[2 * (3 * 16 + 7)] = 0x5100;              /* empty */
+    far[2 * (4 * 16 + 7)] = (atoi(argv[1]) << 8) | 3; /* grass */
+    far[2 * (5 * 16 + 7)] = 0x5201;              /* road */
+    r_nofog = atoi(argv[2]);
+    cam.pos = v3(36864, 4096, 36864);
+    cam.m = (M3){v3(ONE, 0, 0), v3(0, ONE, 0), v3(0, 0, ONE)};
+    world_draw();
+    return 0;
+}
+'''
+
+
+class FarDrawingTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.directory = tempfile.TemporaryDirectory(prefix='stuntfox-far-colors-')
+        cls.addClassCleanup(cls.directory.cleanup)
+        work = Path(cls.directory.name)
+        program = work / 'far_drawing.c'
+        program.write_text(HARNESS)
+        compiler = os.environ.get('HOSTCC', 'cc')
+        cls.binaries = {}
+        for mode in ('merge', 'standalone'):
+            binary = work / mode
+            sources = ['citydraw.c', 'render.c', 'world.c', 'loops.c']
+            mode_flags = []
+            if mode == 'merge':
+                mode_flags = ['-DMERGE', '-Wl,--wrap=r_poly_tex']
+                sources.append('settings.c')
+            subprocess.run([compiler, '-std=gnu11', '-O2', '-ffunction-sections', '-fdata-sections',
+                            '-Wno-attributes', '-Wno-pointer-to-int-cast', '-Wno-int-to-pointer-cast',
+                            '-I', str(SRC), *mode_flags, str(program), *(str(SRC / name) for name in sources),
+                            '-Wl,--gc-sections,--wrap=r_poly', '-o', str(binary)], check=True)
+            cls.binaries[mode] = binary
+
+    def assert_draw(self, mode, color, expected, no_fog=0):
+        result = subprocess.run([self.binaries[mode], str(color), str(no_fog)], check=True,
+                                capture_output=True, text=True, timeout=5)
+        self.assertEqual(result.stdout.splitlines(), [
+            '4 24 0 1 -4608 -512 -4608 11776 -512 -4608 11776 -512 11776 -4608 -512 11776',
+            f'4 {expected} -1 1 -1024 -1024 5120 1024 -1024 5120 1024 -1024 7168 -1024 -1024 7168',
+        ])
+
+    def test_merge_uses_raw_palette_index_without_changing_submission(self):
+        self.assert_draw('merge', 201, 0x100 | 201)
+
+    def test_zero_color_keeps_legacy_fog_and_minimum_fog(self):
+        self.assert_draw('merge', 0, 63)
+        self.assert_draw('merge', 0, 62, no_fog=1)
+
+    def test_standalone_ignores_nonzero_color(self):
+        self.assert_draw('standalone', 201, 63)
+
+
+if __name__ == '__main__':
+    unittest.main()

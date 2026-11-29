@@ -716,14 +716,24 @@ static void draw_loop(int k)
 }
 
 /* a distant sector's flat patch; p: its corner in camera space, as r_cam_far(corner, 2) */
-static void draw_far(int m, V3 p)
+static void draw_far(int far, V3 p)
 {
     s32 e = (8 * CELL) >> 2;
     V3 q[4] = {p, v3(p.x + ((ax.x * e) >> 14), p.y + ((ax.y * e) >> 14), p.z + ((ax.z * e) >> 14)), p, p};
     q[2] = v3(q[1].x + ((az.x * e) >> 14), q[1].y + ((az.y * e) >> 14), q[1].z + ((az.z * e) >> 14));
     q[3] = v3(p.x + ((az.x * e) >> 14), p.y + ((az.y * e) >> 14), p.z + ((az.z * e) >> 14));
-    int f = fog_of(((q[0].z + q[2].z) >> 1) << 2);
-    r_poly(q, 4, COLOR(m, 3, f < 2 ? 2 : f), -1, 1);
+    int color;
+#ifdef MERGE
+    int index = far >> 8;
+    if (index)
+        color = 0x100 | index;
+    else
+#endif
+    {
+        int f = fog_of(((q[0].z + q[2].z) >> 1) << 2);
+        color = COLOR(far & 0xff, 3, f < 2 ? 2 : f);
+    }
+    r_poly(q, 4, color, -1, 1);
 }
 
 /* the view's height over the ground (see world_draw), and its eased ground and switches; on foot,
@@ -848,7 +858,8 @@ void world_draw(void)
             V3 c = c0, p = p0;
             for (int sz = z0; sz <= z1; sz++, c = vadd(c, v3(r.z << 10, u.z << 10, f.z << 10)),
                                               p = vadd(p, v3(r.z << 11, u.z << 11, f.z << 11))) {
-                int m = world.far[2 * (sx * 16 + sz)] & 0xff;
+                int far = world.far[2 * (sx * 16 + sz)];
+                int m = far & 0xff;
                 if (!m || m == M_ROAD)
                     continue;                   /* the island polygon already looks like road */
                 s32 ddx = sx * 8192 + 4096 - cam.pos.x, ddz = sz * 8192 + 4096 - cam.pos.z;
@@ -860,7 +871,7 @@ void world_draw(void)
                 if (cz < -rad || FOCAL * cx - 121 * cz > rad * FRX || -FOCAL * cx - 121 * cz > rad * FRX ||
                     FOCAL * cy - 81 * cz > rad * FRY || -FOCAL * cy - 81 * cz > rad * FRY)
                     continue;
-                draw_far(m, v3(p.x >> 14, p.y >> 14, p.z >> 14));
+                draw_far(far, v3(p.x >> 14, p.y >> 14, p.z >> 14));
             }
         }
     }
