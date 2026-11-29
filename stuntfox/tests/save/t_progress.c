@@ -10,6 +10,7 @@ u16 car_accel_k, car_steer_k, car_boost_k, car_drift_mu, sw_pack_k;
 u8 car_grav_k, car_boost_inf, rag_grav_k, rag_bounce, view_cut, far_fs;
 u8 ship_engine, rag_on, rag_fall, rag_wacky, rag_unlock;
 s32 tex_wall_far, tex_floor_far, tex_far;
+u32 frame_count;
 static int host_radio;
 int radio_mode(void) { return host_radio; }
 void radio_set_mode(int m) { host_radio = m; }
@@ -34,10 +35,84 @@ static void example(void)
     radio_set_mode(2);
 }
 
+static void retrieval_round_trip(void)
+{
+    u8 options[OPT_PROGRESS_BYTES] = {0}, got[OPT_PROGRESS_BYTES];
+    SgProgress saved;
+    options_default();
+    opt_get_progress(got);
+    CHECK(opt_auto_retrieval() && !(got[12] & 0x40), "old zero settings keep auto retrieval on");
+    options[12] = 0x40;             /* previously unused extras bit 30: retrieval Off */
+    opt_set_progress(options);
+    opt_get_progress(got);
+    CHECK(!opt_auto_retrieval() && !memcmp(options, got, sizeof got), "auto retrieval Off survives the production option codec");
+    example();
+    sg_get_progress(&saved);
+    options_default();
+    sg_set_progress(&saved);
+    opt_get_progress(got);
+    CHECK(!memcmp(options, got, sizeof got), "auto retrieval Off survives campaign save and reload");
+    CHECK(credits == 12345 && sw_pack && rag_on && rag_fall && rag_wacky && rag_unlock,
+          "retrieval preference leaves existing equipment and ragdoll flags intact");
+    options[12] |= 0x80;            /* the last unassigned extras bit is still discarded */
+    opt_set_progress(options);
+    opt_get_progress(got);
+    CHECK(got[12] == 0x40, "retrieval Off is retained while unknown extras bits are removed");
+    options_default();
+    opt_get_progress(got);
+    CHECK(!(got[12] & 0x40), "loading old default settings restores automatic retrieval");
+}
+
+static void retrieval_menu(void)
+{
+    u8 options[OPT_PROGRESS_BYTES];
+    u32 progress[4] = {0};
+    options_default();
+    opt_open();
+    opt_input(KEY_UP, KEY_UP);       /* Back, Reset all, then Auto retrieval */
+    opt_input(KEY_UP, KEY_UP);
+    opt_input(KEY_UP, KEY_UP);
+    CHECK(!opt_input(KEY_RIGHT, KEY_RIGHT) && !opt_auto_retrieval(),
+          "Game options can turn auto retrieval off");
+    CHECK(opt_x_bad(), "unsaved retrieval change is detected against the checked mirror");
+    opt_x_keep();
+    CHECK(!opt_x_bad(), "retrieval preference can be kept in the checked mirror");
+    opt_save(progress);
+    opt_load(progress);
+    CHECK(!opt_auto_retrieval(), "level reload preserves retrieval through the existing extras mirror");
+    opt_input(KEY_UP, KEY_UP);       /* an existing option: Theme */
+    opt_input(KEY_RIGHT, KEY_RIGHT);
+    opt_get_progress(options);
+    CHECK(opt_theme && !opt_auto_retrieval() && (options[12] & 0x60) == 0x60,
+          "changing an existing option does not clear retrieval Off");
+    opt_input(KEY_A, KEY_A);
+    CHECK(!opt_theme && !opt_auto_retrieval(), "defaulting another row leaves retrieval alone");
+    opt_input(KEY_DOWN, KEY_DOWN);
+    opt_input(KEY_A, KEY_A);
+    CHECK(opt_auto_retrieval(), "A defaults the retrieval row to On");
+    opt_input(KEY_LEFT, KEY_LEFT);
+    CHECK(opt_auto_retrieval(), "retrieval row clamps at On");
+    opt_input(KEY_RIGHT, KEY_RIGHT);
+    opt_input(KEY_RIGHT, KEY_RIGHT);
+    CHECK(!opt_auto_retrieval(), "retrieval row clamps at Off");
+    CHECK(opt_input(KEY_B, KEY_B), "B leaves the options page");
+    opt_open();
+    CHECK(!opt_auto_retrieval(), "reopening options preserves retrieval choice");
+    opt_input(KEY_UP, KEY_UP);
+    CHECK(opt_input(KEY_A, KEY_A), "Back still exits after the added row");
+    opt_input(KEY_UP, KEY_UP);       /* Reset all */
+    CHECK(!opt_input(KEY_A, KEY_A) && opt_auto_retrieval(), "Reset all includes automatic retrieval");
+    opt_get_progress(options);
+    const u8 zero[OPT_PROGRESS_BYTES] = {0};
+    CHECK(!memcmp(options, zero, sizeof options), "Reset all preserves the all-zero default save encoding");
+}
+
 int main(void)
 {
     SgProgress saved, got, old;
     u8 options[OPT_PROGRESS_BYTES], before[OPT_PROGRESS_BYTES], after[OPT_PROGRESS_BYTES];
+    retrieval_round_trip();
+    retrieval_menu();
     options_default();
     example();
     sg_get_progress(&saved);

@@ -16,6 +16,8 @@
 #include "campaign.h"
 #include "mission.h"
 #include "world.h"
+#include "settings.h"
+#include "worldwrap.h"
 
 u16 sw_pack_k = 256;
 static u8 props;                   /* the rocks and rings are to be drawn this frame (sw_draw3d decides, s2_draw3d calls them: not from under sw_draw3d, a frame less on the deepest chain) */
@@ -106,9 +108,10 @@ static struct {
     V3 f, u;                       /* the way he faces and his up (1.14) */
     u16 t, away;                   /* ticks since he jumped; ticks lost (no pack in space) or far from the Arwing */
     s16 lean;                      /* leaning into his flight (1.14 of forward) */
-    u8 on, kind, slot, call;       /* call: 1 the Arwing comes and he boards, 2 it comes and waits */
+    u8 on, kind, slot, call;       /* call: SWC_* below; existing byte also records an automatic request */
     u8 gnd, board, drop, gone, hint, splay, jump, warp, thr;
 } swk;
+enum { SWC_BOARD = 1, SWC_WAIT = 2, SWC_KIND = 3, SWC_AUTO = 4 };
 static Ship *sh;                   /* the empty Arwing */
 static u8 obj_n, obj_s;            /* the station assignment under way, and its step */
 static const char *msg;            /* the line at the bottom (the steady HUD line's place, never the ticker), and when it goes */
@@ -131,11 +134,11 @@ static void sync(void)
     if (st_seen.x == station_pos.x && st_seen.y == station_pos.y && st_seen.z == station_pos.z)
         return;
     st_seen = station_pos;
-    mcen = vadd(station_pos, v3(SW_MOON_X, SW_MOON_Y, SW_MOON_Z));
+    mcen = world_wrap_point(vadd(station_pos, v3(SW_MOON_X, SW_MOON_Y, SW_MOON_Z)));
     post_at = v3(0, 0, 0);
 }
 static V3 moon_c(void) { sync(); return mcen; }
-static V3 belt_c(int i) { return vadd(moon_c(), v3(belt[i][0], belt[i][1], belt[i][2])); }
+static V3 belt_c(int i) { return world_wrap_point(vadd(moon_c(), v3(belt[i][0], belt[i][1], belt[i][2]))); }
 static V3 ctr(V3 a) { return v3(a.x >> FX, a.y >> FX, a.z >> FX); }
 static void add(V3 *a, V3 d, s32 k) { a->x += d.x * k >> 14, a->y += d.y * k >> 14, a->z += d.z * k >> 14; }
 /* a velocity component slowed by 1 / 2^s, and a fine unit besides (so it comes to rest) */
@@ -168,11 +171,11 @@ static s32 skin(V3 d, s32 L, V3 *nrm, int *face)
 /* the moon and the new rocks as solid for physics.c's space_hit (the Arwing's hull, p fine units) */
 int sw_solid(V3 p, Hit *h)
 {
-    V3 u = ctr(p), d = vsub(u, moon_c());
+    V3 u = ctr(p), d = world_wrap_delta(vsub(u, moon_c()));
     if (iabs(d.x) >= BELT_BOX || iabs(d.y) >= BELT_BOX || iabs(d.z) >= BELT_BOX)
         return 0;                  /* (the moon and every rock lie inside this box) */
     for (int i = 0; i < 6; i++) {
-        V3 e = vsub(u, belt_c(i));
+        V3 e = world_wrap_delta(vsub(u, belt_c(i)));
         s32 r = belt[i][3];
         if (iabs(e.x) >= r || iabs(e.y) >= r || iabs(e.z) >= r)
             continue;
@@ -209,11 +212,11 @@ V3 sw_place(int i)
 {
     V3 mc = moon_c();
     if (i < 3)
-        return vadd(mc, v3(bea[i][0], bea[i][1], bea[i][2]));
+        return world_wrap_point(vadd(mc, v3(bea[i][0], bea[i][1], bea[i][2])));
     if (!post_at.y) {              /* on the skin near the north, 380 up: its ring stands there */
         V3 d = v3(3, 9, 3), n = vnorm(d);
         s32 s = skin(d, vlen(d), 0, 0);
-        post_at = vadd(mc, v3(n.x * (s + 380) >> 14, n.y * (s + 380) >> 14, n.z * (s + 380) >> 14));
+        post_at = world_wrap_point(vadd(mc, v3(n.x * (s + 380) >> 14, n.y * (s + 380) >> 14, n.z * (s + 380) >> 14)));
     }
     return post_at;
 }
@@ -226,7 +229,7 @@ int sw_reach(V3 p, s32 r)
 {
     if (!swk.on)
         return 0;
-    V3 d = vsub(ctr(swk.p), p);
+    V3 d = world_wrap_delta(vsub(ctr(swk.p), p));
     return iabs(d.x) < r && iabs(d.y) < r && iabs(d.z) < r && vlen(d) < r;
 }
 int sw_obj(int *step, int *of)
@@ -339,6 +342,7 @@ static V3 flat(V3 f, V3 u)         /* f in the plane across u, unit; a stand-in 
 int sw_begin(Ship *s, int slot, V3 feet, s32 yaw, int side)
 {
     const Body *b = &s->b;
+    feet = world_wrap_point(feet);
     memset(&swk, 0, sizeof swk);
     swk.on = 1;
     swk.slot = slot;
@@ -367,10 +371,10 @@ int sw_begin(Ship *s, int slot, V3 feet, s32 yaw, int side)
 /* the Arwing comes: from behind him, a few thousand units off (never through the moon) */
 static V3 warp_spot(void)
 {
-    V3 me = ctr(swk.p), a = vadd(me, vadd(vscale(swk.f, -2800), vscale(swk.u, 400)));
+    V3 me = ctr(swk.p), a = world_wrap_point(vadd(me, vadd(vscale(swk.f, -2800), vscale(swk.u, 400))));
     Hit h;
     if (penetrate(v3(a.x << FX, a.y << FX, a.z << FX), &h))
-        a = vadd(me, vadd(vscale(swk.u, 2800), vscale(swk.f, -400)));
+        a = world_wrap_point(vadd(me, vadd(vscale(swk.u, 2800), vscale(swk.f, -400))));
     return a;
 }
 
@@ -379,17 +383,30 @@ void sw_call(void)
     if (!swk.on)
         return;
     if (sh && !swk.gone) {
-        V3 d = vsub(ctr(sh->b.pos), ctr(swk.p));
+        V3 d = world_wrap_delta(vsub(ctr(sh->b.pos), ctr(swk.p)));
         if (iabs(d.x) < 900 && iabs(d.y) < 900 && iabs(d.z) < 900) {
+            swk.call = SWC_BOARD;                 /* a manual call takes over a pending automatic pickup */
             swk.board = 1;
             return;
         }
     }
-    if (swk.call != 1)
-        hint("Your Arwing is on its way."), swk.call = 1;
+    if (swk.call != SWC_BOARD)
+        hint("Your Arwing is on its way."), swk.call = SWC_BOARD;
 }
 
 void sw_ship_gone(void) { swk.gone = 1; }
+
+/* Changing the option can happen during an approach or just before boarding.
+   Cancel only an automatic request; a deliberate call remains available. The
+   request tag fits in the existing byte, so guest/native RAM layouts agree. */
+static void retrieval_policy(void)
+{
+    if (opt_auto_retrieval())
+        return;
+    swk.away = 0;
+    if (swk.call & SWC_AUTO)
+        swk.call = swk.board = swk.warp = 0;
+}
 
 /* the empty Arwing, a tick: out here it keeps on, levels out and stops by itself; called, it
    flies in to him and waits at his side (or he is aboard) */
@@ -397,6 +414,7 @@ int sw_flies(Ship *s)
 {
     if (!swk.on || s != sh)
         return 0;
+    retrieval_policy();
     Body *b = &s->b;
     V3 pu = ctr(b->pos), me = ctr(swk.p);
     if (!swk.call && pu.y < SPACE_LO + 400)
@@ -404,31 +422,31 @@ int sw_flies(Ship *s)
     s32 air = ONE - space_factor(pu.y);
     V3 want = flat(b->m.f, v3(0, ONE, 0));
     if (swk.call) {
-        V3 d = vsub(vadd(me, vscale(vcross(swk.u, swk.f), 420)), pu);
+        V3 d = world_wrap_delta(vsub(vadd(me, vscale(vcross(swk.u, swk.f), 420)), pu));
         if (!swk.warp && (iabs(d.x) > 5000 || iabs(d.y) > 5000 || iabs(d.z) > 5000)) {
             swk.warp = 1;
             V3 a = warp_spot();
             b->pos = v3(a.x << FX, a.y << FX, a.z << FX);
-            d = vsub(vadd(me, vscale(vcross(swk.u, swk.f), 420)), a);
+            d = world_wrap_delta(vsub(vadd(me, vscale(vcross(swk.u, swk.f), 420)), a));
         }
         s32 len = vlen(d), sp = len / 12 + 8;
         if (sp > 70)
             sp = 70;
         V3 u = vnorm(d);
         b->vel = len < 40 ? v3(0, 0, 0) : v3(u.x * sp >> 6, u.y * sp >> 6, u.z * sp >> 6);
-        b->pos = vadd(b->pos, b->vel);
+        b->pos = world_wrap_fine(vadd(b->pos, b->vel));
         b->m.f = vnorm(vadd(b->m.f, vshr(vsub(len > 300 ? u : swk.f, b->m.f), 3)));
         b->m.u = vnorm(vadd(b->m.u, vshr(vsub(swk.u, b->m.u), 3)));
         morth(&b->m);
         b->w = v3(0, 0, 0);
-        if (len < 260 && swk.call == 1)
+        if (len < 260 && (swk.call & SWC_KIND) == SWC_BOARD)
             swk.board = 1;           /* (in reach: he climbs aboard) */
         return 1;
     }
     b->vel.y -= (G_ACC * air) >> 14;
     int s_ = air > ONE / 2 ? 8 : 4;                  /* (no air to slow it: its own brakes) */
     b->vel = v3(dmp(b->vel.x, s_), dmp(b->vel.y, s_), dmp(b->vel.z, s_));
-    b->pos = vadd(b->pos, b->vel);
+    b->pos = world_wrap_fine(vadd(b->pos, b->vel));
     b->m.f = vnorm(vadd(b->m.f, vshr(vsub(want, b->m.f), 4)));
     b->m.u = vnorm(vadd(b->m.u, vshr(vsub(v3(0, ONE, 0), b->m.u), 4)));
     morth(&b->m);
@@ -442,10 +460,11 @@ void sw_tick(u16 k, u16 hit)
 {
     if (!swk.on)
         return;
+    retrieval_policy();
     (void)hit;
     if (swk.t < 0xffff)
         swk.t++;
-    V3 pu = ctr(swk.p), mc = moon_c(), dm = vsub(pu, mc), dir = v3(0, ONE, 0);
+    V3 pu = ctr(swk.p), mc = moon_c(), dm = world_wrap_delta(vsub(pu, mc)), dir = v3(0, ONE, 0);
     s32 sp = space_factor(pu.y), air = ONE - sp, hgt = 1 << 20;
     int near = 0, pack = sw_pack != 0;
     if (iabs(dm.x) < MOON_R + MOON_REACH + 300 && iabs(dm.y) < MOON_R + MOON_REACH + 300 && iabs(dm.z) < MOON_R + MOON_REACH + 300) {
@@ -494,11 +513,6 @@ void sw_tick(u16 k, u16 hit)
         add(&acc, dir, -(MOON_G * gk >> 14));
     } else {
         acc.y -= (G_ACC * air) >> 14;
-        s32 w = 6 * air >> 14;       /* a breeze in the thin air, back toward the city if he has drifted out over the sea (none in space) */
-        if (w) {
-            acc.x += pu.x < 2 * CELL ? w : pu.x > (CITY - 2) * CELL ? -w : 0;
-            acc.z += pu.z < 2 * CELL ? w : pu.z > (CITY - 2) * CELL ? -w : 0;
-        }
         if (pu.y > 58000)
             acc.y -= (pu.y - 58000) >> 2;           /* (the edge of space pushes back, as on the Arwing) */
     }
@@ -521,10 +535,10 @@ void sw_tick(u16 k, u16 hit)
         if (!near && swk.v.y < -FALL_CAP)
             swk.v.y = -FALL_CAP;
     }
-    swk.p = vadd(swk.p, swk.v);
+    swk.p = world_wrap_fine(vadd(swk.p, swk.v));
     /* the moon under his feet, and the rocks, the station and the rest all round him */
     pu = ctr(swk.p);
-    dm = vsub(pu, mc);
+    dm = world_wrap_delta(vsub(pu, mc));
     int ground = 0;
     swk.gnd = 0;
     if (iabs(dm.x) < MOON_R + 300 && iabs(dm.y) < MOON_R + 300 && iabs(dm.z) < MOON_R + 300) {
@@ -550,6 +564,7 @@ void sw_tick(u16 k, u16 hit)
         if (vn < 0)
             swk.v = vsub(swk.v, vscale(h.n, vn));
     }
+    swk.p = world_wrap_fine(swk.p);
     pu = ctr(swk.p);
     int fwdv = vdot(swk.v, swk.f) >> 5;     /* he leans into his flight (steady: no more than a fifth of a turn) */
     swk.lean += ((swk.gnd ? 0 : fwdv > 5000 ? 5000 : fwdv < -2500 ? -2500 : fwdv) - swk.lean) >> 3;
@@ -559,12 +574,13 @@ void sw_tick(u16 k, u16 hit)
     if (!near && pu.y < SPACE_LO)
         swk.drop = 1;
     /* helpless out here with no pack, or far from the Arwing: it comes after a while */
-    int far = sh && !swk.gone && (iabs(ctr(sh->b.pos).x - pu.x) + iabs(ctr(sh->b.pos).z - pu.z) > 20000);
+    V3 gap = sh ? world_wrap_delta(vsub(ctr(sh->b.pos), pu)) : v3(0, 0, 0);
+    int far = sh && !swk.gone && iabs(gap.x) + iabs(gap.z) > 20000;
     int help = !pack && swk.kind == SWK_FLOAT;
-    if ((help || far) && !swk.call) {
+    if (opt_auto_retrieval() && (help || far) && !swk.call) {
         if (++swk.away == (help ? 480 : 900)) {
             sw_call();
-            swk.call = help ? 1 : 2;
+            swk.call = SWC_AUTO | (help ? SWC_BOARD : SWC_WAIT);
             if (help)
                 hint("No jet pack! Fox Station sells one.");
         }
@@ -599,6 +615,7 @@ int sw_frame(int ticks, V3 *at, V3 *vel, s32 *yaw)
     (void)ticks;
     if (!swk.on)
         return SWF_KEEP;
+    retrieval_policy();
     M3 m;
     body_m(&m);
     Rag *r = &rags[swk.slot];
@@ -630,7 +647,7 @@ int sw_land_at(V3 p)
 {
     if (!swk.on)
         return 0;
-    V3 mc = moon_c(), d = vsub(p, mc);
+    V3 mc = moon_c(), d = world_wrap_delta(vsub(p, mc));
     s32 L = vlen(d) | 1, s = 0;
     if (L < MOON_R + 3000) {       /* on the moon: down on its skin, wherever that is along the line from its middle */
         s = skin(d, L, 0, 0) + PELV;
@@ -639,7 +656,7 @@ int sw_land_at(V3 p)
     } else {
         p.y += PELV;
     }
-    swk.p = v3(p.x << FX, p.y << FX, p.z << FX);
+    swk.p = world_wrap_fine(v3(p.x << FX, p.y << FX, p.z << FX));
     swk.v = v3(0, 0, 0);
     return 1;
 }
@@ -651,29 +668,37 @@ void sw_view(V3 *p, V3 *fwd, V3 *up)
     *up = swk.u;
 }
 
-/* the camera stays out of the moon and the rocks */
+/* The camera stays out of the moon and rocks in the player's local map image.
+   Wrapping the camera alone would leave its look-at target a map width away. */
 void sw_cam_clear(V3 *pos)
 {
     if (!swk.on)
         return;
-    V3 mc = moon_c(), d = vsub(*pos, mc);
+    V3 mc = moon_c(), d = world_wrap_delta(vsub(*pos, mc));
     if (iabs(d.x) < MOON_R + 200 && iabs(d.y) < MOON_R + 200 && iabs(d.z) < MOON_R + 200) {
         s32 L = vlen(d) | 1, s = skin(d, L, 0, 0) + 120;
         if (L < s)
-            *pos = vadd(mc, v3(d.x * s / L, d.y * s / L, d.z * s / L));
+            *pos = vadd(vsub(*pos, d), v3(d.x * s / L, d.y * s / L, d.z * s / L));
     }
     for (int i = 0; i < 6 + nrocks; i++) {
-        V3 c = i < 6 ? belt_c(i) : rocks[i - 6].c, e = vsub(*pos, c);
+        V3 c = i < 6 ? belt_c(i) : rocks[i - 6].c, e = world_wrap_delta(vsub(*pos, c));
         s32 r = (i < 6 ? belt[i][3] : rocks[i - 6].r) + 120;
         if (iabs(e.x) < r && iabs(e.y) < r && iabs(e.z) < r) {
             s32 l = vlen(e) | 1;
             if (l < r)
-                *pos = vadd(c, v3(e.x * r / l, e.y * r / l, e.z * r / l));
+                *pos = vadd(vsub(*pos, e), v3(e.x * r / l, e.y * r / l, e.z * r / l));
         }
     }
 }
 
 /* ---- drawing ---- */
+
+/* Content keeps canonical world positions; a complete mesh is drawn in the
+   nearest image to this camera so a seam never splits its vertices. */
+static V3 camera_image(V3 p)
+{
+    return vadd(cam.pos, world_wrap_delta(vsub(p, cam.pos)));
+}
 
 /* a sphere of radius r at c (camera space) that is at least partly in the view */
 static int in_view(V3 c, s32 r)
@@ -724,7 +749,7 @@ __attribute__((noinline)) static void moon_draw(V3 c, s32 q)
         r_poly(d, 6, COLOR(M_CONCRETE, 2, fog_of(z)), -2, 0);
         return;
     }
-    V3 mc = moon_c(), cp = vsub(cam.pos, mc);
+    V3 mc = camera_image(moon_c()), cp = vsub(cam.pos, mc);
     V3 cv[42];
     if (q < (MOON_FULL / 4) * (MOON_FULL / 4)) {
         for (int i = 0; i < 42; i++)
@@ -771,9 +796,8 @@ __attribute__((noinline)) void sw_rocks_draw(void)
 {
     if (!props)
         return;
-    V3 mc = moon_c();
     for (int i = 0; i < 6; i++) {
-        V3 c = vadd(mc, v3(belt[i][0], belt[i][1], belt[i][2]));
+        V3 c = camera_image(belt_c(i));
         if (!worth(vsub(c, cam.pos), belt[i][3]))
             continue;
         myaw(&pm, i * 9000 + 3000);
@@ -791,7 +815,7 @@ static V3 target(void)
 /* the post stands on the moon: its up is out from the middle (a call of its own: its temporaries are not on the stack while it draws) */
 __attribute__((noinline)) static void post_up(V3 c)
 {
-    V3 u = vnorm(vsub(c, moon_c()));
+    V3 u = vnorm(world_wrap_delta(vsub(c, moon_c())));
     pm.u = u;
     pm.f = flat(v3(0, 0, ONE), u);
     pm.r = u;
@@ -804,19 +828,19 @@ __attribute__((noinline)) void sw_rings_draw(void)
         return;
     V3 mc = moon_c(), tg = obj_n ? target() : v3(0, -1, 0);
     for (int i = 0; i < 4; i++) {
-        V3 c = i < 3 ? vadd(mc, v3(bea[i][0], bea[i][1], bea[i][2])) : mc;
-        if (i == 3 && !worth(vsub(c, cam.pos), 4000))
+        V3 c = i < 3 ? sw_place(i) : mc;
+        if (i == 3 && !worth(world_wrap_delta(vsub(c, cam.pos)), 4000))
             continue;              /* (the post stands on the moon: when the moon is too far off to draw it, so is it) */
         if (i == 3)
             c = sw_place(3);
-        if (!worth(vsub(c, cam.pos), i < 3 ? 768 : 256))
+        if (!worth(world_wrap_delta(vsub(c, cam.pos)), i < 3 ? 768 : 256))
             continue;
         if (i < 3)
             myaw(&pm, 7000 + i * 18000);
         else
             post_up(c);
         model_body = c.x == tg.x && c.y == tg.y && c.z == tg.z ? M_ACCENT : M_STEEL;
-        if (model_place(&pp, c, &pm, i < 3 ? 768 : 256, 0, mdl_gate.radius))
+        if (model_place(&pp, camera_image(c), &pm, i < 3 ? 768 : 256, 0, mdl_gate.radius))
             model_draw(&mdl_gate, &pp);
     }
     model_body = M_CAR;
@@ -833,7 +857,7 @@ __attribute__((noinline)) static void pack_draw(void)
     M3 m;
     Place pl;
     body_m(&m);
-    if (!model_place(&pl, ctr(swk.p), &m, 256, 0, 200))
+    if (!model_place(&pl, camera_image(ctr(swk.p)), &m, 256, 0, 200))
         return;
     for (int i = 0; i < 5; i++) {
         MVert q[4] = {a[face[i][0]], a[face[i][1]], a[face[i][2]], a[face[i][3]]};
@@ -853,14 +877,15 @@ void sw_draw3d(void)
     sw_moon_near = props = 0;
     if (cam.pos.y < 14000)
         return;
-    s32 x = station_pos.x + SW_MOON_X - cam.pos.x, y = station_pos.y + SW_MOON_Y - cam.pos.y, z = station_pos.z + SW_MOON_Z - cam.pos.z;
+    V3 d = world_wrap_delta(vsub(moon_c(), cam.pos));
+    s32 x = d.x, y = d.y, z = d.z;
     sw_moon_near = iabs(x) < BELT_BOX + 4000 && iabs(y) < BELT_BOX + 4000 && iabs(z) < BELT_BOX + 4000;   /* (what he or the Arwing probes is within 4000 of the camera) */
     if ((u32)(y + MOON_FAR) > 2 * MOON_FAR || (u32)(x + MOON_FAR) > 2 * MOON_FAR || (u32)(z + MOON_FAR) > 2 * MOON_FAR)
         return;                    /* (the rocks and rings lie round it: none in sight either) */
     s32 q = (x >> 2) * (x >> 2) + (y >> 2) * (y >> 2) + (z >> 2) * (z >> 2);   /* its distance squared, over 16 */
     if (q > (MOON_FAR / 4) * (MOON_FAR / 4))
         return;
-    V3 mc = moon_c(), c = r_cam(mc);
+    V3 c = r_cam(vadd(cam.pos, d));
     moon_draw(c, q);
     if (q < ((SW_NEAR + PROP_R) / 4) * ((SW_NEAR + PROP_R) / 4) && in_view(c, PROP_R + 800)) {   /* (the rocks and rings lie within PROP_R of its middle, and are as large as 770) */
         props = 1;
@@ -874,7 +899,7 @@ void sw_draw3d(void)
 
 static void mark(V3 p, int c)
 {
-    V3 d = vsub(p, cam.pos);
+    V3 d = world_wrap_delta(vsub(p, cam.pos));
     while (iabs(d.x) > 30000 || iabs(d.y) > 30000 || iabs(d.z) > 30000)
         d = vshr(d, 1);
     s32 z = vdot(cam.m.f, d), rx = vdot(cam.m.r, d), ry = vdot(cam.m.u, d);
@@ -912,7 +937,7 @@ void sw_hud(void)
         return;
     if (obj_n) {                                  /* first: the longest line, and on the third row it lay over the man */
         static const char *const what[] = {"", "REACH BEACON A", "LAND ON THE MOON", "BEACON B", "BEACON C", "BOARD THE ARWING"};
-        V3 t = target(), d = vsub(t, s2f.pos);
+        V3 t = target(), d = world_wrap_delta(vsub(t, s2f.pos));
         p = d_cat(b, what[obj_n == 3 ? 3 + obj_s : obj_n]);
         p = d_cat(p, " ");
         p = d_num(p, vlen(vshr(d, 1)) * 2);
@@ -942,7 +967,7 @@ int sw_dbg(int cmd, int arg)
         obj_n = arg >= 1 && arg <= 3 ? arg : 0, obj_s = 0;
         return obj_n;
     case 81:                       /* what is going on: on, kind, on the ground, pack, called, objective and step */
-        return swk.on | swk.kind << 1 | swk.gnd << 4 | (sw_pack != 0) << 5 | swk.call << 6 | obj_n << 8 | obj_s << 12 | swk.t << 16;
+        return swk.on | swk.kind << 1 | swk.gnd << 4 | (sw_pack != 0) << 5 | (swk.call & SWC_KIND) << 6 | obj_n << 8 | obj_s << 12 | swk.t << 16;
     case 82:
         sw_pack = arg == 2 ? !sw_pack : arg;
         return sw_pack;
@@ -984,7 +1009,7 @@ int sw_dbg(int cmd, int arg)
     case 94:
         return swk.u.y;
     case 95:                       /* how far from the moon's middle (units) */
-        return swk.on ? vlen(vsub(ctr(swk.p), moon_c())) : -1;
+        return swk.on ? vlen(world_wrap_delta(vsub(ctr(swk.p), moon_c()))) : -1;
     }
     return -1;
 }

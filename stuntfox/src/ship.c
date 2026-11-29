@@ -5,6 +5,7 @@
 #include "ship.h"
 #include "gba.h"
 #include "world.h"
+#include "worldwrap.h"
 
 const V3 ship_gear[3] = {{0, -40, 250}, {-150, -40, -90}, {150, -40, -90}};
 static const V3 hull[] = {
@@ -317,8 +318,10 @@ void ship_update(Ship *s, u16 keys)
         b->acc.y -= (alt - 58000) >> 2;
 
     body_integrate(b);
+    b->pos = world_wrap_fine(b->pos);
 
     ship_settle(s);
+    b->pos = world_wrap_fine(b->pos);
     if (keys || s->gear < 3 || iabs(b->vel.x) + iabs(b->vel.y) + iabs(b->vel.z) > REST_V || iabs(b->w.x) + iabs(b->w.y) + iabs(b->w.z) > REST_V)
         rest = 0;
     else if (++rest >= REST_N) {                           /* (still: held as it lies) */

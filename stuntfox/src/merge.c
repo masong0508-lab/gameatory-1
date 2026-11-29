@@ -18,6 +18,7 @@
 #include "fx.h"
 #include "render.h"
 #include "world.h"
+#include "worldwrap.h"
 #include "palette.h"
 #include "tex.h"
 #include "physics.h"
@@ -443,10 +444,15 @@ static int is_vehicle(const u8 *e);
 static void entity_put(u8 *e, V3 p, s32 heading, V3 vel)
 {
     s32 *w = (s32 *)e;
-    w[E_PREV1 / 4] = w[E_PREV2 / 4] = w[E_X / 4];
-    w[E_PREV1 / 4 + 1] = w[E_PREV2 / 4 + 1] = w[E_Y / 4];
-    w[E_X / 4] = clamp(p.x, 2 * CELL, (CITY - 2) * CELL) * 2;
-    w[E_Y / 4] = clamp(p.z, 2 * CELL, (CITY - 2) * CELL) * 2;
+    p = world_wrap_point(p);
+    s32 x = p.x * 2, z = p.z * 2;
+    /* A seam is a translation, never a sweep through every wall in the city.
+       Payback's two historical positions must start on the destination side. */
+    int seam = iabs(x - w[E_X / 4]) > WORLD_WRAP_SPAN || iabs(z - w[E_Y / 4]) > WORLD_WRAP_SPAN;
+    w[E_PREV1 / 4] = w[E_PREV2 / 4] = seam ? x : w[E_X / 4];
+    w[E_PREV1 / 4 + 1] = w[E_PREV2 / 4 + 1] = seam ? z : w[E_Y / 4];
+    w[E_X / 4] = x;
+    w[E_Y / 4] = z;
     /* the heading alone: the s16 before it is a vehicle's roll (0xe its pitch), the box Payback's
        wall test sweeps, and is Payback's to set */
     *(s16 *)(e + E_HEAD) = (heading & 0xffff) * 5760 >> 16;
@@ -469,6 +475,18 @@ static void man_put(u8 *e, V3 p, s32 heading)
     entity_put(e, p, heading, v3(0, 0, 0));
     w[E_PREV1 / 4] = w[E_PREV2 / 4] = w[E_X / 4];
     w[E_PREV1 / 4 + 1] = w[E_PREV2 / 4 + 1] = w[E_Y / 4];
+}
+
+/* Payback still owns ordinary walking and its helicopter. Rebase its record
+   in its own half-unit coordinates without changing height, heading or speed. */
+static void foot_wrap(u8 *e)
+{
+    s32 *w = (s32 *)e;
+    s32 x = world_wrap_axis(w[E_X / 4], 1), z = world_wrap_axis(w[E_Y / 4], 1);
+    if (x != w[E_X / 4] || z != w[E_Y / 4]) {
+        w[E_X / 4] = w[E_PREV1 / 4] = w[E_PREV2 / 4] = x;
+        w[E_Y / 4] = w[E_PREV1 / 4 + 1] = w[E_PREV2 / 4 + 1] = z;
+    }
 }
 
 /* can Payback's man stand at (x, z) (units) at street level: not inside a building, up on a
@@ -1533,15 +1551,11 @@ static void car_bump(void)
     }
 }
 
-/* Payback's map ends two cells in from its edge */
+/* Keep the car inside Payback's valid cells, carrying the fractional overshoot
+   to the opposite edge. This also applies while an empty car coasts. */
 static void car_fence(void)
 {
-    const s32 lo = (2 * CELL) << FX, hi = ((CITY - 2) * CELL) << FX;
-    Body *b = &car.b;
-    if (b->pos.x < lo) b->pos.x = lo, b->vel.x = iabs(b->vel.x) >> 1;
-    if (b->pos.x > hi) b->pos.x = hi, b->vel.x = -iabs(b->vel.x) >> 1;
-    if (b->pos.z < lo) b->pos.z = lo, b->vel.z = iabs(b->vel.z) >> 1;
-    if (b->pos.z > hi) b->pos.z = hi, b->vel.z = -iabs(b->vel.z) >> 1;
+    car.b.pos = world_wrap_fine(car.b.pos);
 }
 
 static int air_ticks, loop_top, upside_ticks;
@@ -1793,8 +1807,15 @@ static void swim_move(u8 *me, s32 dx, s32 dz)
     s32 sy = swim_at.y, sw;                            /* (his height for the bank tests: the surface he rises to) */
     if (world_water(swim_at.x, swim_at.z, &sw) && sy < sw)
         sy = sw;
-    if (q.x < 2 * CELL || q.z < 2 * CELL || q.x >= (CITY - 2) * CELL || q.z >= (CITY - 2) * CELL)
+    if (q.x < WORLD_WRAP_LO || q.z < WORLD_WRAP_LO || q.x >= WORLD_WRAP_HI || q.z >= WORLD_WRAP_HI) {
+        q = world_wrap_point(q);
+        s32 g = world_ground(q.x, q.z);
+        if (world_water(q.x, q.z, &sw))
+            swim_at = v3(q.x, sw, q.z);            /* a translation, not a fresh swim: keep heading and stroke time */
+        else if (g <= sy + SWIM_CLIMB && street_at(q.x, q.z))
+            swim_land(me, v3(q.x, g, q.z));
         return;
+    }
     s32 fx = q.x + (dx > 0 ? SWIM_BODY : dx < 0 ? -SWIM_BODY : 0);
     s32 fz = q.z + (dz > 0 ? SWIM_BODY : dz < 0 ? -SWIM_BODY : 0);
     int i = cell_of(swim_at.x, swim_at.z), j = cell_of(fx, fz);
@@ -2898,11 +2919,13 @@ static int shore_find(V3 p)
             for (int j = -rr; j <= rr; j++) {
                 if (iabs(i) != rr && iabs(j) != rr)
                     continue;                      /* (the ring alone) */
-                s32 x0 = (cx + i) << 10, z0 = (cz + j) << 10, w;
+                s32 x0 = (cx + i) * CELL, z0 = (cz + j) * CELL, w;
                 s32 x = clamp(p.x, x0 + 160, x0 + 864), z = clamp(p.z, z0 + 160, z0 + 864);
+                x = world_wrap_axis(x, 0), z = world_wrap_axis(z, 0);
                 if (world_water(x, z, &w) || !street_at(x, z))
                     continue;
-                s32 d = iabs(x - p.x) + iabs(z - p.z);
+                V3 gap = world_wrap_delta(v3(x - p.x, 0, z - p.z));
+                s32 d = iabs(gap.x) + iabs(gap.z);
                 if (d < best)
                     best = d, shore_x = x, shore_z = z;
             }
@@ -2970,6 +2993,8 @@ static void bail_frame(u8 *me, int ticks)
         bail = 0;
         return;
     }
+    if (!opt_auto_retrieval() && r->state >= RAG_RISE)
+        r->state = RAG_REST, r->age = 0;           /* Off also cancels an automatic get-up already in progress. */
     if (PB_RESPAWN > 0 || bail_dead) {             /* Payback is bringing him back: the body lies till then */
         bail_dead = 1;                             /* (an ordinary death: no banner, see build.py's MERGE_NO_POPUPS) */
         if (!PB_RESPAWN && me)
@@ -2979,7 +3004,7 @@ static void bail_frame(u8 *me, int ticks)
     if (!bail_out) {                               /* Payback has not let him out yet */
         if (me && is_person(me))
             bail_out = 1, shore_x = 0;
-        else if (++bail_in > 90 && car_ent && is_car(car_ent) && car_ent[E_STATE] < 6) {
+        else if ((bail_in += bail_in < 255) > 90 && opt_auto_retrieval() && car_ent && is_car(car_ent) && car_ent[E_STATE] < 6) {
             bail_stop();                           /* (it will not: back in the car, wherever it has rolled) */
             car_take(car_ent);
             return;
@@ -2995,11 +3020,13 @@ static void bail_frame(u8 *me, int ticks)
         /* in the water: Payback's man waits on the bank (in the water it would drown him), and the
            body, once it floats, drifts there and gets up on it */
         man_put(hero, v3(shore_x, 0, shore_z), bail_yaw);
-        if (r->state == RAG_REST) {
-            s32 dx = shore_x - p.x, dz = shore_z - p.z, d = iabs(dx) + iabs(dz), v = 5 + d / 96;   /* (at most
+        if (r->state == RAG_REST && opt_auto_retrieval()) {
+            V3 gap = world_wrap_delta(v3(shore_x - p.x, 0, shore_z - p.z));
+            s32 dx = gap.x, dz = gap.z, d = iabs(dx) + iabs(dz), v = 5 + d / 96;   /* (at most
                                                       two seconds from six cells out) */
             v = v * ticks < d ? v * ticks : d;
             r->o[0] += dx * v / (d | 1), r->o[2] += dz * v / (d | 1);
+            r->o[0] = world_wrap_axis(r->o[0], 0), r->o[2] = world_wrap_axis(r->o[2], 0);
             s32 dy = (s16)(fatan2(dx, dz) - bail_yaw), most = 120 * ticks;   /* (turning to the bank in a
                                                       second or two: the camera swings round it, not through it) */
             bail_yaw = (bail_yaw + clamp(dy, -most, most)) & 0xffff;
@@ -3010,9 +3037,9 @@ static void bail_frame(u8 *me, int ticks)
         man_put(hero, p, bail_yaw);                /* under the body (the minimap and the police see him there;
                                                       a roof, a bridge or a ramp: Payback stands him on its floor
                                                       there, as it does on foot) */
-    if (r->state == RAG_FLY && r->age > 480)
+    if (r->state == RAG_FLY && r->age > 480 && opt_auto_retrieval())
         r->state = RAG_REST;                       /* (a superball: enough) */
-    if (r->state == RAG_REST) {
+    if (r->state == RAG_REST && opt_auto_retrieval()) {
         if (wet) {                                 /* (afloat, nowhere near a bank: Payback's man in the water, its) */
             man_put(hero, p, bail_yaw);
             bail_stop();
@@ -3125,6 +3152,7 @@ static void ghost_ship(void)
     b->vel.y -= G_ACC;
     b->vel = vsub(b->vel, vshr(b->vel, 8));
     b->pos = vadd(b->pos, b->vel);
+    b->pos = world_wrap_fine(b->pos);
     if (iabs(b->vel.x) + iabs(b->vel.y) + iabs(b->vel.z) > 512) {
         V3 d = vnorm(vshr(b->vel, 2));
         b->m.f = vnorm(vadd(b->m.f, vshr(vsub(d, b->m.f), 4)));
@@ -3132,11 +3160,10 @@ static void ghost_ship(void)
         mrotate(&b->m, vscale(b->m.f, 260));
         morth(&b->m);
     }
-    const s32 lo = (2 * CELL) << FX, hi = ((CITY - 2) * CELL) << FX;
     s32 g = surface_fine(b->pos), w;
     if (world_water(b->pos.x >> FX, b->pos.z >> FX, &w) && g < w << FX)
         g = w << FX;                               /* (down on the water, not through it to the bottom) */
-    if (b->pos.y < g + (50 << FX) || ++ghost_t > 900 || b->pos.x < lo || b->pos.x > hi || b->pos.z < lo || b->pos.z > hi) {
+    if (b->pos.y < g + (50 << FX) || ++ghost_t > 900) {
         V3 p = vshr(b->pos, FX);
         if (p.y < (g >> FX) + 40)
             p.y = (g >> FX) + 40;
@@ -3329,6 +3356,38 @@ void sf_phys(u8 *out, u8 *e)
     memo_hk[i] = h;
 }
 
+/* Hold SELECT remains an explicit way home when automatic retrieval is off.
+   A ground ragdoll stands on its current floor; in water it uses a nearby bank
+   or the safe Payback shadow, then the usual Arwing call takes over. */
+static void bail_retrieve(void)
+{
+    if (!bail || PB_RESPAWN > 0)
+        return;
+    /* Payback may have refused the door: there is no pedestrian shadow yet.
+       An explicit call can still return to that car while automatic fallback
+       is disabled. */
+    if (!bail_out && !hero && car_ent && is_car(car_ent) && car_ent[E_STATE] < 6) {
+        bail_stop();
+        car_take(car_ent);
+        return;
+    }
+    if (!hero || *(s16 *)(hero + E_HEALTH) <= 0)
+        return;
+    V3 p = world_wrap_point(rag_pelvis(&rags[bail - 1]));
+    s32 w, fl = rag_floor(p.x, p.z, p.y);
+    if (world_water(p.x, p.z, &w) && fl < w + 100) {
+        if (shore_find(p))
+            p = v3(shore_x, 0, shore_z);
+        else
+            p = entity_pos(hero);
+        fl = rag_floor(p.x, p.z, p.y);
+    }
+    man_put(hero, p, bail_yaw);
+    man_height(hero, fl);
+    bail_stop();
+    boarding = 1;
+}
+
 /* ---- the frame ---- */
 
 /* who moves the player this frame: Payback, our car or the Arwing */
@@ -3340,8 +3399,12 @@ static void choose_mode(u8 *me)
             bail_car();
     }
     if (bail) {
-        if (call_req && sw_on())
-            sw_call();                                 /* (a body calls nothing, but a space walker's Arwing comes) */
+        if (call_req) {
+            if (sw_on())
+                sw_call();
+            else
+                bail_retrieve();
+        }
         call_req = 0;
     }
     if (!me || (bail && me == car_ent))
@@ -3358,7 +3421,7 @@ static void choose_mode(u8 *me)
         swimming = climbing = 0;
         if (call_req)
             want_ship = 60;                            /* out of the car, then the Arwing comes */
-        if (car_wet > 20 && !want_ship) {
+        if (car_wet > 20 && !want_ship && opt_auto_retrieval()) {
             /* in the water: he gets out (Payback lets him, see build.py) and swims while it sinks */
             car.b.vel.x = car.b.vel.z = 0;
             *(s16 *)(me + E_SPEED) = *(s16 *)(me + E_SPEED + 2) = 0;
@@ -3522,6 +3585,8 @@ static void man_follow(u8 *me)
 
 static void step(u8 *me, int ticks)
 {
+    if (mode == FOOT && me && !swimming && !bail)
+        foot_wrap(me);
     car_knocked();
     hits |= keys & ~prev_keys;                         /* (a frame can pass with no tick in it) */
     int dead = mode == DRIVE && car_dead();

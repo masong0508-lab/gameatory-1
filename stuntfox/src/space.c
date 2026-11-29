@@ -4,6 +4,7 @@
 #include "palette.h"
 #include "model.h"
 #include "world.h"
+#include "worldwrap.h"
 #ifdef MERGE
 #include "planet.h"
 #endif
@@ -74,7 +75,7 @@ void space_station(int map)
     station_pos = station_at(map);
     nrocks = NROCK;
     for (int i = 0; i < nrocks; i++) {
-        rocks[i].c = vadd(station_pos, v3(spots[i][0], spots[i][1], spots[i][2]));
+        rocks[i].c = world_wrap_point(vadd(station_pos, v3(spots[i][0], spots[i][1], spots[i][2])));
         rocks[i].r = spots[i][3];
     }
 }

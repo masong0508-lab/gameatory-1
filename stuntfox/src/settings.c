@@ -39,8 +39,13 @@ static u8 fps_now;
 #define E_HEALTH 0x68
 #define E_SCORE 0x90
 #define PB_SFX ((void (*)(int, int))0x0807702d)      /* its menus' sounds: 0x20 the cursor, 0x21 a pick */
+#ifdef SETTINGS_HOST
+#define SFX_MOVE() ((void)0)
+#define SFX_PICK() ((void)0)
+#else
 #define SFX_MOVE() PB_SFX(0x20, 0x3bbe)
 #define SFX_PICK() PB_SFX(0x21, 0x3400)
+#endif
 
 enum { O_TARGET, O_TIME, O_DIFF, O_WANTED, O_LIVES, O_DAMAGE, O_SCORE,
        O_CARSPD, O_ACCEL, O_GRIP, O_DRIFT, O_STEER, O_CGRAV, O_BOOSTK, O_UNLIM,
@@ -157,7 +162,10 @@ static const Opt opts[O_N] = {
     [O_PLANET] = {"Planet view", l_offon, 2, 1, 4, 28, 1},
     [O_THEME] = {"Title music", l_theme, 2, 0, 4, 29, 1},
 };
-#define ROWS (O_N + 2)             /* then RESET ALL and BACK */
+#define O_RETRIEVE O_N
+#define O_RESET (O_N + 1)
+#define O_BACK (O_N + 2)
+#define ROWS (O_N + 3)             /* then Auto retrieval, Reset all and Back */
 
 static u8 pos[O_N];                /* each one's place along its slider */
 u8 opt_ticker = 1;
@@ -214,6 +222,15 @@ static void speed_tick(int ticks)
 
 static u32 pk[4];                  /* the packed choices of words 1..4 (what opt_save and pack_x give), kept until apply() says a choice moved */
 #define PK_OK 0x80000000u          /* (set in pk[0]: word 1 only has the shield's 3 bits) */
+#define PK_NO_RETRIEVAL 0x40000000u /* extras bit 30; zero retains the original automatic recovery */
+
+/* Keep the existing pos[] and pk[] footprints: the PS1 native build shares
+   this memory with its GBA guest. This new choice uses a previously unused
+   extras bit, and is not one of the original pos[] entries. */
+int opt_auto_retrieval(void)
+{
+    return !(pk[3] & PK_NO_RETRIEVAL);
+}
 
 static void apply(void)
 {
@@ -269,7 +286,8 @@ static void pack_all(void)
 {
     if (pk[0] & PK_OK)
         return;
-    pk[0] = pk[1] = pk[2] = pk[3] = 0;
+    pk[0] = pk[1] = pk[2] = 0;
+    pk[3] &= PK_NO_RETRIEVAL;
     for (int i = 0; i < O_N; i++) {
         const Opt *o = &opts[i];
         pk[o->word - 1] |= code(o, pos[i]) << o->shift;
@@ -299,6 +317,7 @@ void opt_load(const u32 *w)
         u32 c = (o->word == 4 ? x[4] : w[o->word]) >> o->shift & ((1 << o->bits) - 1);
         pos[i] = c < o->n ? (c + o->def) % o->n : o->def;
     }
+    pk[3] = x[4] & PK_NO_RETRIEVAL;
     apply();
 }
 
@@ -444,11 +463,15 @@ void opt_open(void)
 
 static void change(int d)
 {
-    int n = opts[row].n, p = pos[row] + d;
+    int n = row == O_RETRIEVE ? 2 : opts[row].n;
+    int old = row == O_RETRIEVE ? !opt_auto_retrieval() : pos[row], p = old + d;
     p = p < 0 ? 0 : p >= n ? n - 1 : p;
-    if (p == pos[row])
+    if (p == old)
         return;
-    pos[row] = p;
+    if (row == O_RETRIEVE)
+        pk[3] = (pk[3] & ~PK_NO_RETRIEVAL) | (p ? PK_NO_RETRIEVAL : 0);
+    else
+        pos[row] = p;
     apply();
     sg_sane();
     SFX_MOVE();
@@ -470,21 +493,23 @@ int opt_input(u16 hit, u16 keys)
     int lr = keys & (KEY_LEFT | KEY_RIGHT);
     rep = lr ? rep + (rep < 255) : 0;
     int go = (hit & (KEY_LEFT | KEY_RIGHT)) || (rep > 24 && rep % 6 == 0);
-    if (go && row < O_N && lr)
+    if (go && row <= O_RETRIEVE && lr)
         change(lr & KEY_LEFT ? -1 : 1);
     if (!(hit & KEY_A))
         return 0;
-    if (row == O_N + 1) {
+    if (row == O_BACK) {
         SFX_PICK();
         return 1;
     }
     for (int i = 0; i < O_N; i++)
-        if (row == O_N || row == i)
+        if (row == O_RESET || row == i)
             pos[i] = opts[i].def;
+    if (row == O_RETRIEVE || row == O_RESET)
+        pk[3] &= ~PK_NO_RETRIEVAL;
     apply();
     sg_sane();
     SFX_PICK();
-    if (row == O_N)
+    if (row == O_RESET)
         sg_note("Settings back to normal.");
     return 0;
 }
@@ -508,25 +533,31 @@ void opt_draw(void)
             p = d_cat(b, opts[i].name);
             p = d_cat(p, ": ");
             d_cat(p, opts[i].label[pos[i]]);
+        } else if (i == O_RETRIEVE) {
+            p = d_cat(b, "Auto retrieval: ");
+            d_cat(p, l_onoff[!opt_auto_retrieval()]);
         } else
-            d_cat(b, i == O_N ? "Reset all" : "Back");
+            d_cat(b, i == O_RESET ? "Reset all" : "Back");
         pb_text(120 - pb_text_w(b, PBF_WHITE) / 2, y, b, i == row ? PBF_RED : PBF_WHITE);
-        if (i == row && i < O_N)
+        if (i == row && i <= O_RETRIEVE)
             arrow(4, y, -1), arrow(232, y, 1);
     }
     if (top > 0) pb_text(116, 24, "^", PBF_WHITE);
     if (top + 8 < ROWS) pb_text(116, 120, "v", PBF_WHITE);
     /* the slider of the line picked: gold up to where it is, a white mark at its default */
-    if (row < O_N) {
-        int n = opts[row].n, x0 = 40, wd = 160;
-        int kx = x0 + pos[row] * wd / (n - 1), dx = x0 + opts[row].def * wd / (n - 1);
+    if (row <= O_RETRIEVE) {
+        int n = row == O_RETRIEVE ? 2 : opts[row].n, x0 = 40, wd = 160;
+        int p = row == O_RETRIEVE ? !opt_auto_retrieval() : pos[row];
+        int def = row == O_RETRIEVE ? 0 : opts[row].def;
+        int kx = x0 + p * wd / (n - 1), dx = x0 + def * wd / (n - 1);
         d_rect(x0, 131, wd, 3, 0x100 | 109);
         d_rect(x0, 131, kx - x0, 3, 0x100 | 162);
         d_rect(dx, 135, 1, 3, 0x100 | 193);
         d_rect(kx - 2, 128, 5, 9, 0x100 | 193);
     }
     {
-        const char *h = row == O_SPEED && pos[O_SPEED] ? "Less reach and tiles when slow" : "<> change  A default  B back";
+        const char *h = row == O_RETRIEVE && !opt_auto_retrieval() ? "Hold SELECT for manual retrieval" :
+                        row == O_SPEED && pos[O_SPEED] ? "Less reach and tiles when slow" : "<> change  A default  B back";
         pb_text(120 - pb_text_w(h, PBF_WHITE) / 2, 146, h, PBF_WHITE);
     }
 }

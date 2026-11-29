@@ -5,6 +5,7 @@
 #include "palette.h"
 #include "model.h"
 #include "world.h"
+#include "worldwrap.h"
 #include "draw2d.h"
 #include "traffic.h"
 #include "ragdoll.h"
@@ -34,6 +35,7 @@ static s32 rnd(s32 lo, s32 hi)
 /* length of any offset (vlen wants components under 46000) */
 static s32 dist(V3 d)
 {
+    d = world_wrap_delta(d);
     int s = 0;
     while (iabs(d.x) > 30000 || iabs(d.y) > 30000 || iabs(d.z) > 30000)
         d = vshr(d, 1), s++;
@@ -43,6 +45,7 @@ static s32 dist(V3 d)
 /* a length to within a few percent, with no square root (the size of a bracket is no more exact than that) */
 static s32 rlen(V3 d)
 {
+    d = world_wrap_delta(d);
     s32 a = iabs(d.x), b = iabs(d.y), c = iabs(d.z), t;
     if (a < b) t = a, a = b, b = t;
     if (b < c) t = b, b = c, c = t;
@@ -53,6 +56,7 @@ static s32 rlen(V3 d)
 /* a direction along d, ONE long to within a few percent, with one division */
 static V3 rdir(V3 d)
 {
+    d = world_wrap_delta(d);
     while (iabs(d.x) > 60000 || iabs(d.y) > 60000 || iabs(d.z) > 60000)
         d = vshr(d, 1);
     s32 l = rlen(d);
@@ -65,6 +69,7 @@ static V3 rdir(V3 d)
 /* a unit vector along any offset */
 static V3 dir_of(V3 d)
 {
+    d = world_wrap_delta(d);
     while (iabs(d.x) > 30000 || iabs(d.y) > 30000 || iabs(d.z) > 30000)
         d = vshr(d, 1);
     return vnorm(d);
@@ -227,8 +232,8 @@ static int spawn(int kind, V3 p, V3 home)
         if (foes[i].kind == F_NONE) {
             Foe *f = &foes[i];
             f->kind = kind;
-            f->p = p;
-            f->home = home;
+            f->p = world_wrap_point(p);
+            f->home = world_wrap_point(home);
             f->v = v3(0, 0, 0);
             f->hp = kind == F_CARRIER ? 50 : 4 + jobs_done / 3;
             f->cool = rnd(40, 120);
@@ -265,7 +270,7 @@ static V3 gate_pos(int i, s32 *heading)
     s32 a = i * 65536 / NGATE + 4000;
     if (heading)
         *heading = a + 16384;
-    return vadd(station_pos, v3((11000 * fsin(a)) >> 14, (i & 1) ? 1600 : -1400, (11000 * fcos(a)) >> 14));
+    return world_wrap_point(vadd(station_pos, v3((11000 * fsin(a)) >> 14, (i & 1) ? 1600 : -1400, (11000 * fcos(a)) >> 14)));
 }
 
 /* a flat roof the Arwing can land on, wide enough and higher than a bridge (Freedom City's are 1536) */
@@ -422,7 +427,7 @@ static void medals_init(void)
         {3000, -5000, 15000}, {17000, 6000, 8000},
     };
     for (int i = 0; i < 6; i++)
-        medal_at[i] = vadd(station_pos, v3(sp[i][0], sp[i][1], sp[i][2]));
+        medal_at[i] = world_wrap_point(vadd(station_pos, v3(sp[i][0], sp[i][1], sp[i][2])));
     int n = 6;
     for (int k = 0; k < world.nbox && n < NMEDAL; k++) {
         /* the tallest box not too close to one already chosen (of equals the biggest: a tower's
@@ -1566,6 +1571,13 @@ void sg_tick(Ship *s, u16 keys, u16 hit)
         foes_tick(s);
         shots_tick(s);
         sgx_tick();
+        /* Authored and procedural foes share the same repeating map. Keep
+           both their current position and their patrol home reachable. */
+        for (int i = 0; i < NFOE; i++)
+            if (foes[i].kind) {
+                foes[i].p = world_wrap_point(foes[i].p);
+                foes[i].home = world_wrap_point(foes[i].home);
+            }
     }
     if (job_time && sg_state == SG_FLY && !--job_time)
         job_end(0);
