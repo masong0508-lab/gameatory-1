@@ -151,6 +151,7 @@ class PaybackRom:
         self.new_columns = {}
         self.marker_columns = []
         self.painted = {}
+        self.mission_source_grids = {}  # earlier layouts used to generate already-shipped jobs
         self._orig_grids = {}
         self._index = None
         self.runtime_metadata = None

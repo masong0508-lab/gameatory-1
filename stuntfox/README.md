@@ -230,7 +230,10 @@ You start in the stunt stadium beside the Arwing. Drive through the east gate
 and continue to the waterfront junction. Turn along the quay to follow the
 warehouse fronts, or cross the market streets back to the west gate. The
 shoreline, buildings and two-lane street network share one 128 × 128 map.
-The merged campaign still reserves its twelfth map for the larger world.
+In the merged campaign, the same warehouse quay is part of Desert Deathmatch
+(map 6). Take the causeway north from the island's northern road, then turn
+east or west along the waterfront. The larger world still has a reserved
+twelfth map slot.
 
 The standalone link reserves at least 3 KiB below the system stack. Rendering,
 city drawing, model drawing and fixed-point math stay in fast ARM IWRAM;

@@ -109,6 +109,7 @@ def hand_info(root=CONTENT):
 
 
 def build_map(level, a, hand):
+    a = getattr(a, 'mission_source', a)
     gm = GMap(level, a, hand)
     lv = level
     rings_made = 0
