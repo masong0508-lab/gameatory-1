@@ -50,6 +50,8 @@ void *sf_resolve(u32 a, u32 *avail){
 }
 void *sf_native_of(u32 a){
   u32 g=a&~1u, lo=0, hi=sfnat_nent;
+  if (hi && g < sfnat_ent[0][0])
+    return 0;
   while(lo<hi){ u32 m=(lo+hi)>>1; u32 v=sfnat_ent[m][0]; if(v==g) return (void*)sfnat_ent[m][1]; if(v<g) lo=m+1; else hi=m; }
   return 0;
 }
