@@ -380,15 +380,6 @@ static void lat(Lat *L, const Ctx *c, int mode)
     }
 }
 
-/* lattice point (i, j) in camera space; 1: it was clamped to the horizon */
-static inline int lv(const Lat *L, V3 *o, int i, int j)
-{
-    if (L->qx[i] + L->qz[j] > L->qm)
-        return gv(L->c, o, i << 13, j << 13, 0);
-    lattice_v(L, o, i, j);
-    return 0;
-}
-
 static inline s32 mx(s32 a, s32 b) { return a > b ? a : b; }
 
 /* Is the rectangle of the lattice (i0, j0) .. (i1, j1) wholly behind us or out at the view's right or left? Only
@@ -409,7 +400,7 @@ static inline int lq_color(const Lat *L, int m, int i0, int j0, int i1, int j1, 
     return 0x100 | pl_col[m][(q * 2 < L->t1 ? (q * 6 < L->t1 ? 0 : 1) : 2) + 3 * (r3 >> 3)][r3 & 7];
 }
 
-static void lq_draw(const Lat *L, int i0, int j0, int i1, int j1, int color)
+static void lq_draw_cached(const Lat *L, int i0, int j0, int i1, int j1, int color, s16 (*projected)[2])
 {
     if (mx(L->qx[i0], L->qx[i1]) + mx(L->qz[j0], L->qz[j1]) > L->qm) {
         const Ctx *c = L->c;
@@ -420,11 +411,23 @@ static void lq_draw(const Lat *L, int i0, int j0, int i1, int j1, int color)
         return;
     }
     V3 v[4];
-    lv(L, &v[0], i0, j0);
-    lv(L, &v[1], i1, j0);
-    lv(L, &v[2], i1, j1);
-    lv(L, &v[3], i0, j1);
-    r_poly(v, 4, color, 0, 1);
+    lattice_v(L, &v[0], i0, j0);
+    lattice_v(L, &v[1], i1, j0);
+    lattice_v(L, &v[2], i1, j1);
+    lattice_v(L, &v[3], i0, j1);
+    if (projected) {
+        /* The high-altitude cells have even endpoints and span exactly two
+           lattice steps. Their four corners index the shared 9 x 9 grid. */
+        s16 (*row)[2] = projected + (i0 >> 1) * 9 + (j0 >> 1);
+        s16 *cache[4] = {row[0], row[9], row[10], row[1]};
+        r_bg_cached_quad(v, cache, color);
+    } else
+        r_poly(v, 4, color, 0, 1);
+}
+
+static void lq_draw(const Lat *L, int i0, int j0, int i1, int j1, int color)
+{
+    lq_draw_cached(L, i0, j0, i1, j1, color, 0);
 }
 
 static void lq(const Lat *L, int m, int i0, int j0, int i1, int j1, int r3)
@@ -515,6 +518,7 @@ static void patch(const Ctx *c)
        colour for the disc's), finer the nearer */
     const s32 far = ((c->dmax + 16000) >> 5) * ((c->dmax + 16000) >> 5) >> 9;
     if (hi) {
+        s16 (*projected)[2] = r_ground_projection_cache();
         lat_vertical(L);
         const u16 *sb = pl_sb[m][3];
         for (int i = sb[0]; i < sb[1]; i++) {
@@ -532,7 +536,7 @@ static void patch(const Ctx *c)
             for (int x = i0; x < i1; x += 2)
                 for (int z = j0; z < j1; z += 2)
                     if (!off(L, x, z, x + 2, z + 2) && !off_vertical(L, x, z))
-                        lq_draw(L, x, z, x + 2, z + 2, color);
+                        lq_draw_cached(L, x, z, x + 2, z + 2, color, projected);
         }
         return;
     }

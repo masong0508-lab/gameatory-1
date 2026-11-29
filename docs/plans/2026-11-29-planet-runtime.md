@@ -82,6 +82,30 @@ Fresh stock observations found live masks concentrated in r0–r7, supporting
 the compact empty-group skip instead. This revision follows the measured
 memory and workload evidence; the same native runtime acceptance still applies.
 
+## Task 3: Reuse high-altitude lattice projections after camera clipping
+
+Exact matched GBA measurements at an altitude of 35000 showed `f6cfb8a`
+was 7.07% slower at nadir and 12.08% slower at the tilted horizon than
+`8d12771`. Keep the corrected, conforming mesh from Task 1 and reduce repeated
+camera-space projection work. Limit changes to `stuntfox/src/planet.c`,
+`stuntfox/src/render.c`, `stuntfox/src/render.h` and focused planet tests.
+
+1. Use up to 324 bytes of existing frame scratch to hold the 81 projected
+   lattice slots for one high-altitude patch. When scratch is unavailable,
+   use the existing ordinary polygon path. Add no persistent state.
+2. Carry the four original corner tags through the existing camera clip
+   loop in the cached path. Use the same projection for new intersections
+   and keep ordinary polygons free of tag handling. Keep the horizon
+   geometry, rectangle color and haze, lower-altitude output and draw order.
+3. Keep the B3 guest-to-native cache availability call once per patch.
+   The native PS1 renderer returns null, so it uses its current ordinary
+   polygon path without allocating extra scratch or converting the planet
+   module to native code. Validate placement with a fresh B3 build.
+4. Test ordered geometry, camera clipping and scratch fallback in both
+   arithmetic configurations with GCC and Clang. Verify a broken tag or
+   cache index fails, then run the ROM-free source gates. The controller
+   owns fresh build and matched GBA native-frame acceptance.
+
 ## Controller integration and acceptance
 
 - Independently review each task; publish small stacked draft PRs only after

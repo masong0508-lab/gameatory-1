@@ -497,6 +497,88 @@ static int exact_geometry(void)
     return 0;
 }
 
+static int cached_clipping(void)
+{
+    pool_at = __pool_a;
+    npoly = nbg = 0;
+    focal = FOCAL_NORMAL;
+    s16 (*projected)[2] = r_ground_projection_cache();
+#ifdef PS1
+    if (projected || pool_at != __pool_a) {
+        fprintf(stderr, "native PS1 must keep using ordinary ground polygons\n");
+        return 1;
+    }
+#else
+    if (!projected || pool_at - __pool_a != 324) {
+        fprintf(stderr, "ground cache must reserve 324 scratch bytes\n");
+        return 1;
+    }
+    /* Clip the left and top sides, leaving one original corner and three
+       intersections. Submit its warmed corner under a different quad index. */
+    const V3 v[4] = {{-1600,-320,1024}, {300,-320,1024},
+                     {300,1000,1024}, {-1600,1000,1024}};
+    for (int first = 0; first < 4; first++) {
+        V3 rotated[4];
+        s16 *slots[4];
+        for (int i = 0; i < 4; i++) {
+            int j = (i + first) % 4;
+            rotated[i] = v[j];
+            slots[i] = projected[j];
+        }
+        int start = nbg;
+        r_poly(rotated, 4, 0x10f, 0, 1);
+        r_bg_cached_quad(rotated, slots, 0x10f);
+        if (nbg != start + 2) {
+            fprintf(stderr, "camera clipping lost or duplicated a cached quad\n");
+            return 1;
+        }
+        const Poly *ordinary = polygon(start), *cached = polygon(start + 1);
+        if (ordinary->n != 4 || cached->n != ordinary->n ||
+            cached->color != ordinary->color ||
+            memcmp(cached->xy, ordinary->xy, 2 * ordinary->n * sizeof(s16))) {
+            fprintf(stderr, "cached quad changed the ordered camera intersections (rotation %d)\n", first);
+            return 1;
+        }
+        if (projected[0][0] >= 0 || projected[2][0] >= 0 || projected[3][0] >= 0 ||
+            projected[1][0] != 2557 || projected[1][1] != 1960) {
+            fprintf(stderr, "only the original surviving corner should enter the projection cache\n");
+            return 1;
+        }
+    }
+#endif
+    return 0;
+}
+
+static int scratch_fallback(void)
+{
+    const Ctx c = {{16384,0,0}, {0,0,16384}, {0,16384,0},
+                   35000, 819, 14000000, 115000, 49536, 65536, 10000000, sun};
+    uint64_t empty = geometry_hash;
+    draw_map(&c, 1);
+    int polygons = nbg, full_used = pool_at - __pool_a;
+    uint64_t full = geometry_hash;
+
+    /* Leave the lattice and horizon's 1 KiB scratch reserve, but no
+       room for the cache as well. All this view's polygons still fit. */
+    struct { Lat l; Horizon h; } scratch;
+    u8 *start = __pool_a_end - ((sizeof scratch + 3) & ~3u) - 1024;
+    pool_at = start;
+    nbg = npoly = 0;
+    geometry_hash = empty;
+    patch(&c);
+    capture_geometry();
+    int expected_saved = 324;
+#ifdef PS1
+    expected_saved = 0;
+#endif
+    if (!polygons || nbg != polygons || geometry_hash != full ||
+        full_used - (pool_at - start) != expected_saved) {
+        fprintf(stderr, "ground scratch fallback changed polygon order, color or projection\n");
+        return 1;
+    }
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 2) return 2;
@@ -514,6 +596,8 @@ int main(int argc, char **argv)
     if (!strcmp(argv[1], "exact_cuts")) return exact_cuts();
     if (!strcmp(argv[1], "consecutive_footprints")) return consecutive_footprints();
     if (!strcmp(argv[1], "exact_geometry")) return exact_geometry();
+    if (!strcmp(argv[1], "cached_clipping")) return cached_clipping();
+    if (!strcmp(argv[1], "scratch_fallback")) return scratch_fallback();
     return 2;
 }
 '''
@@ -593,6 +677,12 @@ class PlanetHorizonTests(unittest.TestCase):
 
     def test_all_low_altitude_views_keep_exact_ordered_geometry(self):
         self.run_case("exact_geometry")
+
+    def test_cached_quad_reuses_only_original_vertices_after_camera_clipping(self):
+        self.run_case("cached_clipping")
+
+    def test_ground_scratch_fallback_preserves_ordered_output(self):
+        self.run_case("scratch_fallback")
 
 
 if __name__ == "__main__":

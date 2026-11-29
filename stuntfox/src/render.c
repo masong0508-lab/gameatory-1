@@ -211,7 +211,17 @@ HOT8 u32 r_cut12(u32 n, u32 d)
                      (k) == 2 ? (v)->z * 121 + (v)->x * fl : (k) == 3 ? (v)->z * 81 - (v)->y * fl : \
                      (v)->z * 81 + (v)->y * fl)
 
-HOT __attribute__((minsize)) static int clip(const V3 *in, int n, V3 *out, int k)
+#if defined(MERGE) && defined(__arm__)
+/* Keep exact wide multiplies and variable shifts in ARM mode on the GBA. */
+#define PROJECT_ARM __attribute__((target("arm")))
+#else
+#define PROJECT_ARM
+#endif
+enum { CLIP_INTERSECTION = 4 };
+
+/* Inlined with null tag buffers for ordinary polygons, where no tags are needed. */
+static inline PROJECT_ARM __attribute__((always_inline)) int
+clip_vertices(const V3 *in, int n, V3 *out, int k, const u8 *tags, u8 *out_tags)
 {
     int m = 0;
     const s32 fl = focal;
@@ -219,8 +229,11 @@ HOT __attribute__((minsize)) static int clip(const V3 *in, int n, V3 *out, int k
     for (int i = 0; i < n; i++, da = db) {
         const V3 *a = &in[i], *b = &in[i + 1 == n ? 0 : i + 1];
         db = PLANE(b, k);
-        if (da >= 0)
+        if (da >= 0) {
+            if (out_tags)
+                out_tags[m] = tags[i];
             out[m++] = *a;
+        }
         if ((da >= 0) != (db >= 0)) {
             s32 na = da, nb = db;
             while (na > 262143 || na < -262143 || nb > 262143 || nb < -262143)
@@ -229,12 +242,19 @@ HOT __attribute__((minsize)) static int clip(const V3 *in, int n, V3 *out, int k
             out[m].x = a->x + (((b->x - a->x) * t) >> 12);
             out[m].y = a->y + (((b->y - a->y) * t) >> 12);
             out[m].z = a->z + (((b->z - a->z) * t) >> 12);
+            if (out_tags)
+                out_tags[m] = CLIP_INTERSECTION;
             m++;
         }
         if (m >= MAXV - 1)
             break;
     }
     return m;
+}
+
+HOT __attribute__((minsize)) static int clip(const V3 *in, int n, V3 *out, int k)
+{
+    return clip_vertices(in, n, out, k, 0, 0);
 }
 
 HOT7 static Poly *alloc(int key, int bg, int n, int extra)
@@ -258,6 +278,24 @@ HOT7 static Poly *alloc(int key, int bg, int n, int extra)
     pool_at += size;
     npoly++;
     return p;
+}
+
+static inline PROJECT_ARM __attribute__((always_inline)) void project_vertex(const V3 *v, s16 xy[2])
+{
+    s32 z = v->z, s = 0;
+    u32 zn = (u32)z;
+    while (zn < 2048) zn <<= 1, s++;
+    while (zn >= 4096) zn >>= 1, s--;
+    s64 inv = rtab[zn - 2048];
+    int sh = 31 - s;
+    s32 sx = 1920 + (s32)(((s64)v->x * (FOCAL * 16) * inv) >> sh);
+    s32 sy = 1280 - (s32)(((s64)v->y * (FOCAL * 16) * inv) >> sh);
+    if (sx < 0) sx = 0;
+    if (sx > 3840) sx = 3840;
+    if (sy < 0) sy = 0;
+    if (sy > 2560) sy = 2560;
+    xy[0] = sx;
+    xy[1] = sy;
 }
 
 HOT static void poly(const V3 *v, int n, int color, int key, int bg, int type, const void *info, int isize)
@@ -304,20 +342,7 @@ HOT static void poly(const V3 *v, int n, int color, int key, int bg, int type, c
     for (int i = 0; i < isize >> 2; i++)
         ((u32 *)&p->xy[2 * n])[i] = ((const u32 *)info)[i];
     for (int i = 0; i < n; i++) {
-        s32 z = cur[i].z, s = 0;
-        u32 zn = (u32)z;
-        while (zn < 2048) zn <<= 1, s++;
-        while (zn >= 4096) zn >>= 1, s--;
-        s64 inv = rtab[zn - 2048];
-        int sh = 31 - s;
-        s32 sx = 1920 + (s32)(((s64)cur[i].x * (FOCAL * 16) * inv) >> sh);
-        s32 sy = 1280 - (s32)(((s64)cur[i].y * (FOCAL * 16) * inv) >> sh);
-        if (sx < 0) sx = 0;
-        if (sx > 3840) sx = 3840;
-        if (sy < 0) sy = 0;
-        if (sy > 2560) sy = 2560;
-        p->xy[2 * i] = sx;
-        p->xy[2 * i + 1] = sy;
+        project_vertex(&cur[i], &p->xy[2 * i]);
     }
 }
 
@@ -356,6 +381,81 @@ HOT4 void r_poly(const V3 *v, int n, int color, int key, int bg)
 }
 
 #ifdef MERGE
+s16 (*r_ground_projection_cache(void))[2]
+{
+#ifdef PS1
+    /* B3 dispatches this call from the guest planet patch to native render.c.
+       The null result keeps the whole patch on the ordinary polygon path. */
+    return 0;
+#else
+    s16 (*xy)[2] = r_scratch(81 * sizeof *xy);
+    if (xy)
+        for (int i = 0; i < 81; i++)
+            xy[i][0] = -1;
+    return xy;
+#endif
+}
+
+#ifndef PS1
+/* The x coordinate of a projected vertex is nonnegative. Before projection
+   x is -2 minus the outcode, or -1 while the outcode is still unknown.
+   Once an original vertex survives all its clip planes, its outcode is zero. */
+PROJECT_ARM void r_bg_cached_quad(const V3 v[4], s16 *const cache[4], int color)
+{
+    const s32 fl = FOCAL;
+    int any = 0, all = 0x1f;
+    for (int i = 0; i < 4; i++) {
+        s16 *xy = cache[i];
+        if (xy[0] == -1)
+            xy[0] = -2 - r_ocode(&v[i], fl);
+        int code = xy[0] < 0 ? -2 - xy[0] : 0;
+        any |= code;
+        all &= code;
+    }
+    if (all)
+        return;
+
+    V3 a[MAXV], b[MAXV];
+    u8 ta[MAXV], tb[MAXV];
+    const u8 initial[4] = {0, 1, 2, 3};
+    int n = 4;
+    const V3 *cur = v;
+    const u8 *tags = initial;
+    V3 *tmp = a, *other = b;
+    u8 *tmp_tags = ta, *other_tags = tb;
+    for (int k = 0; k < 5 && n >= 3; k++) {
+        if (!(any & (1 << k)))
+            continue;
+        n = clip_vertices(cur, n, tmp, k, tags, tmp_tags);
+        cur = tmp;
+        tmp = other;
+        other = (V3 *)cur;
+        tags = tmp_tags;
+        tmp_tags = other_tags;
+        other_tags = (u8 *)tags;
+    }
+    if (n < 3)
+        return;
+    Poly *p = alloc(0, 1, n, 0);
+    if (!p)
+        return;
+    p->n = n;
+    p->color = MAPC(color);
+    for (int i = 0; i < n; i++) {
+        int tag = tags[i];
+        if (tag == CLIP_INTERSECTION) {
+            project_vertex(&cur[i], &p->xy[2 * i]);
+        } else {
+            s16 *xy = cache[tag];
+            if (xy[0] < 0)
+                project_vertex(&cur[i], xy);
+            p->xy[2 * i] = xy[0];
+            p->xy[2 * i + 1] = xy[1];
+        }
+    }
+}
+#endif
+
 /* A convex polygon of up to NPOLYN - 6 vertices, for a planet's limb, which a 12-gon draws in
    facets (r_poly's lists hold MAXV): clipped, projected and queued as poly does, from Thumb in
    ROM (no 64-bit variable shift there, so the divide-by-depth shift is done on 32 bits). */

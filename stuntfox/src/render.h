@@ -46,6 +46,18 @@ static inline u8 r_ocode(const V3 *p, s32 fl)
 }
 #define NPOLYN 32
 void r_polyn(V3 *v, u8 *oc, int n, int color, int bg);
+/* Projection slots for one 9 x 9 terrain lattice at the current focal length.
+   Returns null if scratch is unavailable or the native PS1 renderer is active. */
+s16 (*r_ground_projection_cache(void))[2];
+#ifdef PS1
+static inline void r_bg_cached_quad(const V3 v[4], s16 *const cache[4], int color)
+{
+    (void)cache;
+    r_poly(v, 4, color, 0, 1);
+}
+#else
+void r_bg_cached_quad(const V3 v[4], s16 *const cache[4], int color);
+#endif
 void *r_scratch(int bytes);
 /* a polygon with Payback's tiles on it (type PT_*, info its TexFloor or TexWall, copied) */
 void r_poly_tex(const V3 *v, int n, int color, int key, int bg, int type, const void *info);
