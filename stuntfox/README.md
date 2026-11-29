@@ -215,6 +215,22 @@ Needs Python 3, NumPy, Pillow, and Clang/LLD/LLVM 19 (`clang`, `ld.lld`,
 
     python3 build.py "Payback (Europe) (En,Fr,De,Es,It).gba" -o stuntfox.gba
 
+Build the **STAR COAST** standalone preview from its original map and the
+engine's own assets. Cartridge output uses devkitPro's `gbafix` on PATH.
+The ELF output needs only the standalone toolchain above.
+
+    python3 build.py --star-coast -o star-coast.gba
+    python3 build.py --star-coast -o star-coast.elf
+
+You can also supply your verified Payback cartridge to the first command to
+use its boot header when `gbafix` is unavailable.
+
+You start in the stunt stadium beside the Arwing. Drive through the east gate
+and continue to the waterfront junction. Turn along the quay to follow the
+warehouse fronts, or cross the market streets back to the west gate. The
+shoreline, buildings and two-lane street network share one 128 × 128 map.
+The merged campaign still reserves its twelfth map for the larger world.
+
 The standalone link reserves at least 3 KiB below the system stack. Rendering,
 city drawing, model drawing and fixed-point math stay in fast ARM IWRAM;
 physics and the startup model-normal calculation run from ROM. This fixes the

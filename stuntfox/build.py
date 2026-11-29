@@ -8,7 +8,9 @@ Payback ROM, patched so that Payback's game runs as before but Stunt Fox draws t
 (see src/merge.c). --bps also writes that as a patch.
 """
 import argparse
+import hashlib
 import os
+import shutil
 import struct
 import subprocess
 import sys
@@ -32,6 +34,7 @@ import mkplanet  # noqa: E402
 import mkconst  # noqa: E402
 import s2build  # noqa: E402
 import mkradio  # noqa: E402
+from paybackmod.rom import PAYBACK_EU_SHA1
 
 CFLAGS = ['--target=armv4t-none-eabi', '-mcpu=arm7tdmi', '-O2', '-ffreestanding', '-fno-builtin',
           '-nostdlib', '-fomit-frame-pointer', '-ffunction-sections', '-Wall', '-Wno-unused-function']
@@ -81,17 +84,32 @@ def link_standalone(build_dir=BUILD, gen=GEN):
     return elf, symbols
 
 
-def build(payback, out):
+def build(payback, out, star_coast=False):
     os.makedirs(GEN, exist_ok=True)
-    rom = open(payback, 'rb').read()
-    data, stats = mkworld.build(rom)
+    rom = None
+    if payback:
+        with open(payback, 'rb') as f:
+            rom = f.read()
+        if star_coast and hashlib.sha1(rom).hexdigest() != PAYBACK_EU_SHA1:
+            raise ValueError('unexpected Payback cartridge for the GBA header')
+    elf_output = star_coast and str(out).lower().endswith('.elf')
+    if rom is None and not elf_output and not shutil.which('gbafix'):
+        raise SystemExit('STAR COAST .gba output needs devkitPro gbafix or the original Payback cartridge')
+    data, stats = mkworld.build(rom, star_coast=star_coast)
     open(os.path.join(GEN, 'world.bin'), 'wb').write(data)
     mkassets.main(os.path.join(GEN, 'tables.c'))
     elf, _ = link_standalone()
+    if elf_output:
+        if os.path.realpath(out) != os.path.realpath(elf):
+            shutil.copyfile(elf, out)
+        return stats, os.path.getsize(out)
     run(['llvm-objcopy', '-O', 'binary', elf, out])
+    if rom is None:
+        run(['gbafix', out, '-tSTAR COAST', '-cBSFE', '-m01'])
+        return stats, os.path.getsize(out)
     img = bytearray(open(out, 'rb').read())
     img[4:0xa0] = rom[4:0xa0]                     # logo from the player's own cartridge
-    img[0xa0:0xac] = b'STUNT FOX\0\0\0'
+    img[0xa0:0xac] = b'STAR COAST\0\0' if star_coast else b'STUNT FOX\0\0\0'
     img[0xac:0xb0] = b'BSFE'
     img[0xb0:0xb2] = b'01'
     img[0xb2] = 0x96
@@ -581,9 +599,11 @@ def build_merge(payback, out, bps_out=None, remixes=True, amiga=None, street_jun
 
 if __name__ == '__main__':
     ap = argparse.ArgumentParser()
-    ap.add_argument('payback')
+    ap.add_argument('payback', nargs='?', help="the original Payback cartridge (optional with --star-coast)")
     ap.add_argument('-o', '--out', default='stuntfox.gba')
-    ap.add_argument('--merge', action='store_true', help='build Stunt Fox into Payback itself')
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument('--merge', action='store_true', help='build Stunt Fox into Payback itself')
+    mode.add_argument('--star-coast', action='store_true', help='build the standalone STAR COAST district')
     ap.add_argument('--bps', help='with --merge: also write a BPS patch for the Payback ROM')
     ap.add_argument('--no-remixes', action='store_true', help="with --merge: the radio plays Payback's own songs "
                     'only (no remixes to render: quicker, needs no scipy)')
@@ -599,11 +619,13 @@ if __name__ == '__main__':
                     "water and bridges drawn as that game has them, and the stunt spots (needs nothing else; without it "
                     "the world is what it was)")
     a = ap.parse_args()
+    if not a.payback and not a.star_coast:
+        ap.error('the original Payback cartridge is required for this build')
     if (a.street_jungle or a.radio_edits) and not a.merge:
         ap.error('--street-jungle and --radio-edits need --merge')
     if a.merge:
         stats, size = build_merge(a.payback, a.out, a.bps, not a.no_remixes, a.amiga, a.street_jungle, a.radio_edits_kib, a.radio_edits)
         print('wrote %s (Payback with Stunt Fox, %d KiB of code and data), world 0 %s' % (a.out, size // 1024, stats[0]))
     else:
-        stats, size = build(a.payback, a.out)
+        stats, size = build(a.payback, a.out, star_coast=a.star_coast)
         print('wrote %s (%d KiB), world %s' % (a.out, size // 1024, stats))
