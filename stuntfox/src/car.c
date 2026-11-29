@@ -199,6 +199,7 @@ void car_update(Car *c, u16 keys)
 
     u16 sz[3];
     car_scale(sz);
+    V3 uphill = v3(0, 0, 0);
     c->wheels = 0;
     c->on_loop = 0;
     for (int i = 0; i < 4; i++) {
@@ -257,10 +258,14 @@ void car_update(Car *c, u16 keys)
         /* (on a ramp ramp_follow bears the car: only the tyres' grip along it) */
         V3 f = vadd(h.kind == SURF_RAMP ? v3(0, 0, 0) : vscale(h.n, N), vadd(vscale(wl, flat), vscale(wf, flon)));
         body_force(b, rc, f);
-        /* A bridge deck uses the suspension so the road underneath stays open. Help a
-           loaded, driven wheel uphill by its share of gravity along the tyre. */
         if (h.kind == SURF_BRIDGE_RAMP && throttle && N > 0 && wf.y > 0)
-            b->acc = vadd(b->acc, vscale(wf, (gravity * wf.y) >> 16));
+            uphill = vadd(uphill, vscale(wf, (gravity * wf.y) >> 14));
+    }
+    /* Share the uphill correction among the tyres touching the road. A long vehicle can
+       have just one loaded tyre on the slope while its rear hull rests on the bank. */
+    if (uphill.y) {
+        static const s16 share[5] = {0, ONE, ONE / 2, ONE / 3, ONE / 4};
+        b->acc = vadd(b->acc, vscale(uphill, share[c->wheels]));
     }
 
     /* A loop's track is a helix: it drifts sideways by its width over one turn so the exit

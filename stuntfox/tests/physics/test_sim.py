@@ -59,16 +59,18 @@ class SimulatorTests(unittest.TestCase):
         table = cls.folder / 'tables.c'
         assets.main(str(table))
         cls.exe = cls.folder / 'sim'
-        sources = ['fx.c', 'world.c', 'physics.c', 'car.c', 'ship.c', 'loops.c']
-        subprocess.run([cc, '-O1', '-g', '-fno-builtin', '-Wall', '-Wextra', '-Wno-unused-function',
-                        '-Wno-unused-parameter', '-I' + str(ROOT / 'src'),
-                        *[str(ROOT / 'src' / s) for s in sources], str(table),
-                        str(ROOT / 'tools' / 'sim' / 'sim.c'), '-o', str(cls.exe)], check=True)
+        cls.tank_exe = cls.folder / 'sim-tank'
+        sources = ['fx.c', 'world.c', 'physics.c', 'ship.c', 'loops.c']
+        common = [cc, '-O1', '-g', '-fno-builtin', '-Wall', '-Wextra', '-Wno-unused-function',
+                  '-Wno-unused-parameter', '-I' + str(ROOT / 'src'),
+                  *[str(ROOT / 'src' / s) for s in sources], str(table), str(ROOT / 'tools' / 'sim' / 'sim.c')]
+        for car, exe in [(ROOT / 'src' / 'car.c', cls.exe), (ROOT / 'tests/physics/tank_car.c', cls.tank_exe)]:
+            subprocess.run([*common, str(car), '-o', str(exe)], check=True)
 
-    def simulate(self, data, mode='loop'):
+    def simulate(self, data, mode='loop', exe=None):
         path = self.folder / (self.id().split('.')[-1] + '.bin')
         path.write_bytes(data)
-        return subprocess.run([str(self.exe), str(path), mode], capture_output=True, text=True, timeout=15)
+        return subprocess.run([str(exe or self.exe), str(path), mode], capture_output=True, text=True, timeout=15)
 
     def reject(self, data, why):
         result = self.simulate(data)
@@ -101,7 +103,7 @@ class SimulatorTests(unittest.TestCase):
         data = world_fixture()
         cells = struct.unpack_from('<I', data, 15 * 4)[0]
         deck = struct.unpack_from('<I', data, 21 * 4)[0]
-        # The approach is one cell from the parked car. A sloped span over
+        # The approach is 400 units from the parked car. A sloped span over
         # water rises 1024 units, then levels out at the same height.
         for x in range(44, 52):
             for z in range(35, 39):
@@ -109,12 +111,14 @@ class SimulatorTests(unittest.TestCase):
                 struct.pack_into('<hhBB', data, cells + 6 * i, -2560, -512, 6, 1)
                 slab = (-42, -24, -40, 3) if x == 44 else (-26, -24, -24, 1)
                 struct.pack_into('<bbbB', data, deck + 4 * i, *slab)
-        result = self.simulate(data, 'ramp-grip')
-        self.assertEqual(result.returncode, 0, result.stderr)
-        trace = [re.search(r'pos\s+(-?\d+)\s+(-?\d+)', line)
-                 for line in result.stdout.splitlines()[:25]]
-        self.assertTrue(any(45 * 1024 <= int(p[1]) < 52 * 1024 and int(p[2]) > 1024
-                            for p in trace), 'car failed to reach the top under full throttle')
+        for vehicle, exe in [('saloon', self.exe), ('tank', self.tank_exe)]:
+            with self.subTest(vehicle=vehicle):
+                result = self.simulate(data, 'ramp-grip', exe)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                trace = [re.search(r'pos\s+(-?\d+)\s+(-?\d+)', line)
+                         for line in result.stdout.splitlines()[:25]]
+                self.assertTrue(any(45 * 1024 <= int(p[1]) < 52 * 1024 and int(p[2]) > 1024
+                                    for p in trace), 'car failed to reach the top under full throttle')
 
     def test_truncated_header(self):
         self.reject(b'SFW4', 'header')

@@ -93,7 +93,9 @@ int main(int argc, char **argv)
     Car c;
     ramp_grip = strcmp(test, "ramp-grip") == 0;
     int boost_at = argc > 3 ? atoi(argv[3]) : 0;
-    car_reset(&c, v3(43 * 1024, 140, 37376), 16384);
+    /* Start the bridge case from rest, 400 units before its rising edge. */
+    V3 start = ramp_grip ? v3(44 * CELL - 400, 76, 37376) : v3(43 * CELL, 140, 37376);
+    car_reset(&c, start, 16384);
     for (int t = 0; t < 900; t++) {
         u16 k = KEY_A;
         if (boost_at && t >= boost_at) k |= KEY_R;
