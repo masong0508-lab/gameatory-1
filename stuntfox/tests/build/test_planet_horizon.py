@@ -39,7 +39,7 @@ static s32 counted_planet_div(s32 a, s32 b)
 
 /* Synthetic colours and unjittered tiles exercise the production planet and
    renderer. No ROM-derived tables, geometry, palette or images are needed. */
-u8 __pool_a[65536];
+u8 __pool_a[10428];
 const u32 rtab[2048] = { RTAB };
 const s16 sin_table[4096] = { SINTAB };
 const u8 pl_col[11][9][8] = {
@@ -78,6 +78,10 @@ const u8 pl_rect[][4] = {
     {3, 6, 0x11, 1},
     {4, 6, 0x11, 2}
 };
+const u8 pl_ring[11][6] = {[0]={31,32,33,34,35,36}, [1]={31,32,33,34,35,36}};
+const u8 pl_cld[11][24] = {{0}};
+const s16 pl_sun[11][3] = {{0,0,1}, {0,0,1}};
+u8 opt_planet = 1, sp_map;
 static const s16 sun[3] = {0, 0, 1};
 static uint64_t geometry_hash = UINT64_C(1469598103934665603);
 static void capture_geometry(void);
@@ -400,7 +404,7 @@ static int rounding(void)
     Ctx c = {{16384,0,0}, {0,0,16384}, {0,16384,0},
              10000, 409, 3142 * 3142, 94260, 65536, 65536, 876096, sun};
     draw(&c);
-    const Horizon *h = ((const Lat *)__pool_a)->h;
+    const Horizon *h = &((const Lat *)__pool_a)->h;
     Ground2 points[24];
     for (int i = 0; i < 24; i++) {
         int a = i * (65536 / 24);
@@ -455,7 +459,7 @@ static int consecutive_footprints(void)
 {
     const Ctx c = {{16384,0,0}, {0,0,16384}, {0,16384,0},
                    100000, 819, 11356900, 100500, 65536, 65536, 87890625, sun};
-    Horizon h = {.radius = 3400};
+    Lat l = {.c = &c, .h.radius = 3400};
     const Ground2 outside[4] = {{4500,2100}, {4600,2100}, {4600,2700}, {4500,2700}};
     const Ground2 west[4] = {{-4500,-2100}, {1250,-2100}, {1250,2700}, {-4500,2700}};
     const Ground2 east[4] = {{-1250,-2550}, {4600,-2550}, {4600,2000}, {-1250,2000}};
@@ -463,13 +467,13 @@ static int consecutive_footprints(void)
     npoly = nbg = 0;
     focal = 136;
     trig_lookups = 0;
-    horizon_quad(&c, &h, outside, 0x105, 0);
+    horizon_quad(&l, outside, 0x105, 0);
     if (trig_lookups || nbg) {
         fprintf(stderr, "a rejected footprint used horizon geometry\n");
         return 1;
     }
-    horizon_quad(&c, &h, west, 0x10a, 0);
-    horizon_quad(&c, &h, east, 0x10f, 0);
+    horizon_quad(&l, west, 0x10a, 0);
+    horizon_quad(&l, east, 0x10f, 0);
     capture_geometry();
     /* Ordered output of both visible footprints from the uncached renderer. */
     if (geometry_hash != UINT64_C(0xf7031e2d566a900a)) {
@@ -497,6 +501,131 @@ static int exact_geometry(void)
     return 0;
 }
 
+static int foreground_pool_capacity(void)
+{
+    const Ctx c = {{16384,0,0}, {0,0,16384}, {0,16384,0},
+                   35000, 819, 14000000, 115000, 49536, 65536, 10000000, sun};
+    /* Match the capacity left by a valid GBA pool floor. This view uses
+       little enough background space that a 324-byte reservation fits. */
+    const int capacity = 2764;
+    pool_at = __pool_a_end - capacity;
+    nbg = npoly = 0;
+    focal = FOCAL_NORMAL;
+    map_now = 1;
+    patch(&c);
+    int remaining = capacity - (sizeof(void *) == 4 ? 692 : 704);
+    for (int i = 0; i < nbg; i++)
+        remaining -= 4 + 4 * polygon(i)->n;
+    const int quad_bytes = 20;
+    if (!nbg || remaining < 324 + 1024 || remaining / quad_bytes >= 140) {
+        fprintf(stderr, "invalid tight pool fixture: %d backgrounds, %d bytes left\n", nbg, remaining);
+        return 1;
+    }
+
+    /* The ship and other foreground geometry are submitted after the
+       planet. Fill the remainder with visible ordinary 20-byte quads. */
+    const V3 quad[4] = {{-30,-40,512}, {30,-40,512},
+                        {30,40,512}, {-30,40,512}};
+    int backgrounds = nbg;
+    for (int i = 0; i < 140; i++)
+        r_poly(quad, 4, 10, 512, 0);
+    int admitted = npoly - backgrounds, expected = remaining / quad_bytes;
+    if (nbg != backgrounds || admitted != expected) {
+        fprintf(stderr, "planet left room for %d foreground quads, expected %d\n", admitted, expected);
+        return 1;
+    }
+    return 0;
+}
+
+static int frame_pool_capacity(int high)
+{
+    /* Valid initial free sizes in the production pool differ by 64 bytes per
+       modified-cell slot. The baseline patch consumes 692 bytes on target and
+       704 on 64-bit hosts. Use those independent constants for the oracle. */
+    const int patch_bytes = sizeof(void *) == 4 ? 692 : 704;
+    const int altitude = high ? 35000 : 14000;
+    const u16 cols[7] = {1,2,3,4,5,6,7};
+    const s32 bounds[6] = {12000,8000,4000,0,-4000,-8000};
+    const V3 quad[4] = {{-30,-40,512}, {30,-40,512}, {30,40,512}, {-30,40,512}};
+    cam.pos = (V3){73728,altitude,73728};
+    cam.m.r = (V3){16384,0,0};
+    cam.m.f = (V3){0,-16384,0};
+    cam.m.u = (V3){0,0,16384};
+    pl_set(high ? 1 : 0);
+    for (int capacity = 1676; capacity <= 3276; capacity += 64) {
+        pool_at = __pool_a_end - capacity;
+        nbg = npoly = 0;
+        focal = FOCAL_NORMAL;
+        if (!pl_begin(altitude)) return 1;
+        pl_draw(cols, bounds);
+        geometry_hash = UINT64_C(1469598103934665603);
+        capture_geometry();
+
+        /* First the 68-byte frame and 20-byte disc. The original allocator
+           admits the patch at equality with its 1024-byte reserve. Above
+           that boundary the low view emits a 157x157 terrain quad. The
+           corrected high mesh emits twelve quads in its own order. */
+        int remaining = capacity - 68 - 20;
+        int admits_patch = remaining >= patch_bytes + 1024;
+        uint64_t expected = UINT64_C(0x44ba22c64f98d3e5);
+        if (admits_patch) {
+            remaining -= patch_bytes + (high ? 12 : 1) * 20;
+            expected = high ? UINT64_C(0x3d476b89d5e17599) : UINT64_C(0x0f0426b1d56aeafc);
+        }
+        if (geometry_hash != expected || __pool_a_end - pool_at != remaining) {
+            fprintf(stderr, "alt %d, capacity %d: background digest %016llx, bytes left %ld (expected %016llx, %d)\n",
+                    altitude, capacity, (unsigned long long)geometry_hash, (long)(__pool_a_end - pool_at),
+                    (unsigned long long)expected, remaining);
+            return 1;
+        }
+        int backgrounds = nbg;
+        for (int i = 0; i < 160; i++)
+            r_poly(quad, 4, 10, 512, 0);
+        if (nbg != backgrounds || npoly - backgrounds != remaining / 20) {
+            fprintf(stderr, "alt %d, capacity %d: admitted %d foreground quads, expected %d\n",
+                    altitude, capacity, npoly - backgrounds, remaining / 20);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int projection_coordinates(void)
+{
+    const int fallback[] = {-1024, -16, -1, 256, 300, 512, 1024};
+    const int depths[] = {NEAR-1, NEAR, NEAR+1, 32, 2047, 2048, 2049,
+                          4095, 4096, 4097, 32767, 65535, 70001, 262145,
+                          1048575, 1048576};
+    for (unsigned lens = 0; lens < 256 + sizeof fallback / sizeof *fallback; lens++) {
+        r_set_focal(lens < 256 ? (int)lens : fallback[lens - 256]);
+        pool_at = __pool_a;
+        nbg = npoly = 0;
+        for (unsigned i = 0; i < sizeof depths / sizeof *depths; i++) {
+            int z = depths[i], x = z / 16 + 1, y = z / 32 + 1;
+            const V3 inside[4] = {{-x,-y,z}, {x,-y,z}, {x,y,z}, {-x,y,z}};
+            r_poly(inside, 4, 5, 0, 1);
+
+            /* Include both signs, clamped viewport coordinates and
+               intersections produced by ordinary camera clipping. */
+            int wide = z < 4096 ? z : 4096;
+            const V3 outside[4] = {{-wide,-wide,z}, {wide,-wide,z},
+                                   {wide,wide,z}, {-wide,wide,z}};
+            r_poly(outside, 4, 10, 0, 1);
+        }
+        const V3 across_near[4] = {{-2,-1,NEAR-1}, {2,-1,NEAR-1},
+                                   {3,2,NEAR+12}, {-3,2,NEAR+12}};
+        r_poly(across_near, 4, 15, 0, 1);
+        capture_geometry();
+    }
+    /* Baseline ordinary renderer's exact ordered output for this corpus. */
+    if (geometry_hash != UINT64_C(0xadb3b6fd613b2a3d)) {
+        fprintf(stderr, "ordinary projection changed: %016llx\n",
+                (unsigned long long)geometry_hash);
+        return 1;
+    }
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 2) return 2;
@@ -514,6 +643,10 @@ int main(int argc, char **argv)
     if (!strcmp(argv[1], "exact_cuts")) return exact_cuts();
     if (!strcmp(argv[1], "consecutive_footprints")) return consecutive_footprints();
     if (!strcmp(argv[1], "exact_geometry")) return exact_geometry();
+    if (!strcmp(argv[1], "foreground_pool_capacity")) return foreground_pool_capacity();
+    if (!strcmp(argv[1], "low_pool_capacity")) return frame_pool_capacity(0);
+    if (!strcmp(argv[1], "high_pool_capacity")) return frame_pool_capacity(1);
+    if (!strcmp(argv[1], "projection_coordinates")) return projection_coordinates();
     return 2;
 }
 '''
@@ -539,7 +672,7 @@ class PlanetHorizonTests(unittest.TestCase):
                 compiler, "-std=gnu11", "-O2", "-ffunction-sections", "-fdata-sections",
                 "-Wno-attributes", "-Wno-pointer-to-int-cast", "-Wno-int-to-pointer-cast",
                 *defines, "-I", str(SRC), str(program), "-Wl,--gc-sections",
-                "-Wl,--defsym=__pool_a_end=__pool_a+65536", "-o", str(binary),
+                "-Wl,--defsym=__pool_a_end=__pool_a+10428", "-o", str(binary),
             ], capture_output=True, text=True)
             if build.returncode:
                 raise AssertionError(build.stdout + build.stderr)
@@ -593,6 +726,18 @@ class PlanetHorizonTests(unittest.TestCase):
 
     def test_all_low_altitude_views_keep_exact_ordered_geometry(self):
         self.run_case("exact_geometry")
+
+    def test_planet_preserves_foreground_capacity_under_pool_pressure(self):
+        self.run_case("foreground_pool_capacity")
+
+    def test_low_ground_and_foreground_match_delivered_pool_boundaries(self):
+        self.run_case("low_pool_capacity")
+
+    def test_corrected_high_mesh_preserves_foreground_at_delivered_pool_boundaries(self):
+        self.run_case("high_pool_capacity")
+
+    def test_ordinary_projection_keeps_exact_coordinates_across_lenses_and_depths(self):
+        self.run_case("projection_coordinates")
 
 
 if __name__ == "__main__":
