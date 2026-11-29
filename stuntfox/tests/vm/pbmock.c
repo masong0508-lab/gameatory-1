@@ -14,6 +14,7 @@ u8 s2_blob_store[1 << 16] __attribute__((aligned(4)));
 extern const u8 s2_blob[1 << 16] __attribute__((alias("s2_blob_store")));
 int pbm_job, pbm_bad;                  /* K's job on; a rule the engine broke (the driver prints it) */
 int pbm_evs[EV_N], pbm_puts;
+int pbm_gateway_result, pbm_gateway_calls, pbm_gateway_arg, pbm_credits;
 struct { int tag, n; } pbm_foe[8];
 char pbm_text[8][64];                  /* what d_text drew: the line, the card */
 int pbm_ntext;
@@ -27,6 +28,8 @@ void pbm_reset(void)
         *(s32 *)(pbm.ent[i] + PBE_TAG) = -1;
     pbm.mult = 1;
     pbm_job = pbm_bad = pbm_puts = 0;
+    pbm_gateway_result = pbm_gateway_calls = pbm_credits = 0;
+    pbm_gateway_arg = -1;
     s2_phones = 0;
     for (int i = 0; i < 8; i++)
         pbm_foe[i].tag = -1, pbm_foe[i].n = 0;
@@ -161,7 +164,13 @@ void sg_foe_clear(int tag)
 void sg_foe_hold(int tag, int on) { (void)tag; (void)on; }
 int sg_boss_spawn(int boss, V3 p, int tag) { return sg_foe_spawn(boss, p, p, 100, tag) >= 0; }
 int sg_boss_alive(int tag) { return sg_foe_alive(tag); }
-int bigmap_enter(int arg) { (void)arg; return 0; }
+int bigmap_enter(int arg)
+{
+    pbm_gateway_calls++;
+    pbm_gateway_arg = arg;
+    return pbm_gateway_result;
+}
+void sg_give(int credits) { pbm_credits += credits; }
 
 /* the page (hudline.c writes it a word at a time, as the device's takes nothing smaller) and the 2D calls it uses */
 u8 pbm_page[240 * 160] __attribute__((aligned(4)));

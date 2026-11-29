@@ -485,7 +485,7 @@ static void begin(void)
         cp_set(o->a, o->b);
         break;
     case OP_GATEWAY:
-        bigmap_enter(o->a);
+        r->v[0] = bigmap_enter(o->a);             /* one request per attempt, including across pauses */
         break;
     }
 }
@@ -625,8 +625,10 @@ static int eval(const MisObj *o, int member)
     s32 el = s2f.clock - r->t_step;
     switch (o->op) {
     case OP_NOP: case OP_TIMER: case OP_ENDTIMER: case OP_CARD: case OP_BRIEF: case OP_SPAWNVEH: case OP_CEIL: case OP_ZONE:
-    case OP_GIVE: case OP_UNLOCK: case OP_SET: case OP_GATEWAY: case OP_ENDGROUP:
+    case OP_GIVE: case OP_UNLOCK: case OP_SET: case OP_ENDGROUP:
         return 1;                                  /* (their work is done as they begin) */
+    case OP_GATEWAY:
+        return r->v[0] == BIGMAP_UNAVAILABLE || r->v[0] == BIGMAP_ACCEPTED ? 1 : -1;
     case OP_FINISH:
         return 2;
     case OP_GOTO:
@@ -910,7 +912,7 @@ static void run_tick(void)
     int force = (r->evm & EVM_FORCE) || (r->ap && s2f.clock - r->t_step >= TICKS);
     for (int guard = 0; alive && guard < 16 && r->state == MS_RUN; guard++) {
         o = ms_obj(r->obj);
-        int res = force ? 1 : eval(o, 0);
+        int res = force && o->op != OP_GATEWAY ? 1 : eval(o, 0);  /* a debug step cannot approve a rejected entry */
         force = 0;
         if (res < 0) {
             finish(0);
