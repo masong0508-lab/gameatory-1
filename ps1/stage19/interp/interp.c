@@ -279,8 +279,17 @@ static u32 arm_step(IS*s){
 }
 u32 interp_step(IS*s){ s->ev=0; ip_stat_steps++; ip_knew=0;
   u32 u=(s->pc&1)?thumb_step(s):arm_step(s);
-  if(ip_km|ip_knew){ u32 m=ip_km, i; for(i=0;m;i++,m>>=1) if((m&1)&&s->r[i]!=ip_kv[i]) ip_km&=~(1u<<i);
-    m=ip_knew&0x7fffu; for(i=0;m;i++,m>>=1) if(m&1){ ip_kv[i]=s->r[i]; ip_km|=1u<<i; } }
+  if(ip_km|ip_knew){
+    u32 active=ip_km, keep=active;
+    /* Start at r4 if the low group is empty. A one-hot bit greater than the
+       live mask has passed its highest set bit. */
+    u32 i=(active&0x000fu)?0:4;
+    for(u32 bit=1u<<i;bit<=active;bit<<=1,i++)
+      if((active&bit) && s->r[i]!=ip_kv[i]) keep&=~bit;
+    if(keep!=active) ip_km=keep;
+    u32 m=ip_knew&0x7fffu;
+    for(u32 i=0;m;i++,m>>=1) if(m&1){ ip_kv[i]=s->r[i]; ip_km|=1u<<i; }
+  }
   return u; }
 /* ---------------------------------------------------------------- run loop */
 static u32 interp_run1(IS*s);
