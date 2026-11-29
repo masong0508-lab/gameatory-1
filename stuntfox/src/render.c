@@ -107,7 +107,8 @@ static const u16 inv_n[MAXV + 1] = {0, 65535, 32768, 21845, 16384, 13107, 10923,
 void r_init(void)
 {
 #ifndef MERGE
-    REG_DISPCNT = 4 | 0x400 | 0x1000 | 0x40;  /* mode 4, BG2, OBJ, 1D tiles */
+    /* Hold forced blank until the first complete scene can be shown in VBlank. */
+    REG_DISPCNT = 4 | 0x400 | 0x1000 | 0x40 | 0x80;
     back = (u8 *)0x0600a000;
 #endif
 }
@@ -684,7 +685,7 @@ void r_flip(void)
         vblank_wait();
     while (frame_count - last < 2);                 /* at most 30 frames a second */
     last = frame_count;
-    REG_DISPCNT ^= 0x10;
+    REG_DISPCNT = (REG_DISPCNT ^ 0x10) & ~0x80;
     back = (REG_DISPCNT & 0x10) ? (u8 *)0x06000000 : (u8 *)0x0600a000;
 }
 #endif
