@@ -194,7 +194,8 @@ void car_update(Car *c, u16 keys)
     if (c->slide && su > 12 && c->wheels)
         b->alpha.y += ((c->steer >> 6) * c->slide) >> 5;
 
-    b->acc.y -= (G_ACC * car_grav_k >> 2) * (ONE - air) >> 14;
+    s32 gravity = (G_ACC * car_grav_k >> 2) * (ONE - air) >> 14;
+    b->acc.y -= gravity;
 
     u16 sz[3];
     car_scale(sz);
@@ -256,6 +257,10 @@ void car_update(Car *c, u16 keys)
         /* (on a ramp ramp_follow bears the car: only the tyres' grip along it) */
         V3 f = vadd(h.kind == SURF_RAMP ? v3(0, 0, 0) : vscale(h.n, N), vadd(vscale(wl, flat), vscale(wf, flon)));
         body_force(b, rc, f);
+        /* A bridge deck uses the suspension so the road underneath stays open. Help a
+           loaded, driven wheel uphill by its share of gravity along the tyre. */
+        if (h.kind == SURF_BRIDGE_RAMP && throttle && N > 0 && wf.y > 0)
+            b->acc = vadd(b->acc, vscale(wf, (gravity * wf.y) >> 16));
     }
 
     /* A loop's track is a helix: it drifts sideways by its width over one turn so the exit

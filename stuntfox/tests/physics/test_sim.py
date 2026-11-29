@@ -97,6 +97,25 @@ class SimulatorTests(unittest.TestCase):
         height = int(re.search(r'pos\s+-?\d+\s+(-?\d+)', lines[-1])[1])
         self.assertGreater(height, 1000)
 
+    def test_car_climbs_steep_bridge_from_the_bank(self):
+        data = world_fixture()
+        cells = struct.unpack_from('<I', data, 15 * 4)[0]
+        deck = struct.unpack_from('<I', data, 21 * 4)[0]
+        # The approach is one cell from the parked car. A sloped span over
+        # water rises 1024 units, then levels out at the same height.
+        for x in range(44, 52):
+            for z in range(35, 39):
+                i = x * 128 + z
+                struct.pack_into('<hhBB', data, cells + 6 * i, -2560, -512, 6, 1)
+                slab = (-42, -24, -40, 3) if x == 44 else (-26, -24, -24, 1)
+                struct.pack_into('<bbbB', data, deck + 4 * i, *slab)
+        result = self.simulate(data, 'ramp-grip')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        trace = [re.search(r'pos\s+(-?\d+)\s+(-?\d+)', line)
+                 for line in result.stdout.splitlines()[:25]]
+        self.assertTrue(any(45 * 1024 <= int(p[1]) < 52 * 1024 and int(p[2]) > 1024
+                            for p in trace), 'car failed to reach the top under full throttle')
+
     def test_truncated_header(self):
         self.reject(b'SFW4', 'header')
 

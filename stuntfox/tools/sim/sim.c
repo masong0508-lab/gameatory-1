@@ -91,6 +91,7 @@ int main(int argc, char **argv)
         return 0;
     }
     Car c;
+    ramp_grip = strcmp(test, "ramp-grip") == 0;
     int boost_at = argc > 3 ? atoi(argv[3]) : 0;
     car_reset(&c, v3(43 * 1024, 140, 37376), 16384);
     for (int t = 0; t < 900; t++) {
