@@ -21,6 +21,7 @@ import glob
 import hashlib
 import json
 import os
+from pathlib import Path
 import shutil
 import struct
 import subprocess
@@ -202,7 +203,7 @@ def _hash(*parts):
 
 
 def _music_sources():
-    return b''.join(open(os.path.join(MUSIC, f), 'rb').read() for f in sorted(os.listdir(MUSIC)) if f.endswith('.py'))
+    return b''.join(f.read_bytes() for f in sorted(Path(MUSIC).glob('*.py')))
 
 
 class Unavailable(Exception):
@@ -217,7 +218,7 @@ def renders(rom_path, build):
         from scipy.io import wavfile
     except ImportError as e:
         raise Unavailable('%s (the remixes need numpy and scipy)' % e)
-    key = _hash(open(rom_path, 'rb').read(), _music_sources())
+    key = _hash(Path(rom_path).read_bytes(), _music_sources())
     d = os.path.join(os.path.abspath(build), 'radio', 'render-' + key)
     os.makedirs(d, exist_ok=True)
     env = dict(os.environ, PAYBACK_ROM=os.path.abspath(rom_path), MIX_WAV_ONLY='1')   # (no MP3: no ffmpeg)
