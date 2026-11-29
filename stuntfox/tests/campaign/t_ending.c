@@ -149,6 +149,33 @@ static int progress_kept(void)
 }
 
 static void room_hud(void) { text_count = fill_count = 0; st_hud(); }
+void st_test_term_key(u16 hit, u16 keys);
+
+static int station_comms_checks(void)
+{
+    for (int active = 0; active <= 1; active++)
+        for (int selected = 0; selected < 3; selected++) {
+            fixture(0);
+            cp_prog.flags = active ? CPF_ON : 0;
+            device_mode = SV_64K;
+            memset(native_eeprom, 0xff, sizeof native_eeprom);
+            s2f.docked = 1;
+            memset(&stw, 0, sizeof stw);
+            stw.room = R_COMMS; stw.x = 123; stw.z = -456; stw.yaw = 2345;
+            stw.term = T_COMMS; stw.cur = selected; stw.top = 2;
+            stw.page = 3; stw.confirm = 7; stw.tab = 1; stw.pan = 5;
+            StState expected = stw;
+            expected.term = expected.cur = expected.top = expected.page = expected.confirm = expected.tab = 0;
+            st_test_term_key(KEY_A, KEY_A);
+            CHECK(C.cur == selected + 2);
+            CHECK(C.q == (active && selected == 1 ? Q_CODE : !active && selected == 2 ? Q_ENTER : Q_MAIN));
+            CHECK(C.top == 0 && C.confirm == 0 && cp_quick_open());
+            CHECK(!!sw.busy == (active && selected == 0));
+            CHECK(!memcmp(&stw, &expected, sizeof stw));
+        }
+    printf("%d station COMMS checks passed\n", checks);
+    return 0;
+}
 
 static int station_hud_checks(void)
 {
@@ -188,6 +215,8 @@ int main(int argc, char **argv)
 {
     if (argc == 2 && !strcmp(argv[1], "station_hud"))
         return station_hud_checks();
+    if (argc == 2 && !strcmp(argv[1], "station_comms"))
+        return station_comms_checks();
     fixture(1);
     CHECK(armed == 3 && cp_ending() == CP_END_NONE);
     cp_set(CP_FLAG_FINALE, 1);          /* the final mission's SET, before FINISH */

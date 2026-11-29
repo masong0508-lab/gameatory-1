@@ -612,8 +612,11 @@ static void term_key(u16 hit, u16 keys)
             term_enter(T_MSGS);
         else if (stw.cur == 4)
             term_close();
-        else
-            term_close(), cp_open_at(2 + stw.cur);
+        else {
+            int line = 2 + stw.cur;  /* closing the terminal clears its selected row */
+            term_close();
+            cp_open_at(line);
+        }
         break;
     case T_MSGS: case T_LOG:
         if (t == T_LOG && stw.tab)
