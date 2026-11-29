@@ -838,8 +838,9 @@ u32 st_sig(void)
     h = h * 0x01000193 ^ (u16)stw.bx ^ (u32)(u16)stw.by << 16;
     h = h * 0x01000193 ^ (u16)stw.bz ^ (u32)(u16)stw.bty << 16;
     h = h * 0x01000193 ^ (u16)stw.btz ^ (u32)(stw.moving ? 1 + (stw.phase >> 3 & 1) : 0) << 16 ^ (u32)(stw.yaw >> 11) << 20;
-    h = h * 0x01000193 ^ stw.dnode ^ (u32)stw.dent << 16 ^ (u32)stw.tab << 31;
-    h = h * 0x01000193 ^ (u32)sg_credits() ^ cp_sig() << 3 ^ (u32)news_up() << 30 ^ ((u32)stw.msg & 0xffff);
+    /* Keep the station news bit separate from the campaign's bit 30 when both expire. */
+    h = h * 0x01000193 ^ stw.dnode ^ (u32)stw.dent << 16 ^ (u32)news_up() << 29 ^ (u32)stw.tab << 31;
+    h = h * 0x01000193 ^ (u32)sg_credits() ^ cp_sig() << 3 ^ ((u32)stw.msg & 0xffff);
     if (stw.term == T_EVA || stw.term == T_SHOP)
         h = h * 0x01000193 ^ (u32)sw_obj(0, 0) ^ (u32)sw_pack << 4 ^ (u32)cp_prog.spare[CP_SPARE_EVA] << 8;
     return h;
@@ -1265,6 +1266,7 @@ void st_hud(void)
        buffered pictures are redrawn when the menu closes. */
     if (s2f.paused || cp_quick_open())
         return;
+    const int campaign_note = cp_note_visible();
     const StRoom *rm = st_room(stw.room);
     st_draw_labels();
     d_text(8, 6, st_text(rm->title), TITLE);
@@ -1281,7 +1283,7 @@ void st_hud(void)
                 d_cat(d_cat(t, "A: "), st_text(st_uses(rm)[k].label));
             d_fill(4, 126, TEXT_W * 32 + 4, 11, PANEL);
             d_text(8, 128, t, HI);
-        } else {
+        } else if (!campaign_note) {
             d_text(8, 142, "L: MENU   B: BACK   R: RUN", HELP);
         }
     }
@@ -1289,7 +1291,7 @@ void st_hud(void)
         talk_panel();
     else if (stw.term)
         screen();
-    if (news_up()) {
+    if (!campaign_note && news_up()) {
         int w = 0;
         while (stw.msg[w])
             w++;
