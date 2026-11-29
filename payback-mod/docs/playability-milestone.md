@@ -22,9 +22,10 @@ repository and the runtime metadata bundled here.
   endpoint as the trajectory, brake input approaches zero, and a completed
   turn displays “Loop clear!” once. Build keys do not also steer/brake/throttle
   an active loop.
-- **Safer construction:** map swaps remove the cursor, cursor restoration checks
-  its saved index and map identity, and construction preserves the boundary
-  and game-generated RAM columns.
+- **Steady build cursor.** Holding SELECT marks the street tile two cells ahead
+  in red. Turning or releasing SELECT restores the tile. If the game creates a
+  RAM column under the marker, the builder releases it to the game. Map changes
+  clear the cursor and the outer boundary is protected.
 - **Correct height writes:** Z is a signed 16-bit field. Stunt/cheat height edits
   now preserve the adjacent orientation field that the old 32-bit writes damaged.
 
@@ -39,8 +40,8 @@ never part of CI or source artifacts.
 
 ### ROM-free checks
 
-The 35-test suite includes map codec/BPS tests, source/runtime integrity checks,
-and 11 tests executing the actual production runtime C against synthetic memory.
+The 37-test suite includes map codec/BPS tests, source/runtime integrity checks,
+and 13 tests executing the actual production runtime C against synthetic memory.
 The C tests cover inclusive entity indices, bounded pointers, cursor ownership,
 same-address map reloads, landed Arwing exits, neighboring-field preservation,
 loop physics/input boundaries, retry restrictions and signed headings.
@@ -56,6 +57,9 @@ map pointers, and preflights allocation limits.
 `harness/smoke_gameplay.py` cold-boots, enters a vehicle, stages repeatable stadium
 lanes, records a full loop completion, exercises every builder action and cursor
 cleanup, tests the map edge, and verifies an EWRAM checkpoint round trip.
+With SELECT held in a parked vehicle, the red marker stayed on the target for
+120 consecutive video frames and the background palette stayed constant. The
+previous build switched to white checker or ground on 63 of those frames.
 Its inherited lane fixture substitutes a regular-car descriptor into a tank;
 this synthetic setup is explicitly separate from natural-vehicle behavior.
 

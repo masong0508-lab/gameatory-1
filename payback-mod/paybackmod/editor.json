@@ -1,13 +1,13 @@
 {
-  "code_sha256": "d4822190e71d690c180c42e77f95784ca5efd1def0aa60047e17bbe40e12b08e",
-  "code_size": 4988,
-  "cols": 135992188,
+  "code_sha256": "ecdbe986e383be52a38080e015b2685ce3565f77d4cc9c592b1a86a2123de09b",
+  "code_size": 4880,
+  "cols": 135992080,
   "format_version": 1,
   "hook": 135987216,
-  "maps": 135992528,
+  "maps": 135992420,
   "source_sha256": {
     "asm/build.sh": "30cd91a5b05152a8b3ee0ac4b91db7380a2c7191ac66a4772d87f043cf9ce354",
-    "asm/editor.c": "37156a95b9b8d5b2fabe247d18c644f10594f9a60e77fea8abba76a0929578af",
+    "asm/editor.c": "9195c54d34c7835acb1b1e2ce6a8ec62f54a7b6da09f95a7a3266285bb462926",
     "asm/hook.s": "4b70f859881e5cce62673d9e5dde41b675c7248499b8f3cdd2eaa030d820bb16",
     "asm/link.ld": "c528d323af3db8523b7ee2d0cbe38cfa8e82902ecb422eac4e32ef69054ad138"
   }
