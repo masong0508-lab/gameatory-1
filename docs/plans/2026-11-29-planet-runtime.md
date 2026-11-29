@@ -39,17 +39,17 @@ STAR COAST are separate unresolved work. This pass does not claim to fix them.
 Files: `stuntfox/src/planet.c`, focused tests under
 `stuntfox/tests/build/`. Do not edit generated tables or citydraw.c.
 
-1. Start from the ROM-free reproduction in
-   `/workspace/scratch/4df31ed0b698/work_20261129/planet_diagnosis/seam_regression.py`.
-   Add a production-renderer regression for the three synthetic neighboring
-   rectangles at altitude 35000; verify that the baseline leaves the sampled
-   interior gap and that both GBA and PS1 projection paths are exercised.
+1. Run `python stuntfox/tests/build/test_planet_horizon.py` from the checkout
+   root. Its merged-rectangle regression covers the three synthetic neighbors
+   at altitude 35000 in both GBA and PS1 projection paths. The original
+   diagnostic capture of the baseline gap is private evidence.
 2. Draw high-altitude merged map rectangles in aligned 16-cell lattice
    quads. Compute the original merged rectangle's color/haze once and retain
    it for every subcell. Keep conservative whole-rectangle rejection and
    per-cell clipping/culling. Preserve the lower-altitude path.
-3. Build the identical 24-vertex horizon ring at most once per patch, lazily,
-   in frame scratch. Retain both clipping work buffers, never alias the
+3. Build the identical 24-vertex horizon ring lazily in frame scratch.
+   High-altitude patches cache it once beside their nine grid lines. Low
+   patches use the original per-footprint ring to retain their 17 grid lines. Retain both clipping work buffers, never alias the
    immutable ring to a buffer being written. Include an output-equivalence
    regression for consecutive horizon footprints and no extra persistent RAM.
 4. Run the focused planet tests with GCC and Clang, existing repository
@@ -81,6 +81,35 @@ as a rejected candidate. The source gates and diagnostic layouts stay intact.
 Fresh stock observations found live masks concentrated in r0–r7, supporting
 the compact empty-group skip instead. This revision follows the measured
 memory and workload evidence; the same native runtime acceptance still applies.
+
+## Task 3: Recover GBA projection time with exact arithmetic
+
+Exact matched GBA measurements at an altitude of 35000 showed `f6cfb8a`
+was 7.07% slower at nadir and 12.08% slower at the tilted horizon than
+`8d12771`. Keep the corrected, conforming mesh from Task 1 and reduce repeated
+camera-space projection work.
+
+The first experiment reused projected lattice vertices that survived clipping.
+It increased world-render cycles in both matched GBA scenes. It delivered 188
+instead of 184 nadir flips and 169 instead of 182 tilted-horizon flips. Its
+324-byte reservation also reduced later foreground capacity from 33 to 17
+quads in the tight-pool review fixture. The experiment is rejected and its
+cache removed. Keep a regression that fills the remaining pool with ordinary
+foreground quads after the planet under the same starting capacity.
+
+1. In the merged GBA renderer, multiply the reciprocal by the focal scale
+   once per ordinary polygon vertex when the focal length is 0 through 255.
+   The unsigned product fits 32 bits. Keep the existing signed products for
+   other focal lengths and the existing projection on PS1 and standalone GBA.
+   Keep the same shift, clamp and clip order. Consume no additional scratch
+   or persistent memory.
+2. Compare ordered output across all focal lengths from 0 through 255 and
+   include signed coordinates, near and far depths, clipping intersections,
+   and focal lengths outside the fast path. Run the focused GCC and Clang tests
+   and ROM-free source gates. Verify the original IWRAM, polygon-pool and
+   memguard limits and check that the B3 native module is byte-identical.
+3. Measure native flips and world-render cycles in the same GBA scenes
+   with a fresh build before accepting a runtime change.
 
 ## Controller integration and acceptance
 

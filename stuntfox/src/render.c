@@ -310,8 +310,22 @@ HOT static void poly(const V3 *v, int n, int color, int key, int bg, int type, c
         while (zn >= 4096) zn >>= 1, s--;
         s64 inv = rtab[zn - 2048];
         int sh = 31 - s;
-        s32 sx = 1920 + (s32)(((s64)cur[i].x * (FOCAL * 16) * inv) >> sh);
-        s32 sy = 1280 - (s32)(((s64)cur[i].y * (FOCAL * 16) * inv) >> sh);
+        s32 sx, sy;
+#if defined(MERGE) && !defined(PS1)
+        /* The reciprocal is at most 2^20. For these focal lengths the
+           common factor fits u32, leaving one wide product per axis. */
+        if ((u32)fl <= 255u) {
+            u32 scale = (u32)fl * 16 * (u32)inv;
+            sx = 1920 + (s32)(((s64)cur[i].x * scale) >> sh);
+            sy = 1280 - (s32)(((s64)cur[i].y * scale) >> sh);
+        } else {
+            sx = 1920 + (s32)(((s64)cur[i].x * (fl * 16) * inv) >> sh);
+            sy = 1280 - (s32)(((s64)cur[i].y * (fl * 16) * inv) >> sh);
+        }
+#else
+        sx = 1920 + (s32)(((s64)cur[i].x * (FOCAL * 16) * inv) >> sh);
+        sy = 1280 - (s32)(((s64)cur[i].y * (FOCAL * 16) * inv) >> sh);
+#endif
         if (sx < 0) sx = 0;
         if (sx > 3840) sx = 3840;
         if (sy < 0) sy = 0;
