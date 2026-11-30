@@ -120,41 +120,45 @@ def classify(root, grid):
                 if wet:
                     flags[i] |= WATER
                     wtop[i] = tops[k - 1]
-    # what a span is over: water when it is joined (4 neighbours, through the span) to a water cell that is no span
-    under = [UNDER_GROUND] * (N * N)
-    seen = set()
-    for s in range(N * N):
-        if not flags[s] & DECK or s in seen:
+    info = dict(flags=flags, water_top=wtop)
+    water_below = span_water_heights(info)
+    info.update(under_surface=water_below, under=[int(h is not None) for h in water_below])
+    return info
+
+
+def span_water_heights(info):
+    """Carry measured water elevations through a span, including its interior."""
+    from collections import deque
+    flags = info['flags']
+    heights = [None] * len(flags)
+    active = deque()
+    for i, flag in enumerate(flags):
+        if not flag & DECK:
             continue
-        comp, todo, wet = [], [s], False
-        seen.add(s)
-        while todo:
-            c = todo.pop()
-            comp.append(c)
-            r, q = divmod(c, N)
-            for dr, dq in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-                nr, nq = r + dr, q + dq
-                if not (0 <= nr < N and 0 <= nq < N):
-                    continue
-                j = nr * N + nq
-                if flags[j] & DECK:
-                    if j not in seen:
-                        seen.add(j)
-                        todo.append(j)
-                elif flags[j] & WATER:
-                    wet = True
-        if wet:
-            for c in comp:
-                under[c] = UNDER_WATER
-    return dict(flags=flags, water_top=wtop, under=under)
+        value = info['water_top'][i] if flag & WATER else surface_near(info, i, cardinal=True)
+        if value is not None:
+            heights[i] = value
+            active.append(i)
+    # Multiple source BFS preserves the nearest measured shore or lower cube.
+    # Dry disconnected structures keep their ground beneath them.
+    while active:
+        i = active.popleft()
+        x, z = divmod(i, N)
+        for xx, zz in ((x-1, z), (x+1, z), (x, z-1), (x, z+1)):
+            if 0 <= xx < N and 0 <= zz < N:
+                j = xx*N+zz
+                if flags[j] & DECK and heights[j] is None:
+                    heights[j] = heights[i]
+                    active.append(j)
+    return heights
 
 
-def surface_near(info, i):
+def surface_near(info, i, cardinal=False):
     """The water's surface (steps) round cell i: the commonest top of the water cells (not spans) next to it, or None."""
     r, q = divmod(i, N)
-    tops = [info['water_top'][j] for dr in (-1, 0, 1) for dq in (-1, 0, 1) if (dr or dq) and 0 <= r + dr < N and 0 <= q + dq < N
+    tops = [info['water_top'][j] for dr in (-1, 0, 1) for dq in (-1, 0, 1) if (dr or dq) and not (cardinal and dr and dq) and 0 <= r + dr < N and 0 <= q + dq < N
             for j in ((r + dr) * N + q + dq,) if info['flags'][j] & WATER and not info['flags'][j] & DECK]
-    return max(set(tops), key=tops.count) if tops else None
+    return max(tops, key=tops.count) if tops else None
 
 
 def main():

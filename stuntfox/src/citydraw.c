@@ -214,9 +214,18 @@ static void draw_box(const Box *b)
     V3 c010 = cadd(p, 0, h, 0), c110 = cadd(p, w, h, 0), c011 = cadd(p, 0, h, d), c111 = cadd(p, w, h, d);
     s32 cx = cam.pos.x, cy = cam.pos.y, cz = cam.pos.z, yt = b->h;
     const u16 *bt = &world.btex[16 * (b - world.box)];
+    s32 mx = x0 + (w >> 1), mz = z0 + (d >> 1);
+    int deck;
+#ifdef MERGE
+    int box_no = b - world.box;
+    if (world.first_deck_box >= 0)
+        deck = box_no >= world.first_deck_box;
+    else
+#endif
+        deck = y0 != 0 || (cy < 0 && world_ground(mx, mz) < -64);
     if (cy > yt) {
         V3 top[4] = {c010, c110, c111, c011};
-        if (y0 > 0) {
+        if (deck) {
             /* a deck's top is a polygon per box, over the water or street under it: where two meet, a pixel
                of that shows through along the seam. Each grows by about a pixel (more with distance) so they
                overlap; the same plane and tiles, so nothing is seen of it */
@@ -228,21 +237,18 @@ static void draw_box(const Box *b)
 #ifdef MERGE
         /* (a deck high over a road has its own tiles, dtex: the cell's are the road's under it) */
         int i = b->x0 * CITY + b->z0;
-        if (tex_on && m != M_STUNT && (y0 <= 0 || world.dtex[i] != 0xffff)) {
-            int c = tile_color(y0 <= 0 ? world.ctex[i] : world.dtex[i], 3, COLOR(m, 3, f));
+        const u16 *top_tiles = !deck ? world.ctex :
+            world.lower_dtex && box_no < world.first_upper_box ? world.lower_dtex : world.dtex;
+        if (tex_on && m != M_STUNT && (!deck || top_tiles[i] != 0xffff)) {
+            int c = tile_color(top_tiles[i], 3, COLOR(m, 3, f));
             TexFloor fl;
             tex_floor(&fl, yt);
-            if (y0 > 0)
-                fl.tab = world.dtex;
+            fl.tab = top_tiles;
             r_poly_tex(top, 4, c, -1, 0, PT_FLOOR, &fl);
         } else
 #endif
         r_poly(top, 4, COLOR(m, 3, f), -1, 0);
     }
-    s32 mx = x0 + (w >> 1), mz = z0 + (d >> 1);
-    /* (a deck is a box with open air under it: over a road sunk in a trench its base can be the
-       street's own level, 0, and was drawn from below as nothing, the sky through the bridge) */
-    int deck = y0 != 0 || (cy < 0 && world_ground(mx, mz) < -64);
     if (deck && cy < y0) {                      /* under a deck: its underside, in shadow */
         V3 c101 = cadd(p, w, 0, d);
         quad(c000, c100, c101, c001, COLOR(m, 0, f), 0);

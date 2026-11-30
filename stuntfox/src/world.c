@@ -63,6 +63,17 @@ static void world_load(const u32 *h)
     const u16 *banks = world.btex + 16 * world.nbox;
     world.bank_offsets = (const u8 *)banks < base + h[21] ? banks : 0;
     world.bank_faces = world.bank_offsets ? (const ShoreFace *)(banks + world.nramp + 1) : 0;
+    world.first_deck_box = world.first_upper_box = -1;
+    world.lower_dtex = 0;
+    if (world.bank_offsets) {
+        const u16 *layers = (const u16 *)(world.bank_faces + banks[world.nramp]);
+        if ((const u8 *)(layers + 4) <= base + h[21] && layers[0] == 0x5544) {
+            world.first_deck_box = layers[1];
+            world.first_upper_box = layers[2];
+            if (layers[3])
+                world.lower_dtex = layers + 4;
+        }
+    }
 #endif
     world.yoff = (s32)h[8];
     world.wall = base + h[22];

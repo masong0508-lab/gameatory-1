@@ -55,6 +55,8 @@ typedef struct {
 #ifdef MERGE
     const u16 *bank_offsets;  /* one range per ramp, optional in older SFW4 data */
     const ShoreFace *bank_faces;
+    int first_deck_box, first_upper_box;
+    const u16 *lower_dtex;
 #endif
     int nladder;
     const Ladder *ladder;

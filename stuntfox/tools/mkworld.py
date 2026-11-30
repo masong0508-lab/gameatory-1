@@ -377,10 +377,12 @@ def merged(rom, grid, wet=(), city=None):
             # across the river or a wall under the viaduct. A thin slab over open water (the surface its neighbours
             # have) or the street instead; the floor and its walls are Payback's, as ever. (Only the flat span: a car
             # keeps to a ramp cell as Payback's do, but flies off the end of a sloped deck; the approach stays a ramp.)
-            sea = AMIGA_LEVEL['under'][i] and amiga_classify.surface_near(AMIGA_LEVEL, i)
             wet = AMIGA_LEVEL['under'][i]
+            if wet and 'under_surface' not in AMIGA_LEVEL:
+                AMIGA_LEVEL['under_surface'] = amiga_classify.span_water_heights(AMIGA_LEVEL)
+            sea = AMIGA_LEVEL['under_surface'][i] if wet else None
             top_h = low_h = t0
-            surf = sea if sea else STREET
+            surf = STREET if sea is None else sea
             bottom = max(low_h - DECK_T, surf)
             if wet:
                 tiles[i] = WATER_TILE
@@ -961,12 +963,11 @@ def tex_tables(rom, rom_bytes, cells, boxes, grid, merge=False, decks=None, tile
     for i in range(N * N):
         x, y = divmod(i, N)
         tid = 0xffff
-        if merge and cells[i][3] == SHAPE_WATER and not (i in decks and decks[i][1] <= 256):
+        if merge and cells[i][3] == SHAPE_WATER:
             tid = TEX_WATER                     # (whatever tile Payback gave it: it is water)
         elif merge and (i in decks or cells[i][0] == 'ramp'):
-            # a ramp, the road under a bridge or a sunken floor: its own tile, unless a deck at
-            # street level covers it (then that is the street people walk on)
-            t = decks[i][3] if i in decks and decks[i][1] <= 256 else tiles[i]
+            # The ground and the deck are distinct visible surfaces inside an underpass.
+            t = tiles[i]
             if t == water:
                 tid = TEX_WATER
             elif tile_ok(rom_bytes, t):
@@ -1129,7 +1130,10 @@ def build(rom_bytes, merge=False, level=0, rom=None, limits=True, loops=None, st
     boxes = greedy(cells, lambda i: (cells[i][2], cells[i][4], 0) if cells[i][0] == 'building' else None, 4)
     # what spans over open air (bridge decks, walkways, buildings over a road): boxes with a base
     deck_from = len(boxes)
+    upper_from = deck_from
     for dd in (decks, decks2):
+        if dd is decks2:
+            upper_from = len(boxes)
         boxes += greedy(cells, lambda i: (dd[i][4], dd[i][2], dd[i][0]) if i in dd else None, 4)
     deck_to = len(boxes)
     lots = greedy(cells, lambda i: cells[i][4] if cells[i][0] in ('ground', 'kerb') and cells[i][4] != M_ROAD
@@ -1275,6 +1279,16 @@ def build(rom_bytes, merge=False, level=0, rom=None, limits=True, loops=None, st
                 face_cache[key] = tile
             return face_cache[key]
         bank_data = shorebank.pack(cells, ramps, N, bank_tile)
+        # The ordinary dtex table names the uppermost visible floor. Where two
+        # decks overlap, retain the first deck's tile for a camera between them.
+        lower_tiles = dtex.copy() if decks2 else []
+        for i in decks2:
+            tile = decks[i][3]
+            lower_tiles[i] = TEX_WATER if tile == WATER_TILE else tile if tile_ok(rom_bytes, tile) else 0xffff
+        different = bool(lower_tiles and lower_tiles != dtex)
+        bank_data += struct.pack('<4H', 0x5544, deck_from, upper_from, different)
+        if different:
+            bank_data += struct.pack('<%dH' % len(lower_tiles), *lower_tiles)
     section(b''.join(struct.pack('<16H', *b) for b in btex) + bank_data)
     # per cell: bottom and top (units / 64) of what spans over it, its top's low end and shape
     # (as a cell's), 0 0 0 0 for nothing (collision)
