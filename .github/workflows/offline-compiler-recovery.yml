@@ -22,7 +22,7 @@ jobs:
           set -euo pipefail
           root="$PWD/offline-tools"
           mkdir -p "$root/bin" "$root/lib" "$root/cores"
-          for name in clang ld.lld llvm-nm llvm-objcopy llvm-objdump llvm-readelf llvm-ar llvm-ranlib llvm-strip llvm-size; do
+          for name in clang ld.lld llvm-nm llvm-objcopy llvm-objdump llvm-readelf llvm-ar llvm-ranlib llvm-strip llvm-size llvm-link llvm-dis opt; do
             cp -L "/usr/lib/llvm-19/bin/$name" "$root/bin/$name"
           done
           for name in genisoimage isoinfo chdman; do
