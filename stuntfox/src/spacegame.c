@@ -852,66 +852,6 @@ static u8 fire_cool, hud_turn, last_target = 0xff, last_tag;   /* last_target: w
 #define NOSE 380                   /* the muzzle, ahead of the Arwing's middle */
 #define SIGHT 4500                 /* how far out the gunsight sits when nothing is under it */
 
-/* does a shot's step from a to b run into the city: the ground (a block's top, a floor), the
-   slab of a deck over the cell b is in (a bridge, a car park's floor, Little Chicago's railway
-   roof) or a railing on the edge the step crosses, as high as it is drawn (RAIL_H over its
-   foot; Payback's walls there stop its cars to their full height, its people too, but what we
-   draw is the railing). Nothing is built higher than 10752 over the street: above that only
-   the ground is looked at. (world_ground, world_deck and world_wall as they are, read in place:
-   the sight's ray and every shot's half-step come through here) */
-#define RAIL_H 192
-static int __attribute__((noinline)) shot_edge(V3 a, V3 b, int i);
-static inline __attribute__((always_inline)) int shot_test(V3 a, V3 b)
-{
-    if ((u32)b.x >= CITY * CELL || (u32)b.z >= CITY * CELL)
-        return b.y < 0;                                /* (off the map the ground is 0) */
-    int i = (b.x >> 10) * CITY + (b.z >> 10);
-    const Cell *c = &world.cell[i];
-    if (b.y < ((u32)(c->shape - 2) < 4 ? world_ground(b.x, b.z) : c->hi))
-        return 1;                                      /* (world_ground for a ramp) */
-    if (b.y > world.yoff + 10752)
-        return 0;
-    const s8 *d = &world.deck[4 * i], *d2 = &world.deck2[4 * i];
-    if (!(d[0] | d[1] | d2[0] | d2[1]) && !((a.x ^ b.x) >> 10) && !((a.z ^ b.z) >> 10))
-        return 0;                                      /* (most steps: no deck, and in one cell) */
-    return shot_edge(a, b, i);
-}
-
-int shot_blocked(V3 a, V3 b)
-{
-    return shot_test(a, b);
-}
-
-/* the rest of it, for the cell (index i) under b: its decks, and the railings on the edges the
-   step crosses */
-static int shot_edge(V3 a, V3 b, int i)
-{
-    s32 lo = a.y < b.y ? a.y : b.y, hi = a.y < b.y ? b.y : a.y, bot, top;
-    for (int k = 0; k < 2; k++) {
-        const s8 *d = &(k ? world.deck2 : world.deck)[4 * i];
-        if ((d[0] | d[1]) && world_deck(b.x, b.z, k, &bot, &top) && lo <= top && hi >= bot)
-            return 1;
-    }
-    s32 ax = a.x >> 10, az = a.z >> 10, bx = b.x >> 10, bz = b.z >> 10;
-    if (ax == bx && az == bz)
-        return 0;
-    /* the edge of a's cell the step leaves by, and of b's it comes in by: bits -z, +x, +z, -x */
-    s32 y = (a.y + b.y) >> 1;
-    const s8 *h = (const s8 *)world.wall + CITY * CITY;
-    if ((u32)a.x < CITY * CELL && (u32)a.z < CITY * CELL) {
-        int j = ax * CITY + az;
-        if (world.wall[j] & ((bx > ax) << 1 | (bx < ax) << 3 | (bz > az) << 2 | (bz < az))) {
-            bot = (h[2 * j] + HBIAS) * 64;
-            if (y < bot + RAIL_H && y > bot - 32)
-                return 1;
-        }
-    }
-    if (!(world.wall[i] & ((bx > ax) << 3 | (bx < ax) << 1 | (bz > az) | (bz < az) << 2)))
-        return 0;
-    bot = (h[2 * i] + HBIAS) * 64;
-    return y < bot + RAIL_H && y > bot - 32;
-}
-
 /* how far from `from` along dir (1.14) the city is in the way (as shot_blocked finds it), in
    12 steps of SIGHT / 12; SIGHT if it is not within that */
 static s32 world_ray(V3 from, V3 dir)
@@ -919,7 +859,7 @@ static s32 world_ray(V3 from, V3 dir)
     V3 step = vscale(dir, SIGHT / 12), p = from;
     for (int k = 1; k <= 12; k++) {
         V3 q = vadd(p, step);
-        if (shot_test(p, q))
+        if (shot_blocked(p, q))
             return k * (SIGHT / 12) - SIGHT / 24;
         p = q;
     }

@@ -104,6 +104,19 @@ void world_init(void)
 }
 #endif
 
+/* A floor/deck top is a plane inside its cell. The two ends of the clipped
+   segment suffice, including the far edge where the local coordinate is CELL. */
+static inline s32 top_height(s32 lo, s32 hi, int shape, int x, int z)
+{
+    switch (shape) {
+    case 2: return lo + (((hi - lo) * z) >> 10);
+    case 3: return lo + (((hi - lo) * x) >> 10);
+    case 4: return lo + (((hi - lo) * (CELL-z)) >> 10);
+    case 5: return lo + (((hi - lo) * (CELL-x)) >> 10);
+    default: return hi;
+    }
+}
+
 int world_deck(s32 x, s32 z, int k, s32 *bottom, s32 *top)
 {
     if (x < 0 || z < 0 || x >= CITY * CELL || z >= CITY * CELL)
@@ -113,14 +126,130 @@ int world_deck(s32 x, s32 z, int k, s32 *bottom, s32 *top)
         return 0;
     *bottom = (d[0] + HBIAS) * 64;
     s32 hi = (d[1] + HBIAS) * 64, lo = (d[2] + HBIAS) * 64, fx = x & 1023, fz = z & 1023;
-    switch ((u8)d[3]) {                 /* a sloped deck: a ramp up onto a bridge */
-    case 2: *top = lo + (((hi - lo) * fz) >> 10); break;
-    case 3: *top = lo + (((hi - lo) * fx) >> 10); break;
-    case 4: *top = lo + (((hi - lo) * (1024 - fz)) >> 10); break;
-    case 5: *top = lo + (((hi - lo) * (1024 - fx)) >> 10); break;
-    default: *top = hi;
-    }
+    *top = top_height(lo, hi, (u8)d[3], fx, fz);
     return d[3] < 2 ? 1 : d[3];
+}
+
+static int cell_segment(int x, int z, V3 a, V3 b, s32 clearance, int shot)
+{
+    if ((u32)x >= CITY || (u32)z >= CITY)
+        return shot && (a.y < 0 || b.y < 0);
+    int i = x * CITY + z;
+    a.x -= x*CELL; b.x -= x*CELL; a.z -= z*CELL; b.z -= z*CELL;
+    if (shot) {
+        const Cell *c = &world.cell[i];
+        if (a.y < c->hi || b.y < c->hi) {
+            if (a.y < top_height(c->lo, c->hi, c->shape, a.x, a.z) ||
+                b.y < top_height(c->lo, c->hi, c->shape, b.x, b.z))
+                return 1;
+        }
+    }
+    const s8 *d = world.deck + 4*i, *upper = world.deck2 + 4*i;
+    if (!(d[0] | d[1] | upper[0] | upper[1]))
+        return 0;
+    for (int k = 0; k < 2; k++, d = upper) {
+        if (!(d[0] | d[1]))
+            continue;
+        s32 floor = (d[0]+HBIAS)*64 - clearance;
+        if (a.y < floor && b.y < floor)
+            continue;
+        s32 lo = (d[2]+HBIAS)*64, hi = (d[1]+HBIAS)*64;
+        if (a.y <= top_height(lo,hi,d[3],a.x,a.z) + clearance ||
+            b.y <= top_height(lo,hi,d[3],b.x,b.z) + clearance)
+            return 1;
+    }
+    return 0;
+}
+
+static int rail_crossing(int x, int z, int mask, s32 y)
+{
+    if ((u32)x >= CITY || (u32)z >= CITY)
+        return 0;
+    int i = x*CITY + z;
+    if (!(world.wall[i] & mask))
+        return 0;
+    const s8 *h = (const s8 *)world.wall + CITY*CITY;
+    s32 base = (h[2*i]+HBIAS)*64;
+    return y > base-32 && y < base+192;       /* rendered railing height */
+}
+
+static int bound_cell(s32 p)
+{
+    return p < 0 ? -1 : p >= CITY*CELL ? CITY : p >> 10;
+}
+
+/* Exact integer v*n/d, n <= d. Usual projectile and camera steps fit the
+   32-bit multiply. Very long rays use shifts, as GBA has no 64-bit divider. */
+static u32 scaled_step(u32 v, u32 n, u32 d)
+{
+    if ((v | n) <= 65535)
+        return v*n/d;
+    u64 residual = (u64)v*n, unit = (u64)d << 31;
+    u32 q = 0;
+    for (u32 bit = 1u << 31; bit; bit >>= 1, unit >>= 1) {
+        if (residual >= unit) {
+            residual -= unit;
+            q |= bit;
+        }
+    }
+    return q;
+}
+
+static s32 interpolated(s32 a, s32 b, u32 n, u32 d)
+{
+    if (a == b) return a;
+    return b > a ? a + (s32)scaled_step((u32)b-(u32)a,n,d)
+                 : a - (s32)scaled_step((u32)a-(u32)b,n,d);
+}
+
+static int city_segment(V3 a, V3 b, s32 clearance, int shot)
+{
+    int x = bound_cell(a.x), z = bound_cell(a.z);
+    int ex = bound_cell(b.x), ez = bound_cell(b.z);
+    if (x == ex && z == ez)
+        return cell_segment(x,z,a,b,clearance,shot);
+    int sx = b.x >= a.x ? 1 : -1, sz = b.z >= a.z ? 1 : -1;
+    u32 dx = sx > 0 ? (u32)b.x-a.x : (u32)a.x-b.x;
+    u32 dz = sz > 0 ? (u32)b.z-a.z : (u32)a.z-b.z;
+    V3 start = a;
+    while (x != ex || z != ez) {
+        int edge_x = (x+(sx>0))*CELL, edge_z = (z+(sz>0))*CELL;
+        u32 nx = sx > 0 ? (u32)edge_x-a.x : (u32)a.x-edge_x;
+        u32 nz = sz > 0 ? (u32)edge_z-a.z : (u32)a.z-edge_z;
+        int cross_x = x != ex, cross_z = z != ez;
+        if (cross_x && cross_z) {
+            u64 tx = (u64)nx*dz, tz = (u64)nz*dx;
+            cross_x = tx <= tz;
+            cross_z = tz <= tx;
+        }
+        u32 n = cross_x ? nx : nz, d = cross_x ? dx : dz;
+        V3 edge = v3(cross_x ? edge_x : interpolated(a.x,b.x,n,d),
+                     interpolated(a.y,b.y,n,d),
+                     cross_z ? edge_z : interpolated(a.z,b.z,n,d));
+        if (cell_segment(x,z,start,edge,clearance,shot))
+            return 1;
+        int mask = (cross_x ? (sx > 0 ? 2 : 8) : 0) |
+                   (cross_z ? (sz > 0 ? 4 : 1) : 0);
+        if (shot && rail_crossing(x,z,mask,edge.y))
+            return 1;
+        if (cross_x) x += sx;
+        if (cross_z) z += sz;
+        int opposite = ((mask<<2) | (mask>>2)) & 15;
+        if (shot && rail_crossing(x,z,opposite,edge.y))
+            return 1;
+        start = edge;
+    }
+    return cell_segment(x,z,start,b,clearance,shot);
+}
+
+int shot_blocked(V3 a, V3 b)
+{
+    return city_segment(a,b,0,1);
+}
+
+int world_segment_hits_deck(V3 a, V3 b, s32 clearance)
+{
+    return city_segment(a,b,clearance,0);
 }
 
 int world_wall(s32 x, s32 z, s32 *bottom, s32 *top)
@@ -167,14 +296,7 @@ s32 world_ground(s32 x, s32 z)
     if (x < 0 || z < 0 || x >= CITY * CELL || z >= CITY * CELL)
         return 0;
     const Cell *c = &world.cell[(x >> 10) * CITY + (z >> 10)];
-    s32 fx = x & 1023, fz = z & 1023, d = c->hi - c->lo;
-    switch (c->shape) {
-    case 2: return c->lo + ((d * fz) >> 10);
-    case 3: return c->lo + ((d * fx) >> 10);
-    case 4: return c->lo + ((d * (1024 - fz)) >> 10);
-    case 5: return c->lo + ((d * (1024 - fx)) >> 10);
-    default: return c->hi;
-    }
+    return top_height(c->lo, c->hi, c->shape, x & 1023, z & 1023);
 }
 
 /* normal (1.14) of a top of shape 2..5 (as a Cell's) rising d units over the cell */

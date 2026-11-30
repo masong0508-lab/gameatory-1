@@ -102,6 +102,8 @@ V3 world_deck_normal(s32 x, s32 z, int k);
 /* Payback's walls on the edges of the cell under (x, z): edge bits (-z, +x, +z, -x), with the
    bottom and top (units) they stand between; 0 for none */
 int world_wall(s32 x, s32 z, s32 *bottom, s32 *top);
+/* Does the segment intersect either deck slab? Clearance pads both slab faces vertically. */
+int world_segment_hits_deck(V3 a, V3 b, s32 clearance);
 int world_rails(s32 x, s32 z);     /* the edges of that cell with a railing drawn along them (as world_wall's) */
 
 #endif

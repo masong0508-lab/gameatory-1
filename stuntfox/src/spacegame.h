@@ -74,6 +74,6 @@ void city_blast(V3 p, int dmg, s32 r, int skip);   /* a missile's splash: dmg x 
 int city_scan(V3 from, V3 dir, s32 len, s32 lim, s32 range, s32 *ray, u8 *cand, s32 *at);
 int city_tag(int i);               /* which record is at index i now, as a byte (0 none) */
 int city_target_at(int i, V3 *p, V3 *v);   /* record i now: 1 with its middle and velocity (units a tick) */
-int shot_blocked(V3 a, V3 b);      /* spacegame.c: does a shot's step a -> b run into the ground, a deck or a railing */
+int shot_blocked(V3 a, V3 b);      /* world.c: does a shot's step a -> b run into the ground, a deck or a railing */
 
 #endif
