@@ -1,7 +1,9 @@
 # Milestone B: Star-FlyBack merged guest on PlayStation 1 — design handoff
 
-**Status: DESIGN ONLY; implementation begins AFTER the rc9 Milestone A acceptance gate.**  
-**Source of truth:** [Stage 8 merged-ROM scout and M0–M6](../../ps1/stage8/merged_plan.md), with [PS1 status](../../ps1/STATUS.md) and later rc7/rc8/rc9 runtime evidence taking precedence over the historical November 15 scout estimates.  
+This November 2026 design handoff records the gates and ownership proposed before implementation. The [native port](../../ps1/merged/README.md) and [B3 residency guide](../../ps1/msb/B3_RESIDENCY.md) describe the implementation.
+
+**Source of truth:** [Stage 8 merged-ROM scout and M0–M6](../../ps1/stage8/merged_plan.md), with [PS1 status](../../ps1/STATUS.md) and later rc7/rc8/rc9 runtime evidence taking precedence over the historical November 15 scout estimates.
+
 **Owners:** Claude owns Milestone A's PS1 runtime, speed, rig, ISO and the private rc9 disc; GPT-6 owns this review document, not any live PS1 runtime path. Coordinate via [AGENTS.md](../../AGENTS.md) and PR #2. No ROM, ISO, game text, screenshots, generated translation, BIOS, save state, memory-card image or private QA log belongs in GitHub.
 
 ## 0. Milestone A is a hard prerequisite, not an invitation to start coding
