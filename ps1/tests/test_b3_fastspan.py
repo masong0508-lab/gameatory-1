@@ -19,9 +19,14 @@ class FastSpanTest(unittest.TestCase):
 #include "sfspan.c"
 static u8 *fb=(u8*)0x80181000u,*tile=(u8*)0x801d0000u;
 static u8 ref[0x14000];
+static u8 reflection[8192], wave[1024];
 static unsigned polls;
 void sf_fast_poll(void){polls++;}
-void *sf_resolve(u32 a,u32 *av){(void)a;*av=0;return 0;}
+void *sf_resolve(u32 a,u32 *av){
+ if(a==0x0300002cu){*av=sizeof(wave);return wave;}
+ if(a-0x08200000u<sizeof(reflection)){*av=4096-(a&4095);return reflection+(a-0x08200000u);}
+ *av=0;return 0;
+}
 static u32 seed=0x1357u;
 static u32 rnd(void){seed=seed*1664525u+1013904223u;return seed;}
 int main(void){
@@ -45,6 +50,25 @@ int main(void){
    assert(!memcmp(fb,ref,sizeof(ref)));
  }
  assert(polls==160);
+ for(unsigned i=0;i<sizeof(reflection);i++)reflection[i]=rnd()>>24;
+ for(unsigned i=0;i<sizeof(wave);i++)wave[i]=rnd()>>24;
+ for(int row2=0;row2<=240;row2+=240){
+   const unsigned n=31,phase=31,duv=0xa1280700u,start=0x726abc00u;
+   const u8 *screen_base=(const u8*)0x08200070u,*guest_wave=(const u8*)0x0300002cu;
+   unsigned uv=start,off=0xa000+1600;
+   for(unsigned j=0;j<n;j++,uv+=duv){
+     unsigned shift=wave[(TEXEL(uv)+phase)&1023];
+     unsigned at=0x70+2*j+shift,dst=off+2*j;
+     ref[dst]=ref[dst+1]=reflection[at];
+     if(row2)ref[dst+row2]=ref[dst+row2+1]=reflection[at+row2];
+   }
+   assert(sf_fast_water_span(fb+off,n,start,duv,row2,screen_base,guest_wave,phase));
+   assert(!memcmp(fb,ref,sizeof(ref)));
+   assert(!sf_fast_water_span(fb+off,n,start,duv,row2,(const u8*)0x08200ff0u,guest_wave,phase));
+   assert(!sf_fast_water_span(fb+off,n,start,duv,row2,screen_base,screen_base,phase));
+   assert(!memcmp(fb,ref,sizeof(ref)));
+ }
+ assert(polls==162);
  return 0;
 }
 '''
