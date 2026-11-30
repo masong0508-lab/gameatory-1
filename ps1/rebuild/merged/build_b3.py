@@ -158,11 +158,11 @@ def build(work, rom, seeds, amiga):
                 legacy, **extra)
     run("translate-merged", ["bash", "tools12/translate_msb.sh", current], current, ROM=merged, SEED=seeds)
     run("native-code", [PYTHON, current / "merged/natbuild.py", project / "stuntfox", gba_build, native],
-        SFNAT_PROFILE="b3", SFNAT_GTECAM="1", SFNAT_FASTWALL="1", SFNAT_FASTSPAN="1")
+        SFNAT_PROFILE="b3", SFNAT_STOCK_FX="1", SFNAT_GTECAM="1", SFNAT_FASTWALL="1", SFNAT_FASTSPAN="1")
     with (out / "pr_lb/meta_P.pkl").open("rb") as f:
         cold_host = int(pickle.load(f)["cold"]["start"])
     run("native-placement", [PYTHON, current / "merged/place.py", native, hex(cold_host),
-                             native / "ps1_native.ld", native / "sfnat_place.h"], SFNAT_EXT_PAGES="44", SFNAT_SCALAR_SETS="512")
+                             native / "ps1_native.ld", native / "sfnat_place.h"], SFNAT_EXT_PAGES="auto", SFNAT_SCALAR_SETS="512")
     flags = "-DMERGED_NATIVE -DB3_BOOT_CACHE -DB3_SPU_CACHE -DB3_SPU_CDDA_ONLY -DB3_KEY_EDGES -DB3_AUDIO_ORIGINALS"
     run("physical-iso", ["bash", "tools12/build_msb.sh", "starflyback_coast", flags], current,
         ROM=merged, SFNAT=native, KPLAN="0", B3_STOCK="1")
