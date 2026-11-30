@@ -45,7 +45,6 @@ def encode(source, target, moves=()):
     out = bytearray(b'BPS1' + _num(len(source)) + _num(len(target)) + _num(0))
     src_rel = tgt_rel = 0
     literal = bytearray()
-    lit_at = 0
 
     def flush():
         nonlocal literal
@@ -53,14 +52,15 @@ def encode(source, target, moves=()):
             out.extend(_num(((len(literal) - 1) << 2) | TARGET_READ) + literal)
             literal = bytearray()
 
-    i, n_t = 0, len(target)
+    i, n_t, n_s = 0, len(target), len(source)
     while i < n_t:
-        n = _match(source, i, target, i, n_t - i)
-        if n >= MIN_RUN:
-            flush()
-            out.extend(_num(((n - 1) << 2) | SOURCE_READ))
-            i += n
-            continue
+        if i < n_s and source[i] == target[i]:
+            n = _match(source, i, target, i, n_t - i)
+            if n >= MIN_RUN:
+                flush()
+                out.extend(_num(((n - 1) << 2) | SOURCE_READ))
+                i += n
+                continue
         moved = False
         for t0, s0, ln in moves:
             if t0 <= i < t0 + ln:
@@ -75,7 +75,7 @@ def encode(source, target, moves=()):
                 break
         if moved:
             continue
-        if i > 0:
+        if i > 0 and target[i - 1] == target[i]:
             n = _match(target, i - 1, target, i, n_t - i)   # run of a repeated byte
             if n >= MIN_RUN:
                 flush()
