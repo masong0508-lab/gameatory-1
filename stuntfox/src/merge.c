@@ -1172,21 +1172,20 @@ static void camera_look(V3 pos, V3 fwd, V3 up, s32 dist, s32 height, s32 aim_up,
     cam_cut = 0;
     cw = vadd(pos, cam_off);
     /* Payback's streets are narrow: come in closer rather than look out of a wall */
-    V3 pivot = vadd(pos, v3(0, 150, 0)), span = vsub(cw, pivot);
+    V3 pivot = world_camera_anchor(pos, 150), span = vsub(cw, pivot);
     int k;
     for (k = 1; k <= 8; k++) {
         V3 q = vadd(pivot, vscale(span, k * 2048));
-        if (world_ground(q.x, q.z) > q.y - 40) {
-            cw = vadd(pivot, vscale(span, (k - 1) * 2048));
+        if (world_ground(q.x, q.z) > q.y - 40)
             break;
-        }
     }
     s32 tk = k <= 8 ? (k - 1) * 2048 : 16384;          /* (on foot the pull-in eases out, never in: at once) */
-    if (cam_keep && !cut) {
+    tk = world_camera_reach(pivot, span, tk);
+    if (cam_keep && !cut)
         cam_sm = tk < cam_sm ? tk : cam_sm + clamp(tk - cam_sm, 0, 512);
-        cw = vadd(pivot, vscale(span, cam_sm));
-    } else
+    else
         cam_sm = tk;
+    cw = vadd(pivot, vscale(span, cam_sm));
     if (cam_sm < 16384 && swimming && mode == FOOT) {
         /* a swimmer backed up to a bank: as near, aim as far nearer him, down at the water (a man's
            height over him and on ahead would leave him under the picture) */
@@ -1208,11 +1207,15 @@ static void camera_look(V3 pos, V3 fwd, V3 up, s32 dist, s32 height, s32 aim_up,
     cw.y += lift < room ? lift : room;
     s32 g = world_ground(cw.x, cw.z) + 60;
     if (cw.y + 1000 < g) {                         /* (deep in a wall the pull-in's steps skipped: close in, not up onto its top) */
-        cw = vadd(pivot, vscale(span, 4096));
+        cw = vadd(pivot, vscale(span, cam_sm < 4096 ? cam_sm : 4096));
         g = world_ground(cw.x, cw.z) + 60;
     }
     if (cw.y < g)
         cw.y = g;
+    if (lift > 0) {
+        V3 raised = vsub(cw, pivot);
+        cw = vadd(pivot, vscale(raised, world_camera_reach(pivot, raised, ONE)));
+    }
     sw_cam_clear(&cw);                            /* (out of the moon and the rocks on a space walk) */
     V3 target = vadd(pos, vadd(vscale(up, aim_up), vscale(fwd, aim_fwd)));
     cam.pos = cw;
@@ -1234,6 +1237,9 @@ static void camera_eyes(V3 pos, V3 fwd, V3 up, s32 eye_up, s32 eye_fwd, s32 look
     s32 w;
     if (world_water(pos.x, pos.z, &w) && cam.pos.y < w + 30)
         cam.pos.y = w + 30;
+    V3 anchor = world_camera_anchor(pos, 41);
+    V3 offset = vsub(cam.pos, anchor);
+    cam.pos = vadd(anchor, vscale(offset, world_camera_reach(anchor, offset, ONE)));
     cam_off = vsub(cam.pos, pos);
     cam_focus = pos;
     cam_up = cam_cut ? up : vnorm(vadd(cam_up, vshr(vsub(up, cam_up), 2)));

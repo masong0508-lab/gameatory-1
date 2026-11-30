@@ -104,6 +104,8 @@ V3 world_deck_normal(s32 x, s32 z, int k);
 int world_wall(s32 x, s32 z, s32 *bottom, s32 *top);
 /* Does the segment intersect either deck slab? Clearance pads both slab faces vertically. */
 int world_segment_hits_deck(V3 a, V3 b, s32 clearance);
+s32 world_camera_reach(V3 anchor, V3 offset, s32 limit);
+V3 world_camera_anchor(V3 pos, s32 height);
 int world_rails(s32 x, s32 z);     /* the edges of that cell with a railing drawn along them (as world_wall's) */
 
 #endif

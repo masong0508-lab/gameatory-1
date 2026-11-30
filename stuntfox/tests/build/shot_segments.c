@@ -13,7 +13,7 @@ static void reset(void)
     memset(cells, 0, sizeof cells);
     memset(decks, 0, sizeof decks);
     memset(walls, 0, sizeof walls);
-    world.cell = cells; world.deck = decks[0]; world.deck2 = decks[1]; world.wall = walls;
+    world.top = 2048; world.cell = cells; world.deck = decks[0]; world.deck2 = decks[1]; world.wall = walls;
 }
 static void slab(int layer, int x, int z, int bottom, int low, int high, int shape)
 {
@@ -73,5 +73,21 @@ int main(void)
     reset(); slab(0,1,0,640,768,768,1);
     expect("zero-width corner touch skips the adjacent cell",0,point(512,700,512),point(1536,700,1536));
     expect("negative travel, starts outside city",1,point(3200,700,512),point(-200,700,512));
+    reset(); slab(0,1,0,640,768,768,1);
+    a = point(1024, 540, 500);
+    V3 anchor = world_camera_anchor(a, 150);
+    if (anchor.y != 599 || world_camera_anchor(point(1024,768,500),150).y != 918) {
+        puts("camera anchor at underside and on deck surface"); fails++;
+    }
+    a=point(210,700,512); V3 span=point(2800,0,0);
+    s32 reach=world_camera_reach(a,span,ONE);
+    V3 stop=vadd(a,vscale(span,reach));
+    if (stop.x >= 1024 || stop.x < 1024-90 || world_segment_hits_deck(a,stop,40)) {
+        puts("camera sees through intermediate roof"); fails++;
+    }
+    if (world_camera_reach(point(210,580,512),span,ONE) != ONE ||
+        world_camera_reach(point(210,820,512),span,ONE/2) != ONE/2) {
+        puts("clear camera lost distance under or above deck"); fails++;
+    }
     return fails != 0;
 }

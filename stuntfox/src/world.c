@@ -252,6 +252,41 @@ int world_segment_hits_deck(V3 a, V3 b, s32 clearance)
     return city_segment(a,b,clearance,0);
 }
 
+/* Start between the floor the actor stands on and the nearest overhead slab.
+   In particular, a pedestrian standing on a bridge must keep their full view. */
+V3 world_camera_anchor(V3 pos, s32 height)
+{
+    s32 y = pos.y + height;
+    if (pos.y <= world.top) {
+        for (int layer = 0; layer < 2; layer++) {
+            s32 bottom, top;
+            if (world_deck(pos.x, pos.z, layer, &bottom, &top) && pos.y < bottom && y > bottom - 41)
+                y = bottom - 41;
+        }
+    }
+    return v3(pos.x, y, pos.z);
+}
+
+/* Largest safe part of the camera boom. A roof between its two endpoints
+   still occludes the actor. Only refine the distance on an actual collision. */
+s32 world_camera_reach(V3 anchor, V3 offset, s32 limit)
+{
+    V3 end = vadd(anchor, vscale(offset, limit));
+    if (anchor.y > world.top + 40 && end.y > world.top + 40)
+        return limit;
+    if (!world_segment_hits_deck(anchor, end, 40))
+        return limit;
+    s32 clear = 0;
+    for (int i = 0; i < 5; i++) {
+        s32 mid = (clear + limit) / 2;
+        if (world_segment_hits_deck(anchor, vadd(anchor, vscale(offset, mid)), 40))
+            limit = mid;
+        else
+            clear = mid;
+    }
+    return clear;
+}
+
 int world_wall(s32 x, s32 z, s32 *bottom, s32 *top)
 {
     if (x < 0 || z < 0 || x >= CITY * CELL || z >= CITY * CELL)
