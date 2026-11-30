@@ -116,7 +116,7 @@ static void news(const char *s)
     stw.msg = s;
     stw.msg_end = s2f.ticks + MSG_TICKS;
 }
-static int news_up(void) { return stw.msg && s2f.ticks < stw.msg_end; }
+static int news_up(void) { return stw.msg && sf_deadline_pending(s2f.ticks, stw.msg_end); }
 
 /* ---- rooms ---- */
 static int in_box(const StRoom *rm, int x, int z, int pad)

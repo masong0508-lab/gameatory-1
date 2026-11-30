@@ -591,7 +591,7 @@ int cp_act_running(void)
 static const char *msg;            /* a line of news for the player, a few seconds under the menu's place (ROM text) */
 static u32 msg_end;
 static void note(const char *s) { msg = s, msg_end = s2f.ticks + 180; }
-int cp_note_visible(void) { return msg && s2f.ticks < msg_end; }
+int cp_note_visible(void) { return msg && sf_deadline_pending(s2f.ticks, msg_end); }
 
 static void camp_start(int reset)
 {

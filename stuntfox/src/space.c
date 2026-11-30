@@ -117,7 +117,9 @@ static u8 lerp8(int a, int b, int t) { return a + (b - a) * t / 16; }
    down the ramp, one shade at a time. */
 static const u8 sky_ramp[22] = {193, 194, 195, 196, 197, 198, 199, 200, 201, 202, 203, 204, 205, 206, 207,
                                 240, 241, 242, 243, 244, 245, 246};
-static const u8 sky_day[5] = {6, 5, 4, 2, 1}, sky_space[5] = {21, 19, 15, 12, 9};   /* zenith .. horizon */
+static const u8 sky_day[5] = {5, 4, 3, 2, 1}, sky_space[5] = {21, 19, 15, 12, 9};   /* zenith .. horizon */
+/* Existing Payback blues: the deepest band matches the mean water reflection. */
+static const u8 sea_ramp[4] = {1, 2, 4, 5};
 #endif
 
 void sky_draw(s32 alt)
@@ -136,8 +138,8 @@ void sky_draw(s32 alt)
     u16 cols[9];
     for (int k = 0; k < 5; k++)
         cols[k] = 0x100 | sky_ramp[sky_day[k] + (sky_space[k] - sky_day[k]) * t / 16];
-    for (int f = 3; f >= 0; f--)
-        cols[8 - f] = COLOR(M_GLASS, 1, f);
+    for (int k = 0; k < 4; k++)
+        cols[5 + k] = 0x100 | sky_ramp[sea_ramp[k]];
 #else
     static const u16 cols[] = {0, 3, 7, 11, 15, COLOR(M_GLASS, 1, 3), COLOR(M_GLASS, 1, 2), COLOR(M_GLASS, 1, 1),
                                COLOR(M_GLASS, 1, 0)};

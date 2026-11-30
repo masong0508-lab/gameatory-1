@@ -4014,7 +4014,7 @@ int sf_draw(int view)
     hot_install();
     if (!ours)
         start(map);
-    else if (map != map_now || PB_LEVEL_CLOCK < level_clock)
+    else if (map != map_now || sf_clock_backwards(level_clock, PB_LEVEL_CLOCK))
         level_enter(map);
     level_clock = PB_LEVEL_CLOCK;
     progress_check();
@@ -4037,6 +4037,9 @@ int sf_draw(int view)
         keys &= ~KEY_R;                                /* (a tank's R is Payback's: it fires, no boost jet) */
     u32 now = pb_clock();
     u32 counts = now - last_clock;
+    /* A timer reset is not a multi-day elapsed interval. Normal wrap is forward. */
+    if (sf_clock_backwards(last_clock, now))
+        counts = tick_acc = 0;
     last_clock = now;
     tick_acc += (counts & 0x3fff) * 60;
     int ticks = (counts >> 14) * 60 + (tick_acc >> 14);

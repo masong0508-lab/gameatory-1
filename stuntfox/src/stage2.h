@@ -10,6 +10,7 @@
 #ifndef STAGE2_H
 #define STAGE2_H
 #include "gba.h"
+#include "clockwrap.h"
 #include "fx.h"
 #include "pbapi.h"
 
