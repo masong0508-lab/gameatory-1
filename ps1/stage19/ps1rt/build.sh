@@ -166,7 +166,8 @@ PY
         PZI="-I$WORK"
     fi
     if [ -z "$NO_INTERP" ]; then
-        run "interp-$PASS" "$PS1_CC" $F -Os -I../interp -c ../interp/interp.c -o "$WORK/interp.o"
+        case " $CFL " in *" -DB3_IP_CACHE "*) ip_cache=-DB3_IP_CACHE ;; *) ip_cache= ;; esac
+        run "interp-$PASS" "$PS1_CC" $F $ip_cache -Os -I../interp -c ../interp/interp.c -o "$WORK/interp.o"
         run "interp-asm-$PASS" "$PS1_CC" $F -c ../interp/interp_asm.s -o "$WORK/interp_asm.o"
         IPO="$WORK/interp.o $WORK/interp_asm.o"; CFL_IP=-I../interp
     else IPO=; CFL_IP=-DNO_INTERP; fi

@@ -57,7 +57,7 @@
     {
       "source": "stage19/interp/interp.c",
       "target": "interp/interp.c",
-      "sha256": "9c420abe53b0e86a05fb28fb3c5330d021e2a9dfb665fc482af28710a7ce8ecd"
+      "sha256": "152411e4d1d260c6369f5c7234bd0856fe57326865aa263465af237e1173a0c9"
     },
     {
       "source": "stage19/interp/interp.h",
@@ -147,7 +147,7 @@
     {
       "source": "stage19/ps1rt/build.sh",
       "target": "ps1rt/build.sh",
-      "sha256": "33b3c97512a5c1a21711eac83a320a2262caf503fdfb5c5a3691a9520aa7e5c1"
+      "sha256": "d61babaef4575234e8e061abb1d0dace726896077020c4cf6c36f7df430f60c9"
     },
     {
       "source": "stage19/ps1rt/clk.h",
@@ -827,7 +827,7 @@
     {
       "source": "merged/natbuild.py",
       "target": "merged/natbuild.py",
-      "sha256": "9668d8c08d4236679d17ef93527b653d0800b5d8e1950a06ba002a2bb109875a"
+      "sha256": "df0fe2a2336fb5a865b471886aa5c5d4520592c2eac962393dfc77107437d3a8"
     },
     {
       "source": "merged/pin.py",

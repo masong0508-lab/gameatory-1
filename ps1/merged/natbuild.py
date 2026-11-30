@@ -81,6 +81,43 @@ def gba_ram_objects(elf, log, path):
     open(path, 'w').write('\n'.join(rows) + '\n')
 
 
+# Modules with both frequent small updates and large, rarely entered game modes.
+# Keep just the measured functions and the private data/helpers they reference.
+STOCK_FUNCTIONS = {
+    'spacegame': ('sg_fx_tick', 'booms_tick', 'draw_marks', 'draw_shots', 'draw_booms'),
+    'spacewalk': ('sw_kind', 'sw_cam_clear', 'sw_hud'),
+    'save': ('sv_mode',),
+}
+
+
+def extract_stock_functions(ir_path, requested, guest, counts, log):
+    """Keep source definitions together when a helper has no unique guest entry."""
+    with open(ir_path) as f:
+        text = f.read()
+    definitions = {m[1]: m[0] for m in re.finditer(
+        r'^define [^@]*@([\w.$]+)\([^\n]*\{.*?^\}', text, re.M | re.S)}
+    variables = {m[1]: m[0] for m in re.finditer(r'^@([\w.$]+) = [^\n]+', text, re.M)}
+    functions = set(requested) & definitions.keys()
+    if not functions:
+        raise ValueError('No requested native functions found in ' + ir_path)
+    globals_used = set()
+    pending = list(functions)
+    while pending:
+        symbol = pending.pop()
+        body = definitions[symbol] if symbol in functions else variables[symbol]
+        for dep in re.findall(r'@([\w.$]+)', body):
+            if dep in variables and dep not in globals_used and 'external ' not in variables[dep]:
+                globals_used.add(dep)
+                pending.append(dep)
+            if dep in definitions and dep not in functions and not (counts.get(dep) == 1 and guest[dep][1] in 'tT'):
+                functions.add(dep)
+                pending.append(dep)
+    dest = ir_path + '.subset'
+    selected = ['--func=' + f for f in sorted(functions)] + ['--glob=' + g for g in sorted(globals_used)]
+    run(['llvm-extract', '-S', *selected, ir_path, '-o', dest], log)
+    os.replace(dest, ir_path)
+
+
 def main():
     sfdir, gbadir, out = (os.path.abspath(x) for x in sys.argv[1:4])
     opt = os.environ.get('SFNAT_OPT', '-Os')
@@ -100,6 +137,11 @@ def main():
     inc = ['-nostdinc', '-isystem', os.path.join(HERE, 'libc'), '-isystem', '/usr/lib/llvm-18/lib/clang/18/include',
            '-DMERGE', '-DPS1', '-I' + os.path.join(b, 'src'), '-I' + os.path.join(b, 'build', 'gen')]
     profile, only, keep_native, hot = choose_profile()
+    partial = {}
+    if os.environ.get('SFNAT_STOCK_FX', '0') == '1' and only:
+        # An explicit whole-file request keeps the entire module.
+        partial = {n: funcs for n, funcs in STOCK_FUNCTIONS.items() if n not in only}
+        only = only | partial.keys()
     gtecam = os.environ.get('SFNAT_GTECAM', '0')
     if gtecam not in ('0', '1'):
         raise SystemExit('SFNAT_GTECAM must be 0 or 1')
@@ -168,6 +210,8 @@ def main():
             gte_flags.append('-DSFNAT_FASTWALL')
         run(['clang'] + CF + [opt, '-ffunction-sections', '-fdata-sections'] + inc + gte_flags + ['-S', '-emit-llvm', s, '-o', ll], log)
         run(['opt', '-passes=instnamer', '-S', ll, '-o', ll], log)     # (named values: the rewrite adds and drops instructions)
+        if n in partial:
+            extract_stock_functions(ll, partial[n], gs, gc, log)
         src_ll = open(ll).read()
         fns = set(re.findall(r'^(?:define|declare) [^@]*@([\w.$]+)\(', src_ll, re.M))
         def to_rom(m):

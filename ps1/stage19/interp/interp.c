@@ -88,8 +88,26 @@ static void bx(IS*s,u32 t){ s->pc=t; s->ev=3; }
 static u32 ip_km, ip_knew, ip_kv[15];
 static inline u32 fold_lsl(u32 rs,u32 src,u32 amt,u32 res){ return (amt>=16 && src<=0xffu && ((ip_km>>rs)&1))?ip_map(res):res; }
 /* ---------------------------------------------------------------- Thumb */
+#ifdef B3_IP_CACHE
+/* Fixed ROM entry and translation tables in the merged-native disc. A hit here
+ * only means a branch stays in the interpreter. RAM overlays always dispatch. */
+static u32 ip_interpreted[128];
+extern const unsigned char *rom_pg[];
+static inline u32 ip_opcode(u32 pc, u32 size){
+  if(pc-0x08000000u < 0x01000000u){
+    const unsigned char *page = rom_pg[(pc-0x08000000u)>>12];
+    if(page){
+      const unsigned char *p = page+(pc&4095);
+      return size==2 ? *(const unsigned short *)p : *(const u32 *)p;
+    }
+  }
+  return ip_rd(pc,size);
+}
+#else
+#define ip_opcode(pc,size) ip_rd(pc,size)
+#endif
 static u32 thumb_step(IS*s){
-  u32 pc=s->pc&~1u; u32 hw=ip_rd(pc,2); u32 *r=s->r; s->pc=(pc+2)|1;
+  u32 pc=s->pc&~1u; u32 hw=ip_opcode(pc,2); u32 *r=s->r; s->pc=(pc+2)|1;
   u32 rd,rs,rn,imm,v,c,res; int wr;
   switch(hw>>11){
   case 0: case 1: case 2: {            /* shift by immediate */
@@ -198,7 +216,7 @@ static u32 thumb_step(IS*s){
 }
 /* ---------------------------------------------------------------- ARM */
 static u32 arm_step(IS*s){
-  u32 pc=s->pc&~3u; u32 in=ip_rd(pc,4); u32 *r=s->r; s->pc=pc+4;
+  u32 pc=s->pc&~3u; u32 in=ip_opcode(pc,4); u32 *r=s->r; s->pc=pc+4;
   if(!cond_ok(in>>28,s->f)) return 0;
 #define RV(i) ((i)==15?(pc+8):r[i])
   u32 c=(s->f&IF_C)?1:0;
@@ -312,9 +330,22 @@ static u32 interp_run1(IS*s){
     /* ev 1 = call (bl), 3 = jump.  Targets are guest addresses (bit0 = state) or host addresses. */
     u32 t=s->pc; u32 g=(t>=0x80000000u)?ip_is_host_iw(t&~1u):0; if(g){ t=g|(t&1); s->pc=t; }
     if(t>=0x80000000u) { if(ev==1) { /* call into host code through a host pointer: cannot happen for guest code, treat as jump */ } continue; }
+#ifdef B3_IP_CACHE
+    u32 *entry=0;
+    if(t-0x08000000u < 0x01000000u){
+      u32 idx=((t>>1)^(t>>8))&127u;
+      entry=&ip_interpreted[idx];
+      if(*entry==t) continue;
+    }
+#endif
     if(ip_hle(s,t)) continue;                    /* a routine the embedding performs natively (pc = lr) */
     u32 h=ip_lookup(t&~1u);
-    if(!h) continue;                              /* not translated: interpret it */
+    if(!h){
+#ifdef B3_IP_CACHE
+      if(entry) *entry=t;
+#endif
+      continue;
+    }
     /* bl / b / bx / pop {pc} into translated code: hand over all registers and leave the interpreter (no nested call).  Thumb-1 code uses 'bl' as a long jump into the middle of a
        function (the callee then ends with pop {pc} and never comes back to lr), so a nested ip_call would strand the interpreter frame.  Translated code needs a host-form lr (bx lr is a
        plain jr), so a guest-form lr becomes the resume stub, which re-enters the interpreter at that guest address if the callee really returns through lr. */
