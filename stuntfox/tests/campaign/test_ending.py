@@ -118,6 +118,7 @@ class CampaignEndingTests(unittest.TestCase):
                 "station_note_expiry": "station notification expiry",
                 "station_notes_same_tick": "station concurrent notification expiry",
                 "station_notes_skip_ticks": "station concurrent notification expiry",
+                "station_note_rollover": "station notification rollover",
                 "station_note_overlays": "station notification overlay",
             }
             self.assertIn(expected[case] + " checks passed", run.stdout)
@@ -144,6 +145,9 @@ class CampaignEndingTests(unittest.TestCase):
         for case in ("station_notes_same_tick", "station_notes_skip_ticks"):
             with self.subTest(case=case):
                 self.run_case(case)
+
+    def test_station_notification_rollover_preserves_room_and_progress(self):
+        self.run_case("station_note_rollover")
 
     def test_station_notification_leaves_terminal_dialogue_and_pause_readable(self):
         self.run_case("station_note_overlays")

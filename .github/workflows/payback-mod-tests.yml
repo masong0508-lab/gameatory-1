@@ -24,6 +24,30 @@ on:
   workflow_dispatch:
 
 jobs:
+  source-recovery:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Archive exact tracked source for private offline rebuilds
+        run: |
+          git rev-parse HEAD > source-commit.txt
+          git rev-parse 'HEAD^{tree}' > source-tree.txt
+          git archive --format=tar.gz --prefix=gameatory-1/ -o source.tar.gz HEAD
+          sha256sum source.tar.gz > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: starflyback-source-recovery
+          path: |
+            source.tar.gz
+            source-commit.txt
+            source-tree.txt
+            SHA256SUMS.txt
+          retention-days: 7
+
   rom-free-tests:
     runs-on: ubuntu-24.04
     timeout-minutes: 15

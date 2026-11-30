@@ -382,6 +382,46 @@ static int station_notes_expiry_checks(int stagger)
     return 0;
 }
 
+/* Exercise the actual campaign and station HUD across a wrapped deadline,
+   not just the helper in isolation. A hidden note must yield to live news
+   and both must disappear without changing the station room or progress. */
+static int station_note_rollover_checks(void)
+{
+    fixture(0);
+    s2f.docked = 1;
+    stw.room = R_COMMS;
+    stw.near = 0;
+    s2f.ticks = 0xffffff80u;
+    note("SAVED");
+    stw.msg = "STATION NEWS";
+    stw.msg_end = msg_end + 10u;
+    const u32 start = s2f.ticks;
+    const Prog original = cp_prog;
+    station_frame();
+    CHECK(note_at("SAVED", 142) && !seen("STATION NEWS"));
+    u32 live = st_sig();
+    const u32 live_offsets[] = {1, 127, 128, 179};
+    for (unsigned i = 0; i < sizeof live_offsets / sizeof live_offsets[0]; ++i) {
+        s2f.ticks = start + live_offsets[i];
+        station_frame();
+        CHECK(note_at("SAVED", 142) && !seen("STATION NEWS"));
+        CHECK(st_sig() == live);
+    }
+    s2f.ticks = msg_end;
+    station_frame();
+    CHECK(!seen("SAVED") && note_at("STATION NEWS", 142));
+    CHECK(st_sig() != live);
+    u32 news_live = st_sig();
+    s2f.ticks = stw.msg_end;
+    station_frame();
+    CHECK(!seen("SAVED") && !seen("STATION NEWS"));
+    CHECK(find_text("L: MENU   B: BACK   R: RUN", 142));
+    CHECK(st_sig() != news_live);
+    CHECK(stw.room == R_COMMS && s2f.docked && !memcmp(&original, &cp_prog, sizeof original));
+    printf("%d station notification rollover checks passed\n", checks);
+    return 0;
+}
+
 static int station_note_overlay_checks(void)
 {
     start_station_save();
@@ -427,6 +467,8 @@ int main(int argc, char **argv)
         return station_notes_expiry_checks(0);
     if (argc == 2 && !strcmp(argv[1], "station_notes_skip_ticks"))
         return station_notes_expiry_checks(1);
+    if (argc == 2 && !strcmp(argv[1], "station_note_rollover"))
+        return station_note_rollover_checks();
     if (argc == 2 && !strcmp(argv[1], "station_note_overlays"))
         return station_note_overlay_checks();
     fixture(1);
