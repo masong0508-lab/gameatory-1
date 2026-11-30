@@ -117,6 +117,11 @@ class Campaign(Smoke):
                  "rag_on", "rag_fall", "rag_wacky", "rag_unlock")
         result = {name: self.scalar(name) for name in names}
         result["options"] = list(self.e.read(self.address("pos", 31), 31))
+        # Both added rows keep their state in the existing packed words;
+        # the guest/native shared pos[] array remains exactly 31 bytes.
+        packed = struct.unpack("<4I", self.e.read(self.address("pk", 16), 16))
+        tree_code = (packed[2] >> 31) | ((packed[3] >> 30) & 2)
+        result["options"] += [(packed[3] >> 30) & 1, {0: 2, 1: 0, 2: 1}.get(tree_code, 2)]
         result["applied_options"] = {name: self.scalar(name) for name in (
             "car_vmax_k", "car_accel_k", "ship_speed_k", "sg_shield_k", "cam_dflt",
             "opt_tex", "opt_planet", "car_boost_inf", "sg_inf_missiles", "sw_pack_k")}
@@ -268,14 +273,20 @@ class Campaign(Smoke):
         self.tap("DOWN")
         self.tap("A")  # game settings
         initial = self.live()["options"]
-        for i in range(31):
-            self.tap("RIGHT" if initial[i] == 0 else "LEFT", 24)
-            if i < 30:
+        for i, value in enumerate(initial):
+            self.tap("RIGHT" if value == 0 else "LEFT", 24)
+            if i + 1 < len(initial):
                 self.tap("DOWN", 24)
+        self.require("Medium trees and retrieval Off are independent menu choices",
+                     self.live()["options"][-2:] == [1, 1])
+        self.tap("LEFT", 24)
+        self.require("Simple trees leave retrieval Off intact",
+                     self.live()["options"][-2:] == [1, 0])
+        self.tap("RIGHT", 24)
         changed = self.live()["options"]
         self.shot("settings-changed")
-        self.require("all 31 setting choices change through real input",
-                     all(a != b for a, b in zip(initial, changed)), before=initial, after=changed)
+        self.require("all 33 setting choices change through real input",
+                     len(changed) == 33 and all(a != b for a, b in zip(initial, changed)), before=initial, after=changed)
         self.tap("B")
         self.tap("B")
         self.save_now()

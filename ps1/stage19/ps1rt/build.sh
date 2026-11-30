@@ -53,13 +53,46 @@ EXEPACK=0; case " $CFL " in *" -DEXEPACK "*) EXEPACK=1 ;; esac
 if [ "$EXEPACK" = 1 ] && [ ! -f exepack.py ]; then echo 'Missing input: exepack.py' >&2; missing=1; fi
 # rc9 (-DPZBLOCK in CFL): the pause block PAUSE.BIN, the ROM pages of t/pause_pages.txt in consecutive sectors (rt.c pz_load)
 PZ=0; case " $CFL " in *" -DPZBLOCK "*) PZ=1 ;; esac
-if [ "$PZ" = 1 ] && [ ! -f ../t/pause_pages.txt ]; then echo 'Missing input: ../t/pause_pages.txt' >&2; missing=1; fi
+if [ "$PZ" = 1 ] && [ ! -f ../${PZLIST:-t/pause_pages.txt} ]; then echo "Missing input: ../${PZLIST:-t/pause_pages.txt}" >&2; missing=1; fi
 [ "$missing" = 0 ] || fail 'assemble the source tree and generate its private translation/map inputs first; see ps1/STATUS.md'
-python3 - "$ROM" <<'PY'
+# B3's GPU producer is currently a compile/probe target, not a connected
+# disc profile. In particular SFNAT substitutes sf3stub.c and uses the
+# renderer's RAM. Refuse a misleading or overlapping "GPU build".
+case " $CFL " in
+    *" -DSF3_B3_BRIDGE "*|*" -DSF3_B3_BRIDGE="*|*" -DB3_SCENE_LO "*|*" -DB3_SCENE_LO="*) fail 'B3 GPU/scene slot needs the future scene-aware link/runtime integration; use its compile/probe gate' ;;
+esac
+# SPU backing store is an explicit resource-ownership opt-in, not an
+# automatic speed flag. Do not use this for a sample/voice/reverb profile.
+case " $CFL " in
+  *" -DB3_SPU_CACHE "*)
+    [ "${MERGED:-}" = 1 ] && [ -n "${SFNAT:-}" ] || fail 'B3 SPU cache requires merged native build'
+    case " $CFL " in *" -DB3_SPU_CDDA_ONLY "*) ;; *) fail 'reserve SPU RAM explicitly with -DB3_SPU_CDDA_ONLY' ;; esac
+    case " $CFL " in *" -DCDSIM "*) fail 'B3 SPU cache is hardware-only' ;; esac
+    ;;
+esac
+# Optional private B3 cache. Both the generator and the placer must have
+# used the same bundle; mismatched ROM/placement must never reach the link.
+if [ -n "${B3CACHE_DIR:-}" ]; then
+    case "$B3CACHE_DIR" in /*) ;; *) fail 'B3CACHE_DIR must be an absolute private directory' ;; esac
+    [ -n "${SFNAT:-}" ] || fail 'B3CACHE_DIR requires SFNAT native placement'
+    case " $CFL " in *" -DMERGED_NATIVE "*) ;; *) fail 'B3 cache requires MERGED_NATIVE' ;; esac
+    case " $CFL " in *" -DPCACHE1 "*) ;; *) fail 'B3 cache requires PCACHE1' ;; esac
+    [ "${MERGED:-}" = 1 ] || fail 'B3 cache is merged-only'
+    python3 ../merged/b3_cache_pack.py --rom "$ROM" --verify "$B3CACHE_DIR" --placement "$SFNAT/sfnat_place.h" || fail 'invalid private B3 cache bundle'
+else
+    case " $CFL " in *" -DB3_CACHE "*) fail 'B3_CACHE requires B3CACHE_DIR' ;; esac
+fi
+if [ -n "${SFNAT:-}" ]; then
+    python3 ../merged/b3_ext.py "$SFNAT" "$ROM" || fail 'invalid expanded cache placement or seed'
+fi
+python3 - "$ROM" "${MERGED:-}" <<'PY'
 from pathlib import Path
 import sys
 size = Path(sys.argv[1]).stat().st_size
-if size != 8 * 1024 * 1024:
+if sys.argv[2] == '1':      # Milestone B (tools12/build_msb.sh): the merged Star-FlyBack ROM, 16 MiB, with -DMERGED in CFL
+    if size != 16 * 1024 * 1024 or ' -DMERGED ' not in ' %s ' % __import__('os').environ.get('CFL', ''):
+        raise SystemExit(f'PS1 build: MERGED=1 needs the 16 MiB merged ROM and -DMERGED, got {size} bytes')
+elif size != 8 * 1024 * 1024:
     raise SystemExit(f'PS1 build: expected the 8 MiB Payback Europe ROM, got {size} bytes; '
                      'the current runtime has an 8 MiB page window and cannot build a merged Stunt Fox ROM')
 PY
@@ -117,11 +150,12 @@ PY
     if [ "$PZ" = 1 ]; then
         # page list -> pz_pages.h (sorted, at most 60 pages: rt.c keeps a frame of the pool for anything else) and the block's disc
         # sector -> syms.c (8th field of LBAS; 0 in the first pass, when the ISO does not exist yet)
-        run "pzpages-$PASS" python3 - ../t/pause_pages.txt "$WORK/pz_pages.h" "$WORK/syms.c" "${LBAS:-}" <<'PY'
+        run "pzpages-$PASS" python3 - ../${PZLIST:-t/pause_pages.txt} "$WORK/pz_pages.h" "$WORK/syms.c" "${LBAS:-}" <<'PY'
 import sys
 pages = sorted({int(t, 16) for line in open(sys.argv[1]) for t in line.split('#')[0].split()})
-if not 0 < len(pages) <= 60 or pages[-1] >= 2048:
-    raise SystemExit('pause_pages.txt: 1..60 page numbers below 0x800 expected, got %d' % len(pages))
+lim = 4096 if __import__('os').environ.get('MERGED') == '1' else 2048     # Milestone B: the 16 MiB merged ROM
+if not 0 < len(pages) <= 60 or pages[-1] >= lim:
+    raise SystemExit('pause_pages.txt: 1..60 page numbers below 0x%x expected, got %d' % (lim, len(pages)))
 with open(sys.argv[2], 'w') as f:
     f.write('#define PZ_N %du\nstatic const u16 pz_pg[PZ_N]={%s};\n' % (len(pages), ','.join('0x%03x' % p for p in pages)))
 lb = sys.argv[4].split(',') if sys.argv[4] else []
@@ -136,27 +170,40 @@ PY
         run "interp-asm-$PASS" "$PS1_CC" $F -c ../interp/interp_asm.s -o "$WORK/interp_asm.o"
         IPO="$WORK/interp.o $WORK/interp_asm.o"; CFL_IP=-I../interp
     else IPO=; CFL_IP=-DNO_INTERP; fi
-    run "runtime-$PASS" "$PS1_CC" $F $CFL $CFL_IP $PZI ${RTOPT:--Os} -c rt.c -o "$WORK/rt.o"
+    set --
+    if [ -n "${B3CACHE_DIR:-}" ]; then set -- -DB3_CACHE "-I$B3CACHE_DIR"; fi
+    run "runtime-$PASS" "$PS1_CC" $F $CFL $CFL_IP $PZI ${SFNAT:+-I$SFNAT} ${RTOPT:--Os} "$@" -c rt.c -o "$WORK/rt.o"
     if [ "$EXEPACK" = 1 ]; then ASF=-Wa,-defsym,EXEPACK=1; else ASF=; fi
     run "startup-$PASS" "$PS1_CC" $F $ASF -c crt0.s -o "$WORK/crt0.o"
     run "symbols-$PASS" "$PS1_CC" $F -c "$WORK/syms.c" -o "$WORK/syms.o"
     run "blobs-$PASS" "$PS1_CC" $F -c "$WORK/blobs.s" -o "$WORK/blobs.o"
-    run "renderer-$PASS" "$PS1_CC" $SFF -c "$SF3SRC" -o "$WORK/sf3.o"
-    run "renderer-sections-$PASS" "$PS1_OBJCOPY" --prefix-alloc-sections=.sf "$WORK/sf3.o"
-    run "ragdoll-$PASS" "$PS1_CC" $RDF -I../rd -c ../rd/doll.c -o "$WORK/doll.o"
-    run "ragdoll-sections-$PASS" "$PS1_OBJCOPY" --prefix-alloc-sections=.dl "$WORK/doll.o"
     run "renderer-data-$PASS" "$PS1_CC" $F -I../out -c ../sf/sfdata.s -o "$WORK/sfdata.o"
-    run "link-$PASS" "$PS1_LD" --defsym=ip_stacks=${IPSTK:-0x8002c000} $IPEXT -T "$LINK_SCRIPT" \
-        "$WORK/crt0.o" "$WORK/rt.o" $IPO "$WORK/syms.o" "$WORK/blobs.o" "$WORK/sf3.o" "$WORK/doll.o" "$WORK/sfdata.o" \
+    if [ -n "${SFNAT:-}" ]; then
+        # Milestone B stage B2 (-DMERGED_NATIVE): native Stunt Fox (ps1/merged/natbuild.py -> $SFNAT) in place of sf3 and doll.c, linked by the
+        # script ps1/merged/place.py wrote; sf3stub.c answers the runtime's references to the two
+        run "sfnat-gen-$PASS" "$PS1_CC" $F -c "$SFNAT/sfnat_gen.c" -o "$WORK/sfnat_gen.o"
+        run "sf3stub-$PASS" "$PS1_CC" $F -c ../merged/sf3stub.c -o "$WORK/sf3stub.o"
+        DRAWO="$SFNAT/sfnat.o $WORK/sfnat_gen.o $WORK/sf3stub.o $WORK/sfdata.o"; LINK_SCRIPT=$SFNAT/ps1_native.ld; SYMLD="-T $SFNAT/sfnat_syms.ld"
+    else
+        run "renderer-$PASS" "$PS1_CC" $SFF -c "$SF3SRC" -o "$WORK/sf3.o"
+        run "renderer-sections-$PASS" "$PS1_OBJCOPY" --prefix-alloc-sections=.sf "$WORK/sf3.o"
+        run "ragdoll-$PASS" "$PS1_CC" $RDF -I../rd -c ../rd/doll.c -o "$WORK/doll.o"
+        run "ragdoll-sections-$PASS" "$PS1_OBJCOPY" --prefix-alloc-sections=.dl "$WORK/doll.o"
+        DRAWO="$WORK/sf3.o $WORK/doll.o $WORK/sfdata.o"; SYMLD=
+    fi
+    run "link-$PASS" "$PS1_LD" --defsym=ip_stacks=${IPSTK:-0x8002c000} $IPEXT $SYMLD -T "$LINK_SCRIPT" \
+        "$WORK/crt0.o" "$WORK/rt.o" $IPO "$WORK/syms.o" "$WORK/blobs.o" $DRAWO \
         ${DOLLDEF:+--defsym=__doll_addr=$DOLLDEF} -o "$WORK/payback.elf"
     # every compiled function must consist of R3000A (MIPS I + COP0 + GTE) instructions only: the build fails otherwise
     run "mips1-lint-$PASS" python3 ../tools/mips1_lint.py "$WORK/payback.elf"
     # rc7: the intro fix patches the ZOO-logo stub site and the overlay hash slots at boot (interp_glue.h): the same words are checked here, so a
     # translation of another shape fails the build instead of booting into the old loop
-    if [ -z "$NO_INTERP" ]; then run "intro-site-$PASS" python3 ../tools/check_intro_site.py "$WORK/payback.elf"; fi
+    if [ -z "$NO_INTERP" ]; then run "intro-site-$PASS" python3 ../tools/check_intro_site.py ${MERGED:+--merged} "$WORK/payback.elf"; fi
     # the dispatch boot patch words (rt.c dsp_new, PLAN.md Stage 2) decode to the blob stubs they assume; without dispatch code nothing is checked
     run "disp-patch-check-$PASS" python3 ../tools/disp_patch_check.py "$WORK/payback.elf"
     run "binary-$PASS" "$PS1_OBJCOPY" -O binary "$WORK/payback.elf" "$WORK/payback.bin"
+    # B2: the .data image merge.c start() copies at every level start holds every Stunt Fox file's GBA initial values (native and interpreted)
+    if [ -n "${SFNAT:-}" ]; then run "sfdata-check-$PASS" python3 ../merged/datacheck.py "$WORK/payback.elf" "$WORK/payback.bin" "$SFNAT" "../out/$PRD/payback_P.map"; fi
     if [ "$EXEPACK" = 1 ]; then
         # the packer checks its own result (an unpack model from garbage RAM must give the image back) and fails the build otherwise
         run "exe-$PASS" python3 exepack.py "$WORK/payback.bin" "$WORK/payback.elf" "$WORK/$NAME.exe"
@@ -187,7 +234,7 @@ mkiso() {
     if [ -n "$SNAPFILE" ]; then cp "../out/$SNAPFILE" "$ISO_DIR/SNAPST.BIN"; fi
     if [ "$SNAP" = 1 ]; then cp ../out/SNAP.BIN "$ISO_DIR/SNAP.BIN"; fi
     if [ "$PZ" = 1 ]; then
-        run "pzfile-$PASS" python3 - "$ROM" ../t/pause_pages.txt "$ISO_DIR/PAUSE.BIN" <<'PY'
+        run "pzfile-$PASS" python3 - "$ROM" ../${PZLIST:-t/pause_pages.txt} "$ISO_DIR/PAUSE.BIN" <<'PY'
 import sys
 rom = open(sys.argv[1], 'rb').read()
 pages = sorted({int(t, 16) for line in open(sys.argv[2]) for t in line.split('#')[0].split()})

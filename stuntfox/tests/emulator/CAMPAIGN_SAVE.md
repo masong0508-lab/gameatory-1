@@ -20,9 +20,12 @@ screenshots, campaign image, native slot state and pass/fail checks.
 The writer boots through the game's profile/story menus and boards the Arwing
 with Select. It starts the campaign and uses Save Now through the hangar menu.
 The game's initial 300 credits pay for the larger missile rack. Paint, both
-flight controls, ragdoll options, radio selection and all 31 game-setting
+flight controls, ragdoll options, radio selection and all 33 game-setting
 sliders are changed through normal input. A new process must restore the exact
 campaign image, live equipment and every option from the native EEPROM file.
+The two virtual rows, Auto retrieval and Tree detail, leave the original
+31-byte slider array unchanged. The writer selects both Medium and Simple trees
+while retrieval remains Off, then saves Medium for the cold-boot comparison.
 
 A second writer buys a jet pack through the shop and saves a later campaign
 fixture. Its independent cold reader must retain the jet pack, chapter unlock,
@@ -73,8 +76,8 @@ equipment bytes retain their existing layout. Its sixteen spare bytes now hold:
 | 2 | Jet pack, four ragdoll flags, and two radio-mode bits |
 | 3 | Shield setting's three packed bits |
 | 4–7 | Existing options word 2, little-endian |
-| 8–11 | Existing options word 3, little-endian |
-| 12–15 | Existing extra-options word, little-endian |
+| 8–11 | Existing options word 3, little-endian; bit 31 is tree-code bit 0 |
+| 12–15 | Existing extra-options word, little-endian; bit 30 disables automatic retrieval, bit 31 is tree-code bit 1 |
 
 The campaign's existing CRC protects the extension. `opt_load` validates each
 decoded option against its allowed range, and the extra-options RAM mirror is
@@ -82,6 +85,25 @@ rewritten from those validated choices. Old zero-spare images and unknown
 extension versions load their original equipment fields and leave the current
 extras alone. On a cold boot those extras are defaults. A password similarly
 retains the player's current extras because passwords have no tagged extension.
+
+Tree code 0 means Normal, 1 Simple, 2 Medium; invalid code 3 returns to Normal
+without changing retrieval. Both tree bits were zero in current canonical
+saves, so their old appearance and retrieval preference remain intact. All
+existing field positions, the 13 option bytes and extension version 1 stay the
+same. The checked RAM mirrors retain the same size too.
+
+PR #27's older tree-only branch used extra-word bits 30–31 instead. Its Normal
+and Medium encodings retain their meaning. Its Simple encoding, extra word
+`0x40000000`, is byte-for-byte identical to a current version-1 save with
+Auto retrieval Off. No version tag distinguishes those two meanings. Such
+bytes keep Auto retrieval Off and Normal trees; guessing their origin would
+change a current player's retrieval preference. A player bringing a Simple
+setting from that branch can select Simple again in Game options.
+
+The source-only golden fixtures cover every tree/retrieval combination,
+including each original option set to a nondefault value, checked level
+mirrors, and the complete equipment image. CRC tests cover both tree bits and
+the retrieval bit; no save-file fixture is stored in Git.
 
 The production codec also has a ROM-free regression gate:
 
@@ -91,4 +113,5 @@ python3 tests/save/progress.py
 
 It compiles the actual equipment codec and settings packer with ASan/UBSan and
 checks full round trips, old/unknown versions, invalid choices, field limits,
-jet-pack/ragdoll/radio flags and the unchanged 32-byte image size.
+jet-pack/ragdoll/radio flags, independent tree/retrieval choices, menu defaults
+and clamping, unchanged tree distance tiers and the unchanged 32-byte image size.

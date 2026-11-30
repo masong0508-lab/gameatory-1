@@ -69,6 +69,7 @@ static int held(void)
 int cp_active(void) { return on(); }
 int cp_ending(void) { return C.ending; }
 int cp_postgame(void) { return C.postgame; }
+int cp_quick_open(void) { return C.q != Q_OFF; }
 
 /* ---- the chapters ---- */
 static int nchap(void) { int n = ms_nchap(); return n < CP_CHAPS ? n : CP_CHAPS; }
@@ -590,6 +591,7 @@ int cp_act_running(void)
 static const char *msg;            /* a line of news for the player, a few seconds under the menu's place (ROM text) */
 static u32 msg_end;
 static void note(const char *s) { msg = s, msg_end = s2f.ticks + 180; }
+int cp_note_visible(void) { return msg && s2f.ticks < msg_end; }
 
 static void camp_start(int reset)
 {
@@ -805,7 +807,7 @@ int cp_dock_keys(u16 hit, u16 keys, int main_ok)
 u32 cp_sig(void)
 {
     u32 h = C.q | C.cur << 4 | C.top << 8 | C.at << 12 | C.confirm << 16 | C.sv << 17 | C.pwi[C.at] << 20 | (u32)on() << 26 |
-            (u32)(msg && s2f.ticks < msg_end) << 27 | ((u32)msg & 0xff) << 28;
+            (u32)cp_note_visible() << 27 | ((u32)msg & 0xff) << 28;
     return h ^ (u32)C.ending * 0x9e3779b1u;
 }
 
@@ -822,16 +824,13 @@ static void code_text(char *l1, char *l2)   /* the code as two lines: "ABCD EFGH
     l1[9] = l2[9] = 0;
 }
 
-static int news_draw(int y)          /* the line of news, if there is one now: under the menu when it is open */
+static void news_draw(int y)
 {
-    if (!msg || s2f.ticks >= msg_end)
-        return 0;
     int w = 0;
     while (msg[w])
         w++;
     d_fill(4, y, w * TEXT_W + 8, 12, PANEL);
     d_text(8, y + 2, msg, INK);
-    return 1;
 }
 
 static void ending_draw(void)
@@ -874,18 +873,20 @@ void cp_hud(void)
     if (msg && msg[0] == 'S' && msg[1] == 'A' && msg[2] == 'V' && msg[3] == 'I' && C.sv >= 2)
         msg = C.sv == 2 ? "SAVED" : "SAVE FAILED";   /* ("SAVING..." says how the save went once it has: the header's words) */
     if (!C.q) {
-        int news = news_draw(124);
+        if (cp_note_visible()) {
+            news_draw(st_active() ? 142 : 124);
+            return;
+        }
         /* This is a station-only shortcut, not part of Payback's pause
            screen. Its bright accent must remain legible in the hangar but
            never draw through or underneath the native pause menu. */
-        if (!news && C.main_ok && s2f.docked && !st_active() && !s2f.menu)
+        if (C.main_ok && s2f.docked && !st_active() && !s2f.menu)
             d_text(8, 127, "L: CAMPAIGN", HI);
         return;
     }
     char b[48], *p;
     const int x = 8, y0 = 40, w = 152;
-    const int note = msg && s2f.ticks < msg_end;   /* a note takes the panel's last line while it is up (under the panel it lay
-                                                     over the station room's help line) */
+    const int note = cp_note_visible();   /* a live note takes the panel's last line */
     d_fill(x - 4, y0 - 3, w, 96, PANEL);
     d_hline(x - 4, x + w - 5, y0 + 9, DIM);
     d_text(x, y0, C.q == Q_TRAVEL ? "TRAVEL" : C.q == Q_CODE ? "YOUR CODE" : C.q == Q_ENTER ? "ENTER CODE" : "FOX CAMPAIGN", TITLE);
@@ -952,7 +953,8 @@ void cp_hud(void)
         if (!note)
             d_text(x, y0 + 84, "A: OK  B: BACK", HELP);
     }
-    news_draw(y0 + 81);
+    if (note)
+        news_draw(y0 + 81);
 }
 
 /* ---- the debug mailbox: 16 start (arg 1: off, 2: over, 3: look again, 4: stop and save) 17 state 18 acts of a chapter (arg: chapter << 8 | bits) 19 travel 20 save

@@ -54,6 +54,12 @@ static void test_crc(void)
     Prog q = p;
     q.acts[3] ^= 1;
     CHECK(!prog_ok(&q), "a flipped bit is caught");
+    q = p; q.sg[27] ^= 0x80;       /* tree code's low bit: options word 3 bit 31 */
+    CHECK(!prog_ok(&q), "the campaign CRC covers the tree code in word 3");
+    q = p; q.sg[31] ^= 0x80;       /* tree code's high bit: extras bit 31 */
+    CHECK(!prog_ok(&q), "the campaign CRC covers the tree code in extras");
+    q = p; q.sg[31] ^= 0x40;
+    CHECK(!prog_ok(&q), "the campaign CRC still covers retrieval Off");
     q = p; q.magic ^= 1;
     CHECK(!prog_ok(&q), "a wrong magic is caught");
     q = p; q.ver++;

@@ -38,7 +38,7 @@ typedef struct {
     const u16 *sector;        /* 256 x (start, count) */
     const u16 *item;
     const Cell *cell;         /* 128 x 128, index x * 128 + z */
-    const u16 *far;           /* 256 x (material, height) */
+    const u16 *far;           /* 256 x (material | palette index << 8, s16 average height); index 0 uses material fog */
     const Line *line;
     const Tree *tree;
     const u16 *ctex;          /* 128 x 128: Payback tile id of each cell's top, 0xffff none */

@@ -124,8 +124,13 @@ void sg_foe_clear(int tag);
 void sg_foe_hold(int tag, int on);
 int sg_boss_spawn(int boss, V3 p, int tag);
 int sg_boss_alive(int tag);
-/* stage 3 */
-int bigmap_enter(int arg);         /* weak: 0, so stage 2 plays the ending */
+/* Stage 3's gateway provider. The mission calls it once when GATEWAY begins.
+   UNAVAILABLE keeps the stage-2 ending when no world provider is linked.
+   ACCEPTED means the provider accepted the request; FAILED (or any other
+   value) fails the mission before following objectives/rewards. A provider
+   must not replace the world or re-enter the mission VM from this call. */
+enum { BIGMAP_FAILED = -1, BIGMAP_UNAVAILABLE = 0, BIGMAP_ACCEPTED = 1 };
+int bigmap_enter(int arg);         /* weak: BIGMAP_UNAVAILABLE */
 
 /* ---- the debug mailbox (16 bytes, found by symbol s2_dbg): the harness writes cmd and arg, then
    the magic; s2_tick runs the command in the frame, puts the answer in ret, counts seq and clears

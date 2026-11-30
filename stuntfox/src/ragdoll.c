@@ -10,6 +10,8 @@
 #include "world.h"
 #include "render.h"
 #include "palette.h"
+#include "settings.h"
+#include "worldwrap.h"
 
 Rag rags[RAG_N];
 u8 rag_grav_k = 4, rag_bounce;     /* GAME SETTINGS: gravity in quarters; restitution /16, 0 as below */
@@ -409,12 +411,10 @@ static void step(Rag *r, int dt)
     s16 vin[RAG_P];                                /* how fast it came into what it touched */
     u8 touch[RAG_P];                               /* what: 0 nothing, 1 floor, 2 ramp, 3 wall x, 4 wall z, 5 ceiling, 6 water */
     u8 mat[RAG_P];                                 /* the floor's material under each (fl_mat) */
-    const s32 ox = r->o[0], oy = r->o[1], oz = r->o[2];
+    s32 ox = r->o[0], oz = r->o[2];
+    const s32 oy = r->o[1];
     const s32 grav = ((rag_wacky ? 3 : 4) * rag_grav_k + 3) >> 2;            /* (units << SH a tick each tick: G_ACC, 0.5 units) */
-    const s32 lo = (2 * CELL - ox) << SH, hi = ((CITY - 2) * CELL - ox) << SH;
-    const s32 loz = (2 * CELL - oz) << SH, hiz = ((CITY - 2) * CELL - oz) << SH;
     s32 fall = 0;                                  /* the body's own speed up (x 12), coming in */
-    s32 pushx = 0, pushz = 0;
     for (int i = 0; i < RAG_P; i++) {
         s32 vx = clampv(r->v[i][0]), vy = r->v[i][1] - grav * dt, vz = clampv(r->v[i][2]);
         if (vy < -FALL) vy = -FALL;                /* (as fast as a body falls through the air) */
@@ -428,13 +428,26 @@ static void step(Rag *r, int dt)
         touch[i] = 0;
         vin[i] = 0;
     }
-    if (X[0][0] < lo) pushx = lo - X[0][0];        /* (past the map's edge: the whole body goes back by how far the pelvis is, */
-    else if (X[0][0] > hi) pushx = hi - X[0][0];   /*  not each point to the edge, or the sticks tear against it) */
-    if (X[0][2] < loz) pushz = loz - X[0][2];
-    else if (X[0][2] > hiz) pushz = hiz - X[0][2];
-    if (pushx | pushz)
-        for (int i = 0; i < RAG_P; i++)
-            X[i][0] += pushx, X[i][2] += pushz;
+    if (r->own) {
+        /* Shift the shared origin, not the joints. Current and previous
+           positions move together, so the velocity reconstruction below does
+           not see a whole-map impulse and the limbs keep their shape. */
+        s32 px = ox + (X[0][0] >> SH), pz = oz + (X[0][2] >> SH);
+        s32 dx = world_wrap_axis(px, 0) - px, dz = world_wrap_axis(pz, 0) - pz;
+        ox += dx, oz += dz;
+        r->kx += dx, r->kz += dz;
+    } else {
+        s32 lo = (2 * CELL - ox) << SH, hi = ((CITY - 2) * CELL - ox) << SH;
+        s32 loz = (2 * CELL - oz) << SH, hiz = ((CITY - 2) * CELL - oz) << SH;
+        s32 pushx = 0, pushz = 0;
+        if (X[0][0] < lo) pushx = lo - X[0][0];
+        else if (X[0][0] > hi) pushx = hi - X[0][0];
+        if (X[0][2] < loz) pushz = loz - X[0][2];
+        else if (X[0][2] > hiz) pushz = hiz - X[0][2];
+        if (pushx | pushz)
+            for (int i = 0; i < RAG_P; i++)
+                X[i][0] += pushx, X[i][2] += pushz;
+    }
     /* out of the city: walls first (back to its own side of a cell's edge), then the floor */
     s32 hx[RAG_P], hz[RAG_P];                      /* the cell each point's floor is of (units) */
     u8 ramp[RAG_P];
@@ -544,8 +557,8 @@ static void step(Rag *r, int dt)
         r->quiet += dt;
     else
         r->quiet = 0;
-    r->age += dt;
-    if (r->age > 2400) {                           /* (never seen: a minute in the air) */
+    r->age = r->age + dt < 0xff00 ? r->age + dt : 0xff00;
+    if (r->age > 2400 && (!r->own || opt_auto_retrieval())) {  /* a player who turned retrieval Off can keep floating */
         r->state = RAG_FREE, r->rec = 0;
         return;
     }

@@ -12,6 +12,8 @@ extern u8 opt_planet;              /* the planet from up high (planet.c) */
 extern u16 cam_dflt;               /* the chase camera settles at this distance (256 as built) */
 extern u8 opt_theme;               /* 1: Payback's own song 0 for the title, the menus and the credits (radio.c) */
 extern u8 opt_ticker;              /* 0: our hint lines stay off Payback's ticker */
+int opt_auto_retrieval(void);       /* 1: timed Arwing pickups and ragdoll recovery; manual pickup always works */
+int opt_tree_detail(void);          /* tree_lod.h crown cap; independent of tree reach */
 
 void opt_save(u32 *w);             /* ORs the settings into sg_save's words 1..3 */
 void opt_load(const u32 *w);       /* and back, each in its range, applied */

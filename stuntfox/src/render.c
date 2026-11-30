@@ -147,16 +147,27 @@ void r_back(void)
 }
 #endif
 
+#if defined(PS1) && defined(SFNAT_GTECAM)
+#include "gtecam.h"
+#endif
 V3 r_cam(V3 p)
 {
     V3 d = vsub(p, cam.pos);
+#if defined(PS1) && defined(SFNAT_GTECAM)
+    return sf_gte_project(&cam.m, d);
+#else
     return v3(vdot(cam.m.r, d), vdot(cam.m.u, d), vdot(cam.m.f, d));
+#endif
 }
 
 V3 r_cam_far(V3 p, int shift)
 {
     V3 d = vshr(vsub(p, cam.pos), shift);
+#if defined(PS1) && defined(SFNAT_GTECAM)
+    return sf_gte_project(&cam.m, d);
+#else
     return v3(vdot(cam.m.r, d), vdot(cam.m.u, d), vdot(cam.m.f, d));
+#endif
 }
 
 int r_nofog;
@@ -170,10 +181,14 @@ int fog_of(int z)
 
 /* ---- clipping ---- */
 
-/* (n << 12) / d exactly, for 0 <= n <= d < 2^20 (where a plane cuts an edge): from the
-   reciprocal table, then put right (a division is a slow BIOS call) */
-HOT8 static u32 cut12(u32 n, u32 d)
+/* (n << 12) / d exactly, for 0 <= n <= d < 2^19 and d != 0. The callers scale
+   signed plane distances until their absolute sum fits this range. */
+HOT8 u32 r_cut12(u32 n, u32 d)
 {
+#ifdef PS1
+    return (n << 12) / d;                     /* native hardware division; no reciprocal search */
+#else
+    /* The GBA has a slow BIOS divide: table estimate, then exact correction. */
     int e = 0;
     u32 m = d;
     if (m >= 1 << 16) m >>= 4, e += 4;
@@ -186,9 +201,10 @@ HOT8 static u32 cut12(u32 n, u32 d)
     while (q * d > n) q--;
     while ((q + 1) * d <= n) q++;
     return q;
+#endif
 }
 /* (na << 12) / (na - nb) for na, nb of opposite signs */
-#define CUT(na, nb) (s32)cut12((na) < 0 ? -(na) : (na), (na) < (nb) ? (nb) - (na) : (na) - (nb))
+#define CUT(na, nb) (s32)r_cut12((na) < 0 ? -(na) : (na), (na) < (nb) ? (nb) - (na) : (na) - (nb))
 
 /* signed distance of v from clip plane k: 0 near, 1 right, 2 left, 3 top, 4 bottom */
 #define PLANE(v, k) ((k) == 0 ? (v)->z - NEAR : (k) == 1 ? (v)->z * 121 - (v)->x * fl : \
@@ -294,8 +310,22 @@ HOT static void poly(const V3 *v, int n, int color, int key, int bg, int type, c
         while (zn >= 4096) zn >>= 1, s--;
         s64 inv = rtab[zn - 2048];
         int sh = 31 - s;
-        s32 sx = 1920 + (s32)(((s64)cur[i].x * (FOCAL * 16) * inv) >> sh);
-        s32 sy = 1280 - (s32)(((s64)cur[i].y * (FOCAL * 16) * inv) >> sh);
+        s32 sx, sy;
+#if defined(MERGE) && !defined(PS1)
+        /* The reciprocal is at most 2^20. For these focal lengths the
+           common factor fits u32, leaving one wide product per axis. */
+        if ((u32)fl <= 255u) {
+            u32 scale = (u32)fl * 16 * (u32)inv;
+            sx = 1920 + (s32)(((s64)cur[i].x * scale) >> sh);
+            sy = 1280 - (s32)(((s64)cur[i].y * scale) >> sh);
+        } else {
+            sx = 1920 + (s32)(((s64)cur[i].x * (fl * 16) * inv) >> sh);
+            sy = 1280 - (s32)(((s64)cur[i].y * (fl * 16) * inv) >> sh);
+        }
+#else
+        sx = 1920 + (s32)(((s64)cur[i].x * (FOCAL * 16) * inv) >> sh);
+        sy = 1280 - (s32)(((s64)cur[i].y * (FOCAL * 16) * inv) >> sh);
+#endif
         if (sx < 0) sx = 0;
         if (sx > 3840) sx = 3840;
         if (sy < 0) sy = 0;
@@ -410,6 +440,11 @@ void r_polyn(V3 *v, u8 *oc, int n, int color, int bg)
             continue;
         n = clipf[k](cur, co, n, buf[w], obuf[w]);
         cur = buf[w], co = obuf[w], w ^= 1;
+        /* Earlier cuts can remove every outlier of a later plane. Its
+           fast cutter expects a crossing, so skip it when now all inside. */
+        any = 0;
+        for (int i = 0; i < n; i++)
+            any |= co[i];
     }
     if (n < 3)
         return;

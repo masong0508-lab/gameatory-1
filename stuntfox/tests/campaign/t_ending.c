@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "../../src/campaign.c"
+#include "../../src/station.h"
 
 PbMock pbm;
 S2Frame s2f;
@@ -13,10 +14,13 @@ u8 cpm_rampage, cpm_was_rampage;
 s16 cpm_sub, cpm_map, cpm_trophies[6];
 s32 cpm_num_last = -1;
 static int docks, rooms, armed, paid, checks, has_station = 1, text_count, entered_on;
-static int device_mode;
+static int device_mode, fill_count;
 static u8 native_eeprom[8192];
 static SgProgress ship_progress;
-static char drawn[24][64];
+typedef struct { int x, y, w, h; } DrawRect;
+typedef struct { char text[64]; DrawRect rect; int preceding_fills; } TextDraw;
+static TextDraw drawn[32];
+static DrawRect fills[32];
 static const Chapter chapters[] = {
     {.map = 0, .flags = CH_STORY, .nact = 2, .split = 1, .mis0 = 0, .nmis = 2, .next = 1},
     {.map = 10, .flags = CH_FINAL, .nact = 2, .split = 2, .mis0 = 2, .nmis = 2, .next = 0xffff},
@@ -38,8 +42,15 @@ int sg_credits(void) { return ship_progress.credits; }
 void sg_unlock_paint(int n) { ship_progress.paints |= 1 << n; }
 void s2_progress_keep(void) {}
 void s2_dock_start(void) { docks++; s2f.mode = FLY; s2f.docked = 1; }
-int st_enter(void) { entered_on = cp_ending(); if (has_station) rooms++; return has_station; }
-int st_active(void) { return rooms != 0; }
+int st_enter(void)
+{
+    entered_on = cp_ending();
+    if (has_station) {
+        rooms++;
+        stw.room = R_HUB;
+    }
+    return has_station;
+}
 void st_chal_done(int c, int o) {}
 void pl_drop_begin(int map, int x, int y) {}
 void pl_drop_end(void) {}
@@ -63,23 +74,66 @@ const SvDev sv_eeprom = {device_read, device_write};
 
 void d_text(int x, int y, const char *text, int color)
 {
-    if (x < 0 || y < 0 || x + (int)strlen(text) * TEXT_W > 240 || y + 8 > 160) {
+    int w = (int)strlen(text) * TEXT_W;
+    if (x < 0 || y < 0 || x + w > 240 || y + 8 > 160) {
         fprintf(stderr, "text outside screen: %s\n", text);
         exit(1);
     }
-    if (text_count < 24)
-        snprintf(drawn[text_count++], 64, "%s", text);
+    if (text_count == (int)(sizeof drawn / sizeof *drawn))
+        abort();
+    TextDraw *draw = &drawn[text_count++];
+    snprintf(draw->text, sizeof draw->text, "%s", text);
+    draw->rect = (DrawRect){x, y, w, 8};
+    draw->preceding_fills = fill_count;
 }
-void d_fill(int x, int y, int w, int h, int color) {}
+void d_fill(int x, int y, int w, int h, int color)
+{
+    if (fill_count == (int)(sizeof fills / sizeof *fills))
+        abort();
+    fills[fill_count++] = (DrawRect){x, y, w, h};
+}
 void d_rect(int x, int y, int w, int h, int color) {}
 void d_hline(int x0, int x1, int y, int color) {}
+void d_vline(int x, int y0, int y1, int color) {}
 char *d_num(char *p, int n) { return p + sprintf(p, "%d", n); }
 char *d_cat(char *p, const char *s) { while (*s) *p++ = *s++; *p = 0; return p; }
 
 #define CHECK(expr) do { checks++; if (!(expr)) { fprintf(stderr, "line %d: %s\n", __LINE__, #expr); return 1; } } while (0)
-static int seen(const char *text)
+static const TextDraw *find_text(const char *text, int y)
 {
-    for (int i = 0; i < text_count; i++) if (!strcmp(text, drawn[i])) return 1;
+    for (int i = 0; i < text_count; i++)
+        if (!strcmp(text, drawn[i].text) && (y < 0 || y == drawn[i].rect.y))
+            return &drawn[i];
+    return NULL;
+}
+static int seen(const char *text) { return find_text(text, -1) != NULL; }
+static const DrawRect *text_backdrop(const TextDraw *draw)
+{
+    if (!draw || !draw->preceding_fills)
+        return NULL;
+    const DrawRect *fill = &fills[draw->preceding_fills - 1];
+    const DrawRect *text = &draw->rect;
+    return fill->x <= text->x && fill->y <= text->y &&
+           fill->x + fill->w >= text->x + text->w && fill->y + fill->h >= text->y + text->h
+        ? fill : NULL;
+}
+static int note_at(const char *text, int y)
+{
+    const DrawRect *fill = text_backdrop(find_text(text, y + 2));
+    return fill && fill->y == y;
+}
+static int saved_below(const char *prompt, int prompt_y)
+{
+    const TextDraw *cue = find_text(prompt, prompt_y);
+    const TextDraw *saved = find_text("SAVED", -1);
+    const DrawRect *fill = text_backdrop(saved);
+    if (!cue || !fill)
+        return 0;
+    int prompt_end = cue->rect.y + cue->rect.h;
+    if (prompt_end <= fill->y)
+        return 1;
+    fprintf(stderr, "%s at y=%d..%d overlaps the SAVED backdrop at y=%d..%d\n",
+            prompt, cue->rect.y, prompt_end - 1, fill->y, fill->y + fill->h - 1);
     return 0;
 }
 static void fixture(int final_city)
@@ -88,6 +142,7 @@ static void fixture(int final_city)
     memset(&sw, 0, sizeof sw); memset(&spick, 0, sizeof spick);
     memset(&cp_prog, 0, sizeof cp_prog); memset(&pbm, 0, sizeof pbm);
     memset(&s2f, 0, sizeof s2f); memset(&ship_progress, 0, sizeof ship_progress);
+    memset(&stw, 0, sizeof stw);
     memset(cpm_trophies, 0, sizeof cpm_trophies);
     docks = rooms = paid = 0; armed = -1; has_station = 1;
     device_mode = SV_4K;
@@ -101,7 +156,7 @@ static void fixture(int final_city)
     cp_level_enter(s2f.map); cp_tick();
 }
 static void age(void) { s2f.ticks += 60; pbm.clock += 30; cp_tick(); }
-static void card(void) { text_count = 0; cp_hud(); }
+static void card(void) { text_count = fill_count = 0; cp_hud(); }
 
 static int store_native(const Prog *p)
 {
@@ -120,6 +175,7 @@ static void cold_load(void)
     memset(&sw, 0, sizeof sw); memset(&spick, 0, sizeof spick);
     memset(&cp_prog, 0, sizeof cp_prog); memset(&ship_progress, 0, sizeof ship_progress);
     memset(&s2f, 0, sizeof s2f); memset(&pbm, 0, sizeof pbm);
+    memset(&stw, 0, sizeof stw);
     ship_progress.credits = 300; ship_progress.missiles = 4;
     cpm_rampage = cpm_sub = cpm_map = rooms = 0;
     s2f.mode = FLY; s2f.docked = 1;
@@ -147,8 +203,232 @@ static int progress_kept(void)
            && cp_prog.contracts[0] == 2 && cp_prog.spare[CP_SPARE_EVA] == 5;
 }
 
-int main(void)
+static void room_hud(void) { text_count = fill_count = 0; st_hud(); }
+static void station_frame(void) { room_hud(); cp_hud(); }
+void st_test_term_key(u16 hit, u16 keys);
+
+static int station_comms_checks(void)
 {
+    for (int active = 0; active <= 1; active++)
+        for (int selected = 0; selected < 3; selected++) {
+            fixture(0);
+            cp_prog.flags = active ? CPF_ON : 0;
+            device_mode = SV_64K;
+            memset(native_eeprom, 0xff, sizeof native_eeprom);
+            s2f.docked = 1;
+            memset(&stw, 0, sizeof stw);
+            stw.room = R_COMMS; stw.x = 123; stw.z = -456; stw.yaw = 2345;
+            stw.term = T_COMMS; stw.cur = selected; stw.top = 2;
+            stw.page = 3; stw.confirm = 7; stw.tab = 1; stw.pan = 5;
+            StState expected = stw;
+            expected.term = expected.cur = expected.top = expected.page = expected.confirm = expected.tab = 0;
+            st_test_term_key(KEY_A, KEY_A);
+            CHECK(C.cur == selected + 2);
+            CHECK(C.q == (active && selected == 1 ? Q_CODE : !active && selected == 2 ? Q_ENTER : Q_MAIN));
+            CHECK(C.top == 0 && C.confirm == 0 && cp_quick_open());
+            CHECK(!!sw.busy == (active && selected == 0));
+            CHECK(!memcmp(&stw, &expected, sizeof stw));
+        }
+    printf("%d station COMMS checks passed\n", checks);
+    return 0;
+}
+
+static int station_hud_checks(void)
+{
+    fixture(0);
+    memset(&stw, 0, sizeof stw);
+    stw.room = R_HUB;
+    stw.near = U_TALK << 5 | 1;
+    s2f.docked = 1;
+    room_hud();
+    CHECK(seen("ROOM LABEL") && seen("ROOM TITLE") && seen("A: TALK TO CREW"));
+    s2f.paused = 1;
+    room_hud(); CHECK(text_count == 0 && fill_count == 0);
+    s2f.paused = 0;
+    room_hud(); CHECK(seen("ROOM LABEL") && seen("A: TALK TO CREW"));
+
+    cp_open_at(3);                 /* the actual campaign's Show Code page */
+    CHECK(cp_quick_open());
+    room_hud(); CHECK(text_count == 0 && fill_count == 0);
+    cp_dock_keys(KEY_B, KEY_B, 1); /* back to Main still owns the HUD */
+    CHECK(cp_quick_open());
+    room_hud(); CHECK(text_count == 0 && fill_count == 0);
+    s2f.paused = 1;
+    room_hud(); CHECK(text_count == 0 && fill_count == 0);
+    s2f.paused = 0;
+    room_hud(); CHECK(text_count == 0 && fill_count == 0);
+    cp_dock_keys(KEY_B, KEY_B, 1);
+    CHECK(!cp_quick_open());
+    room_hud();
+    CHECK(seen("ROOM LABEL") && seen("ROOM TITLE") && seen("A: TALK TO CREW"));
+    stw.near = 0;
+    room_hud(); CHECK(seen("ROOM LABEL") && seen("L: MENU   B: BACK   R: RUN"));
+    printf("%d station HUD checks passed\n", checks);
+    return 0;
+}
+
+static void start_station_save(void)
+{
+    fixture(0);
+    device_mode = SV_64K;
+    memset(native_eeprom, 0xff, sizeof native_eeprom);
+    s2f.docked = 1;
+    stw.room = R_COMMS;
+    stw.term = T_COMMS;
+    stw.near = U_TERM << 5 | 1;
+    st_test_term_key(KEY_A, KEY_A);
+}
+
+static void finish_station_save(void)
+{
+    for (int i = 0; i < 180 && sw.busy; i++) {
+        s2f.ticks++;
+        cp_tick();
+    }
+}
+
+static int station_save_note_checks(void)
+{
+    start_station_save();
+    CHECK(cp_quick_open() && sw.busy && !stw.term);
+    station_frame();
+    CHECK(note_at("SAVING...", 121) && !seen("ROOM LABEL") && !seen("A: DOOR"));
+    finish_station_save();
+    CHECK(!sw.busy && C.sv == 2);
+    station_frame();
+    CHECK(note_at("SAVED", 121) && !seen("A: DOOR"));
+    CHECK(cp_dock_keys(KEY_B, KEY_B, 1) && !cp_quick_open() && stw.room == R_COMMS);
+    station_frame();
+    CHECK(seen("ROOM LABEL") && seen("ROOM TITLE") && seen("CR 1234"));
+    CHECK(saved_below("A: DOOR", 128));
+    CHECK(note_at("SAVED", 142));
+    printf("%d station Save notification checks passed\n", checks);
+    return 0;
+}
+
+static int station_code_note_checks(void)
+{
+    start_station_save();
+    finish_station_save();
+    CHECK(cp_dock_keys(KEY_B, KEY_B, 1) && !cp_quick_open());
+    /* Show Code does not issue a new message. The recent Save is still live. */
+    stw.term = T_COMMS;
+    stw.cur = 1;
+    st_test_term_key(KEY_A, KEY_A);
+    CHECK(cp_quick_open() && !stw.term);
+    station_frame();
+    CHECK(seen("YOUR CODE") && note_at("SAVED", 121) && !seen("A: DOOR"));
+    CHECK(cp_dock_keys(KEY_B, KEY_B, 1) && cp_quick_open());
+    station_frame();
+    CHECK(seen("FOX CAMPAIGN") && !seen("A: DOOR"));
+    CHECK(cp_dock_keys(KEY_B, KEY_B, 1) && !cp_quick_open() && stw.room == R_COMMS);
+    station_frame();
+    CHECK(seen("ROOM LABEL") && seen("ROOM TITLE"));
+    CHECK(saved_below("A: DOOR", 128));
+    CHECK(note_at("SAVED", 142));
+    printf("%d station Show Code notification checks passed\n", checks);
+    return 0;
+}
+
+static int station_note_expiry_checks(void)
+{
+    const char *help = "L: MENU   B: BACK   R: RUN";
+    start_station_save();
+    finish_station_save();
+    CHECK(cp_dock_keys(KEY_B, KEY_B, 1) && !cp_quick_open());
+    stw.near = 0;
+    s2f.ticks = msg_end - 1;
+    station_frame();
+    CHECK(seen("SAVED") && !seen(help));
+    CHECK(note_at("SAVED", 142));
+
+    stw.msg = "STATION NEWS";
+    stw.msg_end = msg_end + 10;
+    station_frame();
+    CHECK(seen("SAVED") && !seen("STATION NEWS"));
+    u32 campaign_live = cp_sig(), station_live = st_sig();
+    s2f.ticks++;
+    CHECK((cp_sig() ^ campaign_live) == (1u << 27));
+    CHECK((st_sig() ^ station_live) == (1u << 30));
+    station_frame();
+    CHECK(!seen("SAVED") && note_at("STATION NEWS", 142));
+
+    stw.msg = NULL;
+    station_frame();
+    CHECK(!seen("SAVED") && find_text(help, 142));
+    printf("%d station notification expiry checks passed\n", checks);
+    return 0;
+}
+
+static int station_notes_expiry_checks(int stagger)
+{
+    start_station_save();
+    finish_station_save();
+    CHECK(cp_dock_keys(KEY_B, KEY_B, 1) && !cp_quick_open());
+    stw.near = 0;
+    stw.msg = "STATION NEWS";
+    stw.msg_end = msg_end + stagger;
+    s2f.ticks = msg_end - 1;
+    station_frame();
+    CHECK(note_at("SAVED", 142) && !seen("STATION NEWS"));
+    u32 station_live = st_sig();
+
+    /* One render can observe both expiries, even on different ticks. */
+    s2f.ticks = stw.msg_end + stagger;
+    CHECK(st_sig() != station_live);
+    station_frame();
+    CHECK(!seen("SAVED") && !seen("STATION NEWS") && find_text("L: MENU   B: BACK   R: RUN", 142));
+    printf("%d station concurrent notification expiry checks passed\n", checks);
+    return 0;
+}
+
+static int station_note_overlay_checks(void)
+{
+    start_station_save();
+    finish_station_save();
+    CHECK(cp_dock_keys(KEY_B, KEY_B, 1) && !cp_quick_open());
+    stw.term = T_COMMS;
+    station_frame();
+    CHECK(saved_below("A: PICK   B: BACK", 128));
+    stw.term = T_NONE;
+    stw.dent = stw.dcrew = 1;
+    station_frame();
+    CHECK(seen("HELLO, FOX.") && saved_below("OK", 124));
+
+    s2f.paused = 1;
+    room_hud();
+    CHECK(!text_count && !fill_count);
+    cp_hud();
+    CHECK(note_at("SAVED", 142));
+    s2f.paused = 0;
+    station_frame();
+    CHECK(seen("HELLO, FOX.") && saved_below("OK", 124));
+
+    stw.room = R_HANGAR;
+    card();
+    CHECK(note_at("SAVED", 124));
+    printf("%d station notification overlay checks passed\n", checks);
+    return 0;
+}
+
+int main(int argc, char **argv)
+{
+    if (argc == 2 && !strcmp(argv[1], "station_hud"))
+        return station_hud_checks();
+    if (argc == 2 && !strcmp(argv[1], "station_comms"))
+        return station_comms_checks();
+    if (argc == 2 && !strcmp(argv[1], "station_save_note"))
+        return station_save_note_checks();
+    if (argc == 2 && !strcmp(argv[1], "station_code_note"))
+        return station_code_note_checks();
+    if (argc == 2 && !strcmp(argv[1], "station_note_expiry"))
+        return station_note_expiry_checks();
+    if (argc == 2 && !strcmp(argv[1], "station_notes_same_tick"))
+        return station_notes_expiry_checks(0);
+    if (argc == 2 && !strcmp(argv[1], "station_notes_skip_ticks"))
+        return station_notes_expiry_checks(1);
+    if (argc == 2 && !strcmp(argv[1], "station_note_overlays"))
+        return station_note_overlay_checks();
     fixture(1);
     CHECK(armed == 3 && cp_ending() == CP_END_NONE);
     cp_set(CP_FLAG_FINALE, 1);          /* the final mission's SET, before FINISH */
@@ -258,11 +538,31 @@ int main(void)
     /* The station's SAVE...: the note says how the save went once it has (the header's word), and the B that closes the
        menu is the menu's own (the station would otherwise change room on it). */
     for (int i = 0; i < 400 && sw.busy; i++) cp_tick();
+    CHECK(!cp_quick_open());
     cp_open_at(2); card();
+    CHECK(cp_quick_open());
     CHECK(sw.busy && C.sv == 1 && seen("SAVING...") && seen("SAVING"));
     for (int i = 0; i < 400 && sw.busy; i++) cp_tick();
     card(); CHECK(C.sv == 2 && seen("SAVED") && !seen("SAVING...") && !strcmp(msg, "SAVED"));
     CHECK(cp_dock_keys(KEY_B, KEY_B, 1) && !C.q);
+    CHECK(!cp_quick_open());
+
+    /* All quick-menu pages own the room's HUD until the actual close, not
+       just the main menu. Back from a child page keeps the overlay active. */
+    cp_open_at(3);
+    CHECK(cp_quick_open() && C.q == Q_CODE);
+    cp_dock_keys(KEY_B, KEY_B, 1);
+    CHECK(cp_quick_open() && C.q == Q_MAIN);
+    cp_dock_keys(KEY_B, KEY_B, 1);
+    CHECK(!cp_quick_open());
+    cp_open_at(1);
+    CHECK(cp_quick_open() && C.q == Q_MAIN);
+    cp_dock_keys(KEY_A, KEY_A, 1);
+    CHECK(cp_quick_open() && C.q == Q_TRAVEL);
+    cp_dock_keys(KEY_B, KEY_B, 1);
+    CHECK(cp_quick_open() && C.q == Q_MAIN);
+    cp_dock_keys(KEY_B, KEY_B, 1);
+    CHECK(!cp_quick_open());
 
     /* The station writes to a stopped campaign's image (a talk heard, the flag
        it raises) and nothing seals it again. CONTINUE must go on with that

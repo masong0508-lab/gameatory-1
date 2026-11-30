@@ -495,6 +495,508 @@ as rc8.
 Open: the intro films; Credits at stock take 2.4x the GBA's time; the pause
 return at stock is 0.6 s walked but 1.4 s in the PR #23 probe.
 
+## Stage19 rc10: the final release of the original game
+
+rc10 is rc9 (c8bf431) plus speed wave 2 and is the final release of the original Payback port (the Star-FlyBack
+mods come next, on top of it). Speed is in emulated time (core frames / 59.94); stock = SwanStation 100 % CPU and
+1x CD, recommended = `CPU_Overclock=400`, `CDROM_ReadSpeedup=10`, `CDROM_SeekSpeedup=0`. Where the time went at
+stock before the changes: `rc10/PROFILE.md` in the work area (one level picture 1,399 hblank lines on foot, a quarter
+of it the CPU waiting for the GPU and the vertical blank; a menu picture 774 lines, mostly a polled VRAM read-back).
+
+| | Change | Flag (all on in `tools12/build.sh`, `RC10F=` turns them off) |
+| --- | --- | --- |
+| D | The 2D layer's full-screen backdrop is read back from VRAM by DMA2 (16-word blocks, as for uploads) instead of a polled word loop | `PP_RBDMA` |
+| U | CLUT and OBJ tile uploads only when the palette (exact compare) or the OBJ tiles changed (rc10.2: two nonlinear per-word checks per 2 KiB block, every used block uploaded again within 2 s) | `PP_DIRTY` |
+| R | Blits read ROM pages that are already in RAM directly | `PP_ROMDIRECT` |
+| I | The ring replay `ppu_flush` lives in the renderer region (runtime room for D/U/R) | `PP_INSF` |
+| A | Asynchronous level picture: `present()` sends the 3D list and returns; the next present finishes it (2D layer, `pres_finish`) and the flip is done at a poll point that falls in the first 16 lines of a vertical blank (renderer loops, `io_read`, the ring replay), or the old way (`fl_sync`) before anything is drawn into the shown buffer; a picture stays on screen for at least two vertical blanks (`FL_MINL`). Every GP0 command waits for DMA2 first | `PRES_ASYNC` |
+| Q | The limiter's elapsed time is rounded up to whole 2-frame steps from 5 units on (was 6), so an iteration of 5 units costs no game time | `RTC_QUANT_MIN=5` |
+
+Tried and not taken: a carry of the rounded-down remainder into the next limiter read (`RTC_CARRY`: 16.8 pictures/s on
+foot but the game clock fell to 24 ticks/s, because the game's own wait reads restart from the shown time).
+
+Review fixes (7f139f6; the release below is built from it):
+- Frame pacing (`PRES_ASYNC`, medium). The first rc10 build flipped a waiting level picture at the first vertical blank a poll
+  point saw, so after a late flip the next picture could replace it after one 60 Hz frame: 4-13 % of the level pictures with
+  an overclock were shown for a single frame (rc9: 0 % at 200 %), a visible judder at the recommended settings. Now
+  `fl_poll` and `fl_sync` flip only when the shown picture has been up for at least two vertical blanks (`FL_MINL` 400 lines
+  since the last display-start change; flips land within 16 lines after a blank begins, so one blank apart is 247-279 lines,
+  two blanks 510-542, PAL 297-329 / 610-642). `fl_nhold` counts the blanks passed up. Measured with per-frame video
+  hashing (`rc10/qa/tools/rv.py`, the review's tool): pictures shown for exactly one frame 0.0-0.1 % at every setting on
+  both cores (tables below); before the fix, on the review's states, 200 % CD 2x 9.9 % walking / 12.9 % idle, 400 % 2.6-6.1 %,
+  Beetle 400 % 7-8 %.
+- OBJ tile change detector (`PP_DIRTY`, medium). The first hash (rotate by 5 and xor, plus a sum) repeated every 32 words, so
+  a 16x16 sprite's tiles moved or swapped by 4 tiles kept the hash and the texture upload was skipped. Now djb2 (h*33+w) and
+  sdbm (h*65599+w), shifts and adds only; `ps1/tests/test_objhash.py` checks the review's two cases and random whole-tile
+  moves and swaps against a copy of the C expression. Menu speed unchanged (22.0 / 15.1 / 21.8 at stock). Both were still
+  linear: replaced in rc10.1 (below).
+- Read-back DMA (`PP_RBDMA`, low): `pp_vread_rows` now uses the same 16-word blocks plus one remainder block as the uploads
+  (`gpu_dma_x`), not one block of up to 9,600 words.
+- Release notes (low): speeds are now given per core and as measured ranges (below and `ps1/RELEASE.md`).
+
+Memory (rc9 in brackets): runtime ends `0x800272d0`, 3,376 bytes free (1,136); `.rtcold` 8 free (76); ragdoll
+2,140 free (2,140); renderer ends `0x801aff30`, 208 free (6,304: the ring replay and the poll points moved in).
+Budget for the Star-FlyBack mods (review, low): `.sf` and `.rtcold` are full. The largest block that can move is
+`ppu_flush` (5,884 bytes in `.sf`, more than the runtime's 3,376 free), so the mod work has to start by making room:
+e.g. build without `PP_INSF` and move other runtime code out, or give `.sf` part of the draw-ring slack after measuring
+it. No mod code was added in rc10.
+
+Speed, SwanStation, emulated time (level rows: ticks/s / 3D pictures/s from the rig's scenes; the GBA runs 30 ticks/s;
+the car rows drive whichever car the session finds, kind in brackets, so they are not comparable between rows; rc9 rows
+from the first rc10 table, rc9 was not rebuilt):
+
+| build | settings | language s | title s | power-on to level s | on foot | idle | tank | car | menus pictures/s (language/title/game menu) |
+|---|---|---|---|---|---|---|---|---|---|
+| rc10 | stock | 11.08 | 18.44 | 27.58 | 28.10 / 13.82 | 28.62 / 14.17 | 29.67 / 14.77 | 25.85 / 12.11 (k7) | 22.0 / 15.1 / 21.8 |
+| rc9 | stock | 11.14 | 18.57 | 27.81 | 27.39 / 12.00 | 28.49 / 11.25 | 29.17 / 13.27 | 28.23 / 9.23 (k3) | 19.9 / 12.0 / 19.9 |
+| rc10 | 150 %, CD 1x | 11.01 | 17.15 | 24.09 | 27.29 / 20.90 | 28.00 / 22.62 | 26.87 / 17.54 | 29.17 / 14.43 (k16) | 34.1 / 20.1 / 34.4 |
+| rc9 | 150 %, CD 1x | 11.01 | 17.17 | 24.94 | 27.54 / 14.12 | 28.87 / 14.33 | 28.85 / 14.35 | 28.59 / 13.77 (k9) | 29.9 / 15.0 / 29.9 |
+| rc10 | 150 %, CD 2x | 8.54 | 14.43 | 21.14 | 27.79 / 17.25 | 28.12 / 14.92 | 24.42 / 14.75 | 28.03 / 18.42 (k13) | 34.1 / 20.1 / 34.4 |
+| rc9 | 150 %, CD 2x | 8.61 | 14.45 | 21.59 | not run (state not saved) | | 29.59 / 14.77 | 27.95 / 13.59 (k13) | 29.9 / 15.0 / 29.9 |
+| rc10 | 200 %, CD 1x | 11.54 | 17.57 | 23.77 | 28.77 / 27.04 | 28.54 / 26.05 | 25.16 / 20.58 | 26.59 / 24.18 (k0) | 34.4 / 29.7 / 34.4 |
+| rc9 | 200 %, CD 1x | 11.61 | 17.67 | 24.24 | 27.24 / 16.90 | 27.69 / 16.24 | 29.29 / 15.98 | 27.07 / 16.94 (k10) | 30.0 / 20.0 / 30.0 |
+| rc10 | 200 %, CD 2x | 9.21 | 14.95 | 21.02 | 28.95 / 27.07 | 28.69 / 26.57 | 29.21 / 27.31 | session found no car | 34.4 / 29.7 / 34.4 |
+| rc9 | 200 %, CD 2x | 9.28 | 15.10 | 21.27 | 27.39 / 24.22 | 27.74 / 21.57 | 28.97 / 15.88 | 28.45 / 14.07 (k3) | 30.0 / 20.0 / 29.9 |
+| rc10 | 300 %, CD 1x | 13.01 | 18.94 | 24.31 | 27.94 / 26.52 | 29.12 / 28.49 | 29.87 / 29.77 | 27.11 / 25.71 (k5) | 59.9 / 30.5 / 59.9 |
+| rc10 | 300 %, CD 2x | 10.68 | 16.38 | 21.65 | 28.09 / 26.70 | 29.09 / 28.47 | 29.89 / 29.77 | 28.93 / 28.15 (k6) | 59.9 / 30.5 / 59.9 |
+| rc10 | recommended | 1.94 | 6.27 | 9.48 | 29.95 / 29.97 | 29.95 / 29.95 | 29.89 / 29.73 | session found no car | 59.9 / 59.3 / 59.9 |
+| rc9 | recommended | 1.94 | 6.26 | 9.56 | 29.87 / 29.79 | 29.90 / 29.87 | 29.61 / 28.93 | 29.65 / 29.47 (k6) | 59.9 / 30.0 / 59.9 |
+
+Pacing, 60 s from the same level states, every video frame hashed (`rv.py`: ticks/s / picture changes seen in the video
+per second / share of pictures shown for exactly one 60 Hz frame; walk = Cross with a Left turn every 6 s; 0 changes
+without a flip and 0 black frames in every run):
+
+| core | settings | walk | idle | tank driving |
+|---|---|---|---|---|
+| SwanStation | stock | 26.12 / 12.57 / 0.0 % | 28.02 / 13.69 / 0.0 % | 28.32 / 12.70 / 0.0 % |
+| SwanStation | 150 %, CD 1x | 26.11 / 19.31 / 0.0 % | 27.82 / 26.44 / 0.0 % | |
+| SwanStation | 150 %, CD 2x | 27.02 / 14.59 / 0.1 % | 27.69 / 15.83 / 0.1 % | |
+| SwanStation | 200 %, CD 1x | 27.62 / 24.64 / 0.0 % | 28.27 / 27.27 / 0.0 % | |
+| SwanStation | 200 %, CD 2x | 27.94 / 24.09 / 0.0 % | 28.54 / 27.59 / 0.0 % | |
+| SwanStation | 300 %, CD 1x | 27.47 / 26.17 / 0.0 % | 28.06 / 27.17 / 0.0 % | |
+| SwanStation | 300 %, CD 2x | 27.46 / 25.87 / 0.0 % | 28.35 / 27.44 / 0.0 % | |
+| SwanStation | recommended | 29.95 / 29.97 / 0.1 % | 29.95 / 29.97 / 0.1 % | 29.94 / 29.89 / 0.0 % |
+| Beetle | stock | 28.14 / 11.24 / 0.0 % | 29.72 / 14.80 / 0.0 % | 27.26 / 10.77 / 0.0 % |
+| Beetle | 400 %, CD 10x | 28.67 / 28.21 / 0.0 % | 29.37 / 29.05 / 0.0 % | 28.11 / 26.84 / 0.0 % |
+
+So the game speed per core and setting is: stock 26-29.7 ticks/s (87-99 % of the GBA; walking 87-94 %), 200 % 27.6-29.0,
+recommended 29.9-29.95 on SwanStation and 28.1-29.4 on Beetle at 400 % (27-29 pictures/s there). The level clock stands
+still in the pause menu on both cores (rv pause runs: e.g. 224 for 12 s at SwanStation stock, 1128 on Beetle).
+
+Targets of this round at stock, and where they stand:
+- 24 3D pictures/s at 29+ ticks/s on foot, idle, tank and car: not reached. 12.6-14.8 pictures/s (rc9 9.2-13.3), about
+  10 short. The game's limiter steps in 2-frame units, so 24 pictures/s needs most iterations within 33 ms = 526 hblank
+  lines; the renderer's own CPU work is 420 lines and the guest logic 200, so 100 % CPU cannot get there without a
+  renderer about twice as fast. From 200 % CPU the level runs at 24 to 27 pictures/s; 300 % within 1 to 4 pictures/s
+  of the GBA; 400 % (recommended) is the GBA's 30/30 on SwanStation.
+- Menus 30+ pictures/s: not reached at stock (22 / 15 / 22, rc9 20 / 12 / 20); reached from 150 % (34 / 20 / 34;
+  the title animates at its own rate) and 300 % (60 / 30 / 60).
+- Pause return under 30 frames: not reached on the final discs. SwanStation stock walked: clock 35, first changed picture
+  3 frames after Cross (the menu leaving; the moving level follows the clock), tank 83 / 121, PR #23 probe 73 / 90,
+  Beetle 69 / 75 (probe 84 / 92); recommended 12 / 15 (probe 7 / 9). rc9: 31 / 36, tank 66 / 88, probe 48 / 84,
+  Beetle 60 / 70. The time is the CD: after the return the pages the pause menu pushed out are read again one by one
+  (9-12 misses of about 11 frames each), and which pages those are changes from run to run.
+- Route to the level no slower than rc9: 27.58 s (rc9 27.81 s); pad route 13/13 at stock and recommended on both cores.
+- Credits closer to the GBA's 132 s: SwanStation stock 300 s (rc9 320 s), Beetle 340 s (380 s), recommended 100 s
+  (100 s). Still CPU: 11.7 M interpreter steps.
+
+Verified on the final rc10 discs (built from 7f139f6; `rc10/logs/v5.log`): the static gates (`mips1_lint` 56,827
+words, gpuwait 15/15, loaddelay 0, `prepare --check`, 74 unit tests, `check_native` with clang 18,
+`check_intro_site`, `disp_patch_check`, `verify_inputs`, `rtcold_proof`, `tools/check.py`); disc layout and
+`chdman verify` of both discs; boot to the title on both cores (the same 5 expected FAILs as rc9: logos and film are
+the skipped film overlay); pad route 13/13 at stock and recommended on both cores; `in_level` on SwanStation (34/1),
+Beetle (33/2) and recommended (32/2): every game check passes; the FAILs are the rig's: the picture classifier calls
+the tank view a menu (the saved pictures show the city drawn around the tank) and at recommended the state faces a
+wall; on Beetle the man was pushed 377 units during the idle wait (an idle run of 1,500 frames from the same state
+shows two pushes at clock 1280 and 1399, health unchanged: the city's traffic, no input); tank on both cores and at
+recommended, the sports car (k9), the helicopter (k5: no parked k5 in the state, as rc9); quit from foot (both cores)
+and from the tank (stock and recommended), a second level; flicker in the level and while driving on both cores (0
+changes without a flip, 0 black); menus 2,178 / 2,189 (SwanStation) and 2,175 / 2,186 (Beetle) picture changes /
+flips, 0 without a flip, 0 black (the `g_pres`-based `flicker.py` reports 527 / 511 "extra": a present now starts
+before the previous flip is sampled); the 11-map scan (6,605 changes, 0 without a flip, 0 black; `maps.py` map 1 as
+rc9); memory card save and cold-boot load on both cores, rc8's and rc9's cards load; music (level / menus):
+SwanStation 83 % / 97 %, recommended 95 % / 94 %, Beetle 69 % / 95 %; Credits to the title on SwanStation, Beetle and
+recommended; the pause numbers above; 30-minute soaks at stock and recommended and 15 minutes on Beetle (no fault, no
+black picture, no lost 2D command; the "3D missing" stretches are close walls and grey plazas, the saved pictures show
+the city); the Europe disc to the title on both cores (the bin rebuilt for the test has the release's SHA-256); the
+TEST_assist disc reaches the level by itself (5 lives, as rc9's test build).
+Known, not changed: the intro films are skipped (Cross still skips); a Cross tap shorter than a guest frame can be
+lost in the pause menu (as rc8/rc9). The PR #23 probe FAILs on Beetle with the clock 21 -> 26: the probe reads the
+clock before it presses Start, and the game runs on until the pause menu is up (on Beetle 60 frames after the press,
+`pdiag`); once the menu is shown the clock stands still on both cores (rv pause runs above), so this is the probe's
+order of reads, not a running clock.
+
+### rc10.1: OBJ tile check without linear cancellation (review of PR #26)
+
+The PP_DIRTY check above (djb2 h*33+w and sdbm h*65599+w) was linear with odd multipliers: adding 2^31 to any two of the
+4,096 tile words changed neither hash (review: `a=[0]*4096; b[0]^=b[32]^=0x80000000`, both 0x016a1505), so the 16 KiB
+upload was skipped and stale sprite graphics could follow. Fixed in 5f34116 + b760a90; the release discs are rebuilt
+from b760a90 under the same names (`payback_rc10*`).
+- Real change tracking is not possible cheaply: the translated code writes OBJ VRAM with plain stores to host addresses
+  (t2m relocates the guest's 0x06xxxxxx constants to the VRAM shadow at 0x80181000), so no write passes the runtime.
+- `pp_objck` (ppu12.h): check A per pair of words `a=G(a+w0); a=G((a+w1)*0x9e3779b1)`, `G(x)=x^(x>>15)` (nonlinear: the
+  shift feeds bit 31 into the next add and multiply) and check B = djb2 per word, the independent second check that is
+  the safety net; 64 bits compared, upload when either differs. Every step of A and B is a bijection of its state, so a
+  change of any one word always changes both. Hand-scheduled MIPS I loop (one MULTU per two words, B in its shadow):
+  28.3-28.8 hblank lines per call at stock against 34.2-34.5 for the rc10 hash (OBJH_PROF test build); uploads as rc10
+  (none in the menus, 8 per minute walking).
+- A timed forced upload was built and measured and not taken: the title menu's present sits on a vertical-blank boundary,
+  and a full upload every 4 / 8 / 16 presents cost 14.17 / 14.63 / 14.87 title pictures/s at stock (rc10 15.07) and
+  47.6 / 52.9 / 55.9 at the recommended settings (rc10 59.34), each forced upload making its present miss a blank (a
+  hitch); one 16-row block per present in turn 13.03 / 54.6. The first rc10.1 commit (sdbm as B, forced upload every 4)
+  fell to 12.77 / 39.77 and was replaced before release.
+- `ps1/tests/test_objhash.py` cuts `pp_objck` and the upload decision out of ppu12.h, runs the C on the host and the MIPS
+  loop under Unicorn (checked against the C and a Python model): the review's fixture, bit-31 pairs at every distance from
+  word 0, 3,000 random bit-31 pairs/triples, 3,000 single-bit flips, 3,000 multi-word changes, tile moves and swaps,
+  3,000 changes built to cancel A (B must see each), the upload decision. Mutating the asm, dropping G, or deciding on
+  B alone makes it fail.
+- Memory: runtime ends `0x80027370`, 3,216 bytes free (rc10 3,376); ragdoll 2,140 and renderer 208 free, unchanged.
+- Verified on the rebuilt discs (`rc10/logs/v6.log`, gates `rc10/logs/gates101.out`): static gates as above (56,867 words,
+  0 R3000A faults, 0 load-delay hazards, gpuwait 15/15, 81 unit tests, `check_native`, `verify_inputs`, `rtcold_proof`,
+  `tools/check.py`), disc layout and `chdman verify` of both discs; boot to the title on both cores (the same 5 expected
+  FAILs); pad route 13/13 at stock and recommended on both cores; `in_level` SwanStation 34/1 (the rig's tank-view
+  classifier FAIL, as rc10); on Beetle the full session passed its 22 checks up to the vehicle step, then the walk of 87
+  cells to the parked tank across traffic cost the two lives the death step had left: the game's GAME OVER screen, drawn
+  correctly, and the rig stopped on the missing player (`runs/r101_be_inlevel_np`); without the death step 31/1, the same
+  classifier FAIL (`runs/r101_be_inlevel_veh`; the 5f34116 discs: 34/1); tank on both cores and recommended 7/7; level flicker both cores 2/2; menu flicker
+  against `g_flips` 2,178 / 2,189 (SwanStation) and 2,175 / 2,186 (Beetle), 0 without a flip, 0 black (identical to
+  rc10); memory card save and cold-boot load on both cores; TEST_assist reaches the level by itself.
+- Speed, SwanStation, emulated time: menus at stock 21.97 / 15.10 / 21.84 pictures/s (rc10 21.97 / 15.07 / 21.84),
+  recommended 59.94 / 59.94 / 59.94 (rc10 59.94 / 59.34 / 59.94); power-on to level 27.58 s (27.58). Level rows move
+  with the route the code timing gives (each disc saves its own level state): stock foot 27.05 / 13.72, idle
+  28.22 / 13.92, tank 29.65 / 14.81, car 25.77 / 12.25 (rc10 28.10 / 13.82, 28.62 / 14.17, 29.67 / 14.77,
+  25.85 / 12.11); recommended foot 29.95 / 29.94, idle 29.95 / 29.95, tank 29.83 / 29.43 (rc10 29.95 / 29.97,
+  29.95 / 29.95, 29.89 / 29.73). Side by side from one power-on route each on data-only test discs (rc10 rebuilt, which
+  reproduces the rc10 rows exactly, against rc10.1), eight 60 s level windows: 13.79 against 13.62 pictures/s mean
+  (-1.2 %; single windows -5.9 % to +1.3 %, while one build alone spreads 12.6-14.7 between windows; the
+  CPU work of the check itself fell by 5.7 lines per present).
+- Per-frame pacing (`rv.py`, 60 s): pictures shown for one frame 0.0-0.2 %, 0 changes without a flip, 0 black, SwanStation
+  stock walk / idle / tank / pause 12.62 / 13.72 / 12.02 / 10.07 pictures/s, recommended 29.97 / 29.97 / 29.85 / 24.14;
+  Beetle stock 12.10 / 14.39 / 10.12, recommended 28.60 / 29.05 / 24.86 (walk / idle / tank).
+
+### rc10.2: OBJ tile check per block, two nonlinear mixers, refreshed within 2 s
+
+An independent attack on rc10.1's check found structured misses: an edit confined to the top nibble of words (one 4 bpp
+pixel of column 7 moved by an even number of rows: about 1 in 744 such edits), the pair w0+d / w1-33d (about 1 in 3,000),
+a deterministic 4-word change with 6 bit flips, and no time bound (a miss stayed on the screen for good). Fixed in
+61a94e7 + e66dd27; the release discs are rebuilt from e66dd27 under the same names (`payback_rc10*`).
+- `pp_objck` (ppu12.h) checks each block of 64 tile slots (512 words, 16 rows of either texture) with two independent
+  per-word mixers: A `a=(a+w)*0x85ebca6b; a^=a>>15`, B `b=(b^w)*0x27d4eb2f; b^=b>>13` (different multipliers, 3 and
+  7 mod 8, both 3 mod 4, so neither is 1 modulo any power of two above 2; different shifts; a right xorshift after every
+  multiply). 64 bits per block are compared; a block is uploaded when either differs. Hand-scheduled MIPS I loop (two
+  MULTU per word, no MULT within two instructions of an MFLO, load delays filled), 24 instructions per pair of words.
+- Only the blocks the drawn sprites use are checked (`pp_objmask`: the same filters as the draw loop) and only changed
+  blocks are uploaded. Time bound (`pp_objdec`): a used block older than 1.5 s is uploaded again, one per present, and
+  every used block older than 2 s is uploaded on that present, so any miss is gone from the screen within 2 s of
+  presents. Rolling per block was taken over "everything every 2 s" and over no refresh: the menus measured within 1 %
+  of each other (SwanStation stock), and rolling never puts the whole upload into one present.
+- Why rc10.1's timed upload cost title pictures: the title and the menus draw four 64x64 double-size affine 8 bpp
+  sprites over all 512 tile slots, and all their tiles are index 0. Their 256 transparent quads cost about 110
+  GPU-paced lines per present, which left the title iteration a few lines short of a vertical blank (PPSTAMP: vsync wait
+  55 -> 221 lines with +6.5 lines of check), so any extra work made the present miss its blank. pp_obj now records
+  which tiles were all index 0 when their block was uploaded (`pp_obj_z`) and sends no quad for them (the picture is the
+  same: texel 0000h draws nothing). That more than pays for the stronger check (35 lines per present on SwanStation,
+  rc10.1 28.5; Beetle, which times MULTU, 65).
+- What the check guarantees: a change of any single word of a used block always changes both checks (every step is a
+  bijection of the state), so it is always uploaded. Any change that both checks miss is uploaded again within 2 s.
+  What it does not guarantee: two or more changed words can in principle collide in both 32-bit checks (no hash of 64
+  bits can rule that out); the search below found none in 150 million structured tries, and a change deliberately
+  built from the stored check state could still cancel both, for at most 2 s.
+- Tests (ROM-free): `ps1/tests/objck_search.py` (C harness `objck_search.c`) cuts the check out of ppu12.h and searches
+  15 classes: random sparse edits (anywhere / within 64 words), 4 bpp and 8 bpp pixel moves and swaps along every
+  column, top-nibble and top-byte zero-sum / flip / swap pairs at every distance 1..64, two-word +d / -d*k pairs for 16
+  multiplier relations, changes built to cancel A (B must see them) and to cancel B (A must see them) next to each other
+  and up to 64 words apart, the attack's 4-word construction generalised plus its exact shape, tile and sprite moves,
+  copies and swaps, in-tile edits, the same bit in two words at every distance. `--tries 10000000`: 10 M tries per class,
+  0 misses (61 s; the built classes cancel one check almost every time and the other check sees every one). A single
+  check was equal 1 time in class 6 and 53 / 214 times in class 14 (a bit-31 / bit-30 pattern per chain); the different
+  shifts keep the two from cancelling together. `ps1/tests/test_objhash.py` (14 tests, 8 s): the constants rule, C =
+  Python model, a 20,000-per-class search, the MIPS loop under Unicorn against the C on dumped samples of every class,
+  a schedule checker on the disassembly (MULT/MFLO distance, load delays), the rc10.1 attacks (top nibble, w0+d/w1-33d)
+  and the review fixture, single-word changes, the upload decision and the 2 s bound simulated at 1-60 presents/s, the
+  block mask against the drawn tiles, the zero-tile map. Eight mutations of the C, the asm, the decision and the mask
+  are all caught.
+- e66dd27 made the new code smaller after `check_native` found the Test (KPLAN) and SPEEDPROF layouts overflowing the
+  runtime: one 24-word zero map written a word at a time, one repack loop for both textures, and the non-PP_DIRTY path
+  back to rc10.1's per-texture use test (it uploads every block anyway).
+- Memory: runtime ends `0x80027970`, 1,680 bytes free (rc10.1 3,216); ragdoll 2,140 and renderer 208 free, unchanged.
+- Verified on the rebuilt discs (`rc10/logs/v7_e66dd27.log`, gates `rc10/logs/gates/`): static gates (57,179 words,
+  0 R3000A faults, 0 load-delay hazards, gpuwait 14/14 before a command, 85 unit tests, `check_native`, `verify_inputs`,
+  `rtcold_proof`, `tools/check.py`), disc layout and `chdman verify` of both discs; boot to the title on both cores (the
+  same 5 expected FAILs); pad route 13/13 at stock and recommended on both cores; `in_level` SwanStation 34/1 (the rig's
+  tank-view classifier FAIL, as before); Beetle as rc10.1: the full session reached the vehicle walk after its death
+  step and the rig stopped on a missing player, without the death step 31/1 (`runs/r102_be_inlevel_veh`, the same
+  classifier FAIL); tank on both cores and recommended 7/7; level flicker both cores 2/2; menu flicker against `g_flips`
+  3,340 / 3,358 (SwanStation) and 3,001 / 3,017 (Beetle), 0 without a flip, 0 black (more pictures than rc10.1's
+  2,178 / 2,175: the menus run faster); memory card save and cold-boot load on both cores; TEST_assist reaches the level
+  by itself (its known "three lives" FAIL: assist gives 5).
+- Speed, SwanStation, emulated time, against rc10.1: menus at stock 32.87 / 16.04 / 30.47 pictures/s (language / title /
+  game menu; rc10.1 21.97 / 15.10 / 21.84), recommended 59.94 / 59.94 / 59.94 (same); power-on to level 26.41 s (27.58).
+  Level rows move with the route (each disc saves its own level state): stock foot 27.34 / 12.98, idle 29.07 / 14.42,
+  tank 29.53 / 15.09, car 22.88 / 10.55 (rc10.1 27.05 / 13.72, 28.22 / 13.92, 29.65 / 14.80, 25.77 / 12.25);
+  recommended foot 29.90 / 29.75, idle 29.92 / 29.82, tank 29.89 / 29.77, car 29.91 / 29.81 (rc10.1 29.95 / 29.94,
+  29.95 / 29.95, 29.83 / 29.43, car not reached). Side by side on data-only test discs (`discs/tf` = rc10.1, `discs/fin`
+  = e66dd27), six 60 s level windows: 13.85 against 13.78 pictures/s mean (+0.5 %; single windows 12.95-14.68 against
+  12.43-14.58). The car row depends on where the drive goes: started 200 / 300 / 400 frames after the state, 9.47 /
+  10.55 / 12.79 against 8.91 / 12.25 / 12.31; the OBJ work while driving is 129 block uploads in 50 s (all refreshes,
+  no tile changed), well under 1 % of the time.
+- Per-frame pacing (`rv.py`, 60 s): pictures shown for one frame 0.0-0.1 %, 0 changes without a flip, 0 black;
+  SwanStation stock walk / idle / tank / pause 13.35 / 13.72 / 13.85 / 13.67 pictures/s (rc10.1 12.62 / 13.72 / 12.02 /
+  10.07), recommended 29.64 / 29.94 / 29.77 / 23.73 (29.97 / 29.97 / 29.85 / 24.14); Beetle stock 12.82 / 14.54 / 10.47
+  (12.10 / 14.39 / 10.12), recommended 27.86 / 29.47 / 28.27 (28.60 / 29.05 / 24.86) (walk / idle / tank).
+
+## Milestone B: Star-FlyBack on the PS1
+
+The merged Star-FlyBack GBA ROM (`stuntfox/build.py ROM --merge --no-remixes --amiga DIR`, 16 MiB, built from the
+player's own Payback ROM) goes through the same pipeline as rc10. The plan is `msb/PLAN.md` in the scratchpad (not in
+the repository). The discs are **test discs** until B7. The ROM, the translation and the discs stay private.
+
+### B1: the merged ROM to the title with "Game options" (branch msb-b1)
+
+msb-b1 sits on the released rc10.1 (`b760a90`, the OBJ tile check without linear cancellation).
+
+How to build it:
+
+```sh
+# in a prepared tree (python3 ps1/tools/prepare.py --output TREE); SEED: cov_L3.pkl, rank_S0/rank_B/rank_S.pkl of the original's pipeline
+ROM=/abs/merged.gba ORIG=/abs/Payback.gba SEED=/abs/seed bash TREE/tools12/translate_msb.sh TREE
+cd TREE && ROM=/abs/merged.gba bash tools12/build_msb.sh NAME      # tools12/build.sh (rc10) is unchanged
+```
+
+What changed. Everything new is behind `-DMERGED`, `MERGED=1` or environment variables that only `build_msb.sh` and
+`translate_msb.sh` set. With none of them set, the code is the same as rc10's.
+
+- Translation (`tools12/translate_msb.sh`; full copies of `disc.py`, `t2m.py`, `prune.py`, `mkps1.py` in stage19).
+  - `PB_DATA_SPANS` makes discovery treat Star-FlyBack's code `0x081b0000..0x082f6de8` as data. So does the rc7
+    overlay loader at `0x08077508`, which stays interpreted.
+  - Result: 221,016 translated instructions, none of them inside the spans. Calls into SF go `RT_MISS`, then the
+    interpreter.
+  - `PRUNE_DROP=3`: the intro join `0x080234be` is now translated (rc7 I1's "real fix"). `intro_fix_init` checks that
+    and patches nothing.
+  - `T2M_ROMPG_N=4096`: a 16 MiB page table at `0x8002a000..0x8002e000`. The interpreter keeps 8 stacks
+    (`IP_MAXD`) in `0x8002e000..0x80030000`. `Cfg.BASE` did not move.
+  - The IWRAM image and `SF3M.BIN` are identical to the original game's (`87e0ea7e...`). `boot.bin` comes from
+    lockstep2.py, with the same return address `0x800325c0`.
+  - The hot blob is about 10 KiB longer, because the intro is translated. The level tier `pr_l` therefore uses
+    `rank_S0` (172 functions) so that the world window stays at `0x800cd800`. The 44 `extra_touch` functions are
+    interpreted in levels.
+- Runtime (`rt.c`, `interp_glue.h`, `ppu12.h`, `hw_card.h`, `build.sh`, under `MERGED`):
+  - a 16 MiB ROM window (`ROM_NPG` 4096);
+  - `pg_fr[4096]` in the ragdoll region;
+  - a fatal screen "ROM PAGE PAST THE IMAGE" (`rom_past_n`) instead of the old page mask;
+  - open-bus answers for `0x09xxxxxx` (SF's radio probes `0x09500000`; counted in `rom_obus_n`);
+  - interpreter **SWI 6 (Div)**: SF's ARM libgcc divide uses it. Without it the title card's fade never ran;
+  - **PPU mode 3** with the BLDY fade, for SF's title card;
+  - **stale IWRAM keys**: SF copies its ARM code over parts of Payback's IWRAM image and patches single words of it. The
+    hot hash and the cold table still hold Payback's translations at those addresses. At boot every IWRAM key (35 in B1)
+    keeps the two halfwords at its address, and the interpreter's `ip_lookup` answers "interpret" for a key whose
+    halfwords differ now (`iwk_stale_n`). In a level these are exactly the six keys inside SF's code (`0x03005bd4`,
+    `0x03005f68`, `0x03005ff0`, `0x0300603c`, `0x030060f8`, and `0x03006930`, SF's `model_draw`). Payback itself changes
+    two keys at the title (`0x03000d78` holds data, `0x03005a90` is an immediate it patches; rc10 shows the same words).
+    Calls from translated code (direct calls, the BX hash) are not covered; B2's native SF removes the overlap;
+  - a **canary** at `0x8002e000`, the lowest word of the interpreter stacks: if a stack reaches the ROM page table the
+    game stops with "INTERP stack reached the ROM page table";
+  - its **own save file** `BESLES-99903STARFLY` ("STAR FLYBACK SAVE"). It never reads or writes rc10's
+    `BESLES-99902PAYBACK`.
+- `build_msb.sh` uses 61 resident ROM pages (`t/resident_msb.txt`) and the 59-page pause block
+  `t/pause_pages_msb.txt`. Payback's map column table starts at `0x081aa8e0` (payback-mod `mapcodec.COLUMN_BASE`) and
+  moves by `0x655720` to `0x08800000`. `ps1/msb/mkpagelists_msb.py` writes both lists from rc10's: an original table
+  page becomes the merged pages that hold its bytes, usually two. To stay at 61 and 59 pages, the pages that hold only a
+  0x720-byte tail are left out first. `check_intro_site.py --merged` is the merged-image check.
+
+rc10 is unchanged. Built from msb-b1 with rc10's `track_a_reuse.sh` (`PADDBG` empty), the result is byte-identical to
+the shipped rc10.1 (`rc10/out`): ELF `9b11cf05...`, EXE `340246b8...`.
+
+Memory (B1 release ELF; the shipped rc10.1 in brackets):
+
+| Region | Free in B1 | Free in rc10.1 |
+|---|---|---|
+| Runtime (below `0x80028000`) | 2,288 B | 3,216 B |
+| `.rtcold` | 136 B | 8 B |
+| Ragdoll region | 2,140 B | 2,140 B |
+| Renderer | 2,112 B | 208 B |
+
+`pg_fr` moved out of the renderer's BSS. The page cache is `0x8015d000..0x80165000`, 8 slots of 4 KiB (the build log's
+"NSLOT=28" is mkrompages' candidate, not the linked cache).
+
+Measured in emulated time (core frames / 59.94), on the release disc `starflyback_ps1_b1`. Frames count from Cross on
+the language screen.
+
+| | SwanStation stock | SwanStation rec. | Beetle stock | Beetle rec. | GBA (mGBA) |
+|---|---|---|---|---|---|
+| Title, hands-off | 2,016 (33.6 s) | 1,072 (17.9 s) | 2,268 (37.8 s) | 1,548 (25.8 s) | 1,269 |
+| Title, pad route | 739 | 269 | 817 | 636 | |
+| Black gap, ZOO logo to SF card | 483 | 360 | 430 | 377 | 343 |
+| Black gap, card to title | 120 | 29 | 156 | 152 | 17 |
+| Cross on Game options to the SETTINGS page | 2,196 (36.6 s) | 440 (7.3 s) | 2,108 (35.2 s) | 576 (9.6 s) | at most 46 |
+| Circle back to the title | 188 | 48 | 258 | 62 | |
+
+On every run the title reads "Play game | Delete game | View intro | Credits | Control setup | Game options". The
+SETTINGS page matches mGBA's picture of the merged ROM. The mGBA captures are private. A setting changes and changes
+back, and Credits, Control setup, View intro and Delete game open and return.
+
+The following held on every run:
+- no short flash (shorter than 6 frames) at stock, and no half-black picture;
+- no fatal screen and no `PORT ERROR`;
+- `rom_past_n` 0, `rom_obus_n` 2-4, `ip_undef` 0, `ip_depth_max` 1;
+- the title stays up for 36,000 frames at SwanStation stock without a flash or a fault.
+
+Known differences and gaps:
+- **The settings page is barely usable at stock.** After Cross on Game options the title stays frozen for 36 s: 5-6
+  pictures in about 2,200 frames, while the opening reads 64 ROM pages and runs SF's draw and settings code in the
+  interpreter. On the page, 16 pictures came for 10,000 frames of random presses at SwanStation stock, about 10 s per
+  response, so presses run together and choices overshoot. At the recommended settings one response takes about 2.4 s.
+  The GBA answers within a frame. B2 must find where the time goes and show a picture (or the loading card) meanwhile.
+- **Short black runs at the recommended settings.** SwanStation shows 3 runs of 4-5 frames between the boot logos.
+  rc10 has the same 3, at the same frames: they are the GBA's own 18-20 frame fades, shortened by the overclock.
+- **Pictures changed without a present.** The rig's tracker counts 9 such changes in the hands-off intro at stock and
+  23 at the recommended settings, in the logo fades, the card and the title. rc10 has the same kind at the same logo
+  frames.
+- **Long dark gaps.** The GBA itself is dark for 343 frames between the ZOO logo and the card, and 17 before the title.
+  The PS1 is dark for 360-483 and 29-156 frames.
+- **The title's sprites are missing.** The STAR-FLYBACK logo (4 affine double-size semi-transparent 8 bpp sprites) and
+  the flying ships are not drawn on the title. rc10's title lacks Payback's logo too, so this is not new in B1.
+- **The title menu is slow at stock.** It runs at about 10.6 guest frames/s, because SF's title hooks are interpreted.
+  A cursor step shows 16 frames after the tap.
+
+A level (not a B1 requirement) **hangs**:
+- Play game > slot > rampage > Play game. The first level frame comes 638 frames (10.6 s) after the route starts at
+  SwanStation stock, 252 at recommended, 716 / 430 on Beetle.
+- Then the guest stops completely: the level clock stays at 1, `g_gframes` does not move, and nothing new is
+  presented. The screen keeps the title's bridge backdrop with broken colours; no input helps and no error screen
+  appears.
+- Interpreter slab 0 cycles through `0x03003368..0x03003384`: the halving loop of SF's ARM `clip` in IWRAM, part of
+  `sf_frame`'s software renderer. Its exit conditions are never met, because its inputs come from Payback renderer
+  state that the pruned stubs (`gfx_world`, `gfx_view3d`) never compute. B2: SF's software renderer must not run on
+  the PS1 (route its calls to the sf3 path), and a runaway interpreter loop needs a watchdog or a fatal screen.
+- The tty shows `GRIDCHK ... MISMATCH`, because rc10's diagnostic reads the original's grid table.
+
+Not done (low): `interp_top` takes the ARM/Thumb state from ARMTAB, which does not list SF's ARM ROM code, because the
+SF span is data for discovery. A top-level interpreter entry into SF ARM code through a pointer that translated code
+calls would decode as Thumb. It was not seen (`ip_undef` 0), and every SF hook is a Thumb `bl` target.
+
+Static gates on the B1 ELF:
+- passed: `mips1_lint` (0 of 57,317), `loaddelay` (0), `gpuwait_classify`, `check_intro_site --merged`,
+  `disp_patch_check`, `prepare.py --check`, unit tests, `check_native`;
+- `bioscalls`: the same services as rc10 (A(44h), A(3Ch)). The rig tool needs a parse fix for llvm-objdump's
+  `<sym+off>` operands; it fails on rc10's ELF too.
+
+Song 3:
+- its 27 sample ranges and 48 patterns are zero in the disc's `ROM.BIN`, which equals the merged ROM;
+- slot 3 holds song 4's tables;
+- the disc has the same 15 tracks as rc10.
+
+### B2: Stunt Fox compiled natively next to translated Payback (branch msb-b2)
+
+msb-b2 branches from msb-b1 (`becc518`). Stunt Fox's C is compiled for MIPS I (`ps1/merged/`, see its README) and runs
+next to translated Payback. sf3 and `doll.c` are not linked; their RAM holds native SF. Build: `tools12/build_msb.sh NAME
+-DMERGED_NATIVE` with `SFNAT` set to the `natbuild.py` output. Without `SFNAT` the B1 build is unchanged (it still
+builds), and rc10 built from msb-b2 is byte-identical to the shipped rc10.1 (ELF `9b11cf05...`, EXE `340246b8...`).
+
+What runs natively: render, tex, citydraw, model, fx, physics, world, draw2d, merge, ragdoll, car, ship, props,
+s2core, space (the "hybrid native set"). The other SF files (spacegame, mission, campaign, station, spacewalk, hud,
+radio, settings, save, title, ...) and SF's assembly hooks are interpreted from the ROM. Read-only data that the ROM
+holds is read from the ROM pages, except the per-pixel tables.
+
+Fixes found on the way (all under `MERGED_NATIVE`, `ps1/merged/` or the native build):
+- **16 argument words** cross the native/guest boundary both ways (`SF_NARG`): a V3 by value is 3 words, and
+  `city_scan` takes 12. With 8, its result pointers came in as 0 and it stored to address 4.
+- **Stores below `0x02000000`** from native code are ignored, as the GBA's bus does, and counted (`sf_bios_wr_*`).
+- **Payback's cell-slot leak** (`b2_coldfix` in `rt.c`): Payback's `CUBE_BeginModify` slots (200 x 64 B at
+  `0x02003f24`) leak on the PS1 until all 199 are taken a few seconds into a level. rc10 has the same leak (the GBA
+  uses 1-2). SF's polygon pool overlays these slots, so the car and Arwing pictures froze (npoly 0). The patched
+  test in the cold group at `+0x6c764` now reads "not a ROM pointer"; `b2_cellfix` counts the patch (1 per boot).
+- **Weak stubs**: s2core.c's weak package entries (`cp_*`, `ms_*`, `sg_foe*`, `st_*`, `hl_draw`, `s2_hud_owned`) lose
+  to the interpreted packages' strong definitions, as on the GBA (`SFNAT_WEAK`). Without it the station rooms were
+  not drawn (`st_view` returned 0).
+- **Guest stubs** are three instructions (`lui; j sf_gstub; ori`), so R1 fits; `sf_gstub` respects the MIPS I load
+  delay slot.
+- `__builtin_return_address(0)` in native SF reads the guest lr of the entry being run.
+
+Review round (commit `aeaf7b4`; the release disc below is built from it):
+- **`.data` of the interpreted files**: `merge.c start()` copies `.data` from `__data_lma` at every level start, and the
+  native image held only the native files' variables. So the interpreted files' variables (`settings.c`, `spacegame.c`,
+  `spacewalk.c`, `campaign.c`, the globals `traffic_add`, `cam_dflt`, `prop_k`, `opt_*`, `sg_autoaim`, `sg_shield_k`,
+  `sw_pack_k`) were set to 0. A new game had 0 credits, 0 missiles, 0 shield and auto-aim off. `place.py` now fills
+  every byte that no native variable covers from the GBA build's `.data` (`natbuild.py` `gba_data.bin`, build directory
+  only). `datacheck.py` (run by `build.sh`) fails the build when any byte differs: the old release differs in 33 bytes
+  and the new one in none. In a level at all four settings: credits 300, missiles 4, shield 100, auto-aim 1, as on mGBA.
+- **Level modes without sf3**: `sf3_ok` is never set in B2, so the ROM page pool, the arming of the pause block, the
+  limiter present and `VF_PRESENT` stayed in menu mode. Under `MERGED_NATIVE` they now key on `nat_lvl`: the level clock
+  advances between two pictures while the entity table is there. A new picture is a page flip. In a level `rom_pool` is
+  now 1 and `pool_menu` 0, the pause block is read on Start (`pz_loads` 1 in the tour), and `nat_lvl` goes back to 0
+  after Quit to title. The rc10 build expands to the same code (rc10 identity below). The pause-block code is now live
+  in B2: the runtime has 3,008 B less free space.
+- **Return address check**: `sf_pick_rand` compares `__builtin_return_address` with Payback's two chooser call sites.
+  That is the guest lr only while they are interpreted. `datacheck.py` fails the build if either site (0x0803cf6a and
+  0x0803cf74, host 0x800f2e1c and 0x800f2e38 in cold group 43) lies below `SF_NAT_LO`.
+- **Host window**: `h_memrd`/`h_memwr` take a host address only in R1 with the native stack, R2 up to `.dlbss`, and
+  `0x80180000..`. Any other host address is refused, counted (`nat_wild_n`) and reported as `BADRD host`/`BADWR host`.
+  The count was 0 in every run.
+
+Memory (B2 release ELF; B1 in brackets):
+
+| Region | Free in B2 | Free in B1 |
+|---|---|---|
+| Runtime (below `0x80028000`) | 7,888 B | 2,288 B |
+| `.rtcold` | 160 B | 136 B |
+| R1 native SF `0x800eb430..0x80119000` (172 KiB code and data; the 41 cold groups above it are interpreted) | 13,684 B (from the ELF; `datacheck.py` prints it) | (world window) |
+| Native stack `0x80119000..0x8011c000` | 12 KiB | |
+| Ragdoll region (R2 native SF, 81,840 B, then `.dlbss`) | 80 B | 2,120 B |
+| Renderer region (R3 native SF, 78,832 B, + `.sfbss`) | 8,320 B | 2,112 B |
+| Page cache `0x8015d000..0x80165000` | 8 slots + 61 resident pages, one CLOCK pool in a level | the same |
+
+Measured in emulated time (core frames / 59.94) on the release disc `starflyback_ps1_b2` (ELF `c9b95b8a`; runs
+`msb/fx/runs`, logs in `msb/out2/logs/runs_r2`):
+
+| | SwanStation stock | SwanStation rec. | Beetle stock | Beetle rec. |
+|---|---|---|---|---|
+| Title, hands-off | 2,300 (38.4 s) | 1,080 (18.0 s) | 2,356 (39.3 s) | 1,596 (26.6 s) |
+| Long black, ZOO logo to SF card (frames) | 533 | 363 | 440 | 332 |
+| Cross on Game options to the settings page | 480 (8.0 s; B1 36.6 s) | 30 (0.5 s; B1 7.3 s) | 224 (3.7 s; B1 35.2 s) | 96 (1.6 s; B1 9.6 s) |
+| Title route to the first level frame (frames) | 5,186 | 1,232 | 5,994 | 5,144 |
+| Level standing, ticks/s (the GBA runs 59.7) | 0.50 | 18.0-19.5 | 0.50 | 0.50-0.60 |
+| Level standing, presents/s | 0.3 | 3.6-3.9 | 0.3 | 0.3-0.5 |
+| ROM page misses/s in the level | 7.6 | 384 (768 sectors/s) | 8.1 | 10.8 |
+
+At SwanStation recommended, per phase of the tour (presents/s, ticks/s): walk 4.3, 21.5; drive 3.6, 16.0; take-off
+4.4, 21.3; climb 3.8, 18.8; station hangar 8.2, 32.8; hub 30.0, 30.0; room walk 14.0, 31.3; descent 3.9, 18.9. A
+level shows a new picture only when Payback flips the page Stunt Fox drew. Presents equal flips (`g_pres` and
+`nat_flips` both 3.6/s), so the picture rate is the game's own rate. The present cadence does not limit it.
+
+At SwanStation recommended the whole tour passes (`lv.py`, 17 checks): level start, walking (6,813 units in 600
+frames), camera yaw and zoom (SELECT + d-pad), a vehicle (L1), gas, handbrake slide, boost (taxi runs before the
+review: boosting in 6 of 8 samples, fuel 4,096 -> 3,424; this run got a tank, which has no boost: R is its gun), bail
+out at speed as a ragdoll, SELECT held calls the Arwing, take-off and climb, lasers, docking at Fox Station, the
+hangar and rooms 1 and 2, LAUNCH, the descent and landing, and quit to the title through the pause menu. A second
+level after the quit and an 18,000-frame random-pad soak also pass (`lv3`, 22 checks; 18.0 ticks/s, 3.7 presents/s).
+There is no short black or half-black picture in the level phases and no TTY fault. Rig interventions (logged as
+such): the man is moved next to a vehicle, the Arwing is moved to 12,000 units from the station before docking (docking
+needs that), and to 300 units above the take-off point for the landing (mGBA's descent behaves the same).
+
+Not reached / failing:
+- **Levels are bound by CD seeks everywhere except SwanStation recommended** (instant seeks). The level needs 15-21 ROM
+  page misses per game tick. At SwanStation recommended that is 384 misses/s at 18 ticks/s. With real seeks it is
+  7.6-10.8 misses/s (90-130 ms each) and 0.5 ticks/s. Beetle 400%/14x is no better, because 14x speeds up reads,
+  not seeks. So walking, the car and the Arwing could not be checked there (`lv`: Beetle rec 6 pass, 5 fail; both
+  stocks 4 pass, 4 fail; no fault, no flicker). With the one CLOCK pool now on in levels (69 frames) nothing changes:
+  `pm.py` found 96 hot pages in a level. 48 % lie in SF's span `0x081b0..0x0824f`: the interpreted files' code
+  (`opt_*`, `sg_*`, `hl_draw`/`ms_draw3d`, `cp_*`, `sw_*`, `marker_draw`/`loop_point`) and the read-only tables that
+  native code reads from the ROM every frame (model vertex tables `0x081ef..0x081f4`, `pb_pmap`/`pb_sky`/`pb_mesh`
+  `0x081fc`, `0x08214`, `0x08240`). 39 % are Payback's moved map column pages `0x08800..0x08a7f`. B3: the per-frame SF
+  tables in RAM, the level-time files native (RAM option 3.4), a resident set for the merged map pages.
+- **Short black runs** at SwanStation recommended (3, as in B1 and rc10) and Beetle recommended (1).
+- **Title sprites** (the STAR-FLYBACK logo and ships) are still missing: the PPU-lite OBJ path does not draw affine
+  double-size semi-transparent 8 bpp sprites; rc10 lacks Payback's logo the same way.
+- **Settings across a power cycle**: the disc makes and reloads its own `BESLES-99903STARFLY` ("STAR FLYBACK SAVE");
+  Payback's slot comes back (no name entry). A GAME SETTINGS change made on the title page is not written to the card
+  (`mc_writes` unchanged) and is back at its default after the power cycle. That is Stunt Fox's design, not the port:
+  `sf_title_opts` keeps the settings only in the EWRAM mirror, and only a running campaign writes them to the save
+  (`merge.c`, `campaign.c`). The GBA build has the same code path (code reading; not run on mGBA). B5 brings the campaign.
+- **Lockstep against mGBA** (400 ticks) was not run: no symbol-lockstep tool for the native build exists yet. A spot
+  check of SF variables against mGBA (the review's) found the `.data` fault above.
+- Music share in menus and levels was not measured.
+
 ## What the existing stages actually contain
 
 | Area | Current source state | Remaining acceptance |

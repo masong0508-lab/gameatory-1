@@ -222,16 +222,30 @@ def exe_image(exe, syms=None):
     if off < 0 or off + 12 > len(body):
         return t_addr, body
     magic, n, zero_end = struct.unpack_from('<III', body, off)
-    if magic != EXEPACK_MAGIC or off + 12 + 8 * n > len(body) or zero_end < bss:
+    if magic != EXEPACK_MAGIC:
         return t_addr, body
+    # Match the actual word-copy/word-clear loops in crt0, not merely an
+    # equivalent byte image. A misaligned endpoint would never terminate.
+    if ((t_addr | bss | zero_end) & 3 or not n
+            or off + 12 + 8 * n > len(body)
+            or not bss <= zero_end <= 0x80200000
+            or not 0x80000000 <= t_addr < zero_end):
+        raise ValueError('packed PSX.EXE: invalid run table or RAM bounds')
     ents = [struct.unpack_from('<II', body, off + 12 + 8 * i) for i in range(n)]
+    src = off + 12 + 8 * n
+    previous_end = off
+    for dest, ln in ents:
+        d = dest - t_addr
+        if ((dest | ln) & 3 or not ln or d < previous_end or src > d
+                or dest + ln > zero_end or src + ln > len(body)):
+            raise ValueError('packed PSX.EXE: invalid run 0x%08x+%d' % (dest, ln))
+        previous_end = d + ln
+        src += ln
     img = bytearray(zero_end - t_addr)
     img[:off] = body[:off]
     src = off + 12 + 8 * n
     for dest, ln in ents:
         d = dest - t_addr
-        if d < off or d + ln > len(img) or src + ln > len(body):
-            raise ValueError('packed PSX.EXE: run 0x%08x+%d lies outside the image' % (dest, ln))
         img[d:d + ln] = body[src:src + ln]
         src += ln
     return t_addr, bytes(img)
@@ -689,26 +703,50 @@ class Game(Emu):
         return Emu._env(self, cmd, data)
 
     def _syms_match(self):
-        """True when the symbol file is an ELF whose loadable image equals the PSX.EXE on the disc (else None: cannot tell).
-        A packed PSX.EXE (exe_image) is compared after rebuilding the image its crt0 makes: every PT_LOAD segment with file bytes,
-        also those that lie beyond the packed file's end (the renderer and ragdoll overlays), must equal the image there."""
+        """Compare ELF file bytes at their load addresses with the expanded PSX.EXE.
+
+        objcopy lays the flat image out by LMA (PT_LOAD p_paddr), not VMA:
+        merged initialized data is copied from its LMA into pinned guest RAM
+        at startup. Symbol values remain VMAs for live RAM reads. Every
+        nonempty load segment must match, including packed-image overlays.
+        None means no readable ELF; malformed ELF/EXE input fails closed.
+        """
         try:
-            d = open(self.syms_path, 'rb').read()
-            if d[:4] != b'\x7fELF':
-                return None
-            exe = self.disc.read('PSX.EXE')
-            t_addr, img = exe_image(exe, load_symbols(self.syms_path))
+            with open(self.syms_path, 'rb') as f:
+                d = f.read()
+        except (OSError, TypeError):
+            return None
+        if d[:4] != b'\x7fELF':
+            return None
+        try:
+            if (len(d) < 52 or d[4:7] != b'\x01\x01\x01'
+                    or struct.unpack_from('<HHI', d, 16) != (2, 8, 1)):
+                return False                 # ELF32, little-endian, ET_EXEC, EM_MIPS, current version
             phoff, = struct.unpack_from('<I', d, 0x1c)
-            phentsize, phnum = struct.unpack_from('<HH', d, 0x2a)
+            ehsize, phentsize, phnum = struct.unpack_from('<HHH', d, 0x28)
+            if (ehsize != 52 or phentsize < 32 or not phnum or phoff < ehsize
+                    or phoff + phentsize * phnum > len(d)):
+                return False
+            exe = self.disc.read('PSX.EXE')
+            if len(exe) < 0x800 or exe[:8] != b'PS-X EXE':
+                return False
+            t_addr, t_size = struct.unpack_from('<II', exe, 0x18)
+            if not t_size or t_size > len(exe) - 0x800 or t_addr + t_size > 0x100000000:
+                return False
+            syms = load_symbols(self.syms_path)
+            t_addr, img = exe_image(exe, syms)
+            matched = 0
             for i in range(phnum):
                 p_type, p_off, p_va, p_pa, p_fsz, p_msz = struct.unpack_from('<6I', d, phoff + i * phentsize)
                 if p_type == 1 and p_fsz:
-                    o = p_va - t_addr
-                    if o < 0 or o + p_fsz > len(img) or img[o:o + p_fsz] != d[p_off:p_off + p_fsz]:
+                    o = p_pa - t_addr
+                    if (p_fsz > p_msz or p_off + p_fsz > len(d) or p_pa + p_fsz > 0x100000000
+                            or o < 0 or o + p_fsz > len(img) or img[o:o + p_fsz] != d[p_off:p_off + p_fsz]):
                         return False
-            return True
+                    matched += 1
+            return matched > 0
         except Exception:
-            return None
+            return False
 
     def log(self, *a):
         s = ' '.join(str(x) for x in a)

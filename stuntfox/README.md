@@ -17,7 +17,7 @@ The merged game now finishes its final act with a three-card epilogue, returns
 to Fox Station, and keeps completed chapters open for postgame travel and jobs.
 The station's **SPACE WALKS** board exposes Beacon Patrol, Moon Survey and
 Orbital Relay, with first-clear records and replay rewards. Campaign EEPROM
-saves now retain the purchased jet pack, all 31 game settings, ragdoll and radio
+saves now retain the purchased jet pack, all 33 game settings, ragdoll and radio
 choices, including continuing a stopped campaign after a cold boot.
 
 See [completion milestone and validation](../docs/completion-milestone.md) for
@@ -305,6 +305,8 @@ default, B leaves. The list scrolls.
 - Car: top speed, acceleration, grip, handbrake slide, steering, gravity, boost power, endless boost.
 - Arwing: speed, shield, endless missiles, jet pack strength (once bought).
 - Ragdolls: gravity, bounce. Chase camera: close to farthest.
+- Recovery: Auto retrieval is On by default. Off stops timed Arwing pickups and ragdoll recovery;
+  holding SELECT still retrieves the Arwing manually.
 - Performance: speed, draw distance, textures on/off, trees and lamps (none, fewer, normal), traffic, frame counter, planet view
   (on: from high up the map is a patch on a round planet; off: the flat sky and slab as before, which is a little quicker in orbit beside
   Fox Station and slower in the climb, where the city is drawn for longer). The setting does not move Fox Station, which hangs over a
@@ -329,9 +331,24 @@ default, B leaves. The list scrolls.
   and the Arwing parked at Isla Nublar stay under), Fastest 26.8 to 30 (mean 29.3, all 44 at 24 or more).
   A parked Arwing is also let go still once nothing
   has touched it for a second (its physics stop until a key or a push).
+- Tree detail: Normal (default), Medium, Simple. Normal keeps the original distance-based crowns.
+  Medium caps nearby crowns at the middle tier; Simple uses the simplest crowns at every distance.
+  These optional geometry reductions leave tree placement, reach, collision, lamps, fences,
+  textures and building visibility unchanged. This is separate from Trees and lamps, which
+  controls prop reach.
 
 They are kept in spare bits of the progress words (settings.c); the extra ones live in a word of
 their own at 0x0203ff90 (just under the progress copy), checked and put back the same way.
+The Tree detail and Auto retrieval rows share the existing packed storage without growing the
+31-byte slider array. Tree detail uses bit 31 of option word 3 and bit 31 of the extra word;
+Auto retrieval keeps extra-word bit 30. See [saved-option compatibility](tests/emulator/CAMPAIGN_SAVE.md#equipmentsettings-extension)
+for the older tree-branch save ambiguity.
+
+Tree geometry policy restores PR #27 (`320be7ab02fdfdebc4acc6d074c4cc403235ac25`) with the
+compatible storage above. Station campaign menus also restore PR #28
+(`188e9f7aa7e36d4bc31f6ce90fe627dced633ad3`): room labels and prompts stay hidden while any
+campaign menu page owns input, and return when it closes. The shared source serves GBA and
+the native PS1 build; native artifacts must be rebuilt from the matching GBA ELF.
 
 ## Saving on Pizza Boy A
 

@@ -21,6 +21,7 @@
 #include <string.h>
 
 extern int pbm_job, pbm_bad, pbm_evs[EV_N], pbm_puts, pbm_ntext;
+extern int pbm_gateway_result, pbm_gateway_calls, pbm_gateway_arg, pbm_credits;
 extern char pbm_text[8][64];
 extern void pbm_reset(void), pbm_tick(void), pbm_add_own(int, int), pbm_del_own(int);
 extern u8 s2_blob_store[];
@@ -1016,6 +1017,68 @@ static void case_fixes(void)
     ck(ms_count() == 1, "16 is fine");
 }
 
+/* A gateway may be absent in the stage-2 build, but a provider's rejection must
+   stop the mission before later objectives or rewards run. It is called once
+   per attempt, including when a debug step or autopilot tries to pass it. */
+static void case_gateway(void)
+{
+    syn_reset();
+    syn_obj(OP_GATEWAY, NOPLACE, 0, 0, 7, 0, 0, 0);
+    syn_obj(OP_GIVE, NOPLACE, 0, 0, 11, 0, 0, 0);
+    syn_obj(OP_WAIT, NOPLACE, 0, 0, 0, 4, 0, 0);
+    syn_obj(OP_FINISH, NOPLACE, 0, 0, 0, 0, 0, 0);
+    syn_mis(0, MK_CHAL, "GATE TEST", NOPLACE, FF_DEATH, 0, 4, 0, 31, 2);
+    syn_pack();
+    static const struct { int result, force, pass; } cases[] = {
+        {BIGMAP_UNAVAILABLE, 0, 1}, {BIGMAP_ACCEPTED, 0, 1},
+        {BIGMAP_FAILED, 0, 0}, {2, 0, 0}, {-7, 0, 0},
+        {BIGMAP_FAILED, 1, 0}, {2, 1, 0}, {BIGMAP_FAILED, 2, 0},
+    };
+    for (unsigned i = 0; i < sizeof cases / sizeof *cases; i++) {
+        level(0);
+        ms_dbg(4, 0);
+        pbm_gateway_result = cases[i].result;
+        ms_start(0);
+        ck(pbm_gateway_calls == 1 && pbm_gateway_arg == 7, "gateway requested once with its objective argument");
+        if (cases[i].force == 1)
+            ms_dbg(2, 0);
+        if (cases[i].force == 2) {
+            ms_dbg(4, 1);
+            s2f.paused = 1;
+            frames(35);                          /* old enough for the autopilot when unpaused */
+            s2f.paused = 0;
+        }
+        frame(1);
+        ms_dbg(4, 0);
+        if (cases[i].pass) {
+            ck(ms_state() == MS_RUN && ms_run.obj == 2 && pbm_credits == 11,
+               "unavailable or accepted gateway permits the next objective");
+            ck(!pbm_evs[EV_MIS_DONE] && !pbm.score, "gateway does not finish the mission itself");
+            s2f.paused = 1;
+            frames(3);
+            ck(pbm_gateway_calls == 1 && !pbm_evs[EV_MIS_DONE], "pause does not retry the gateway or award completion");
+            s2f.paused = 0;
+        } else {
+            ckf(ms_state() == MS_IDLE && ms_run.nfail == 1 && !ms_run.ndone,
+                "gateway result %d force %d fails the attempt", cases[i].result, cases[i].force);
+            ck(!pbm_credits && !pbm.score && !pbm_evs[EV_MIS_DONE] && pbm_evs[EV_MIS_FAIL] == 1,
+               "rejected gateway gives no following reward or mission completion");
+            frames(3);
+            ck(pbm_gateway_calls == 1, "failed gateway is not retried every frame");
+            pbm_gateway_result = BIGMAP_ACCEPTED;
+            ms_start(0);
+            frame(1);
+            ck(pbm_gateway_calls == 2 && ms_state() == MS_RUN && ms_run.obj == 2,
+               "a later accepted retry recovers through the normal mission path");
+        }
+        frames(4);
+        ck(pbm_credits == 42 && pbm.score == 200 && pbm_evs[EV_MIS_DONE] == 1 && ms_run.ndone == 1,
+           "successful gateway attempt pays each following reward once");
+        ck(pbm_gateway_calls == (cases[i].pass ? 1 : 2), "later objectives never call the gateway again");
+        ck(!bad_inv, "gateway success, failure and retry preserve the normal mission invariants");
+    }
+}
+
 /* ---- the fuzz ---- */
 static u32 rng_s;
 static u32 rnd(void)
@@ -1273,6 +1336,7 @@ int main(int argc, char **argv)
     case_dbg();
     case_hud();
     case_fixes();
+    case_gateway();
     case_fuzz();
     printf("%d checks, %d failed\n", checks, fails);
     printf("%s\n", fails ? "FAILED" : "ALL PASS");

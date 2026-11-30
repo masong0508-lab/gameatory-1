@@ -4,6 +4,7 @@
 #include "render.h"
 #include "palette.h"
 #include "loops.h"
+#include "tree_lod.h"
 #ifndef MERGE
 #define pl_cover 0
 #define pl_on 0
@@ -12,6 +13,7 @@
 #ifdef MERGE
 #include "tex.h"
 #include "planet.h"
+#include "settings.h"
 static TexFloor ground = {65536, 65536, 0};      /* (the tiles: this map's, world_draw) */
 /* Payback's own colour for a tile seen from afar (light 0..3), as a raw palette index */
 static int tile_color(int id, int l, int fallback)
@@ -409,8 +411,6 @@ static inline int in_the_way(V3 p, s32 halfw)
 #else
 #define in_the_way(p, halfw) ((p).z < 64)
 #endif
-#define TREE_NEAR 2600            /* trees nearer than this get all their pieces, nearer than TREE_MID most */
-#define TREE_MID 4200
 #ifdef MERGE
 #define DASH_FAR 6000              /* centre line dashes nearer than this */
 #define ZEBRA_FAR 3500             /* zebra crossings nearer than this */
@@ -580,7 +580,7 @@ static void draw_prop(const Tree *t)
 
 /* a park tree, drawn as a cut-out facing the camera: trunk, crown and a lit side; one of Payback's
    is as wide as the circle Payback stops people and cars at */
-static void draw_tree(const Tree *t)
+static void draw_tree(const Tree *t, int cap)
 {
 #ifdef MERGE
     if (t->kind >= 6) {
@@ -604,9 +604,10 @@ static void draw_tree(const Tree *t)
     if (r < t->r << 2)
         r = t->r << 2;
     int tz = p.z;
-    /* detail by distance: all of it near, the old two-piece shape far (the same shapes' cost per frame as
-       before: a few near trees, many far ones) */
-    int near = tz < TREE_NEAR, mid = tz < TREE_MID;
+    /* The original distance tiers, optionally capped by Game options.
+       Visibility, reach, furniture, fences and collision stay as before. */
+    int detail = tree_detail_lod(tz, cap);
+    int near = detail == SF_TREE_NORMAL, mid = detail != SF_TREE_SIMPLE;
     /* pieces are submitted last-drawn first (same depth key: the last submitted is drawn first) */
     if (t->kind) {
         /* a fir: three tiers of triangles, each with its left half lit, on a trunk */
@@ -715,14 +716,24 @@ static void draw_loop(int k)
 }
 
 /* a distant sector's flat patch; p: its corner in camera space, as r_cam_far(corner, 2) */
-static void draw_far(int m, V3 p)
+static void draw_far(int far, V3 p)
 {
     s32 e = (8 * CELL) >> 2;
     V3 q[4] = {p, v3(p.x + ((ax.x * e) >> 14), p.y + ((ax.y * e) >> 14), p.z + ((ax.z * e) >> 14)), p, p};
     q[2] = v3(q[1].x + ((az.x * e) >> 14), q[1].y + ((az.y * e) >> 14), q[1].z + ((az.z * e) >> 14));
     q[3] = v3(p.x + ((az.x * e) >> 14), p.y + ((az.y * e) >> 14), p.z + ((az.z * e) >> 14));
-    int f = fog_of(((q[0].z + q[2].z) >> 1) << 2);
-    r_poly(q, 4, COLOR(m, 3, f < 2 ? 2 : f), -1, 1);
+    int color;
+#ifdef MERGE
+    int index = far >> 8;
+    if (index)
+        color = 0x100 | index;
+    else
+#endif
+    {
+        int f = fog_of(((q[0].z + q[2].z) >> 1) << 2);
+        color = COLOR(far & 0xff, 3, f < 2 ? 2 : f);
+    }
+    r_poly(q, 4, color, -1, 1);
 }
 
 /* the view's height over the ground (see world_draw), and its eased ground and switches; on foot,
@@ -740,13 +751,22 @@ int world_view(void)
     return vg_drawn;
 }
 
+/* A sector's centre is (8*s + 4)*CELL. Solve the inclusive reach test
+   once per axis so the inner loop visits just the intersecting rectangle. */
+static inline void sector_range(s32 camera, int reach, int *first, int *last)
+{
+    const int width = 8 * CELL, half = width / 2;
+    int lo = (camera - reach + half - 1) >> 13;
+    int hi = (camera + reach - half) >> 13;
+    *first = lo < 0 ? 0 : lo;
+    *last = hi >= CITY / 8 ? CITY / 8 - 1 : hi;
+}
+
 void world_draw(void)
 {
     ax = v3(cam.m.r.x, cam.m.u.x, cam.m.f.x);
     ay = v3(cam.m.r.y, cam.m.u.y, cam.m.f.y);
     az = v3(cam.m.r.z, cam.m.u.z, cam.m.f.z);
-    for (unsigned i = 0; i < sizeof seen / 4; i += 4)
-        seen[i] = seen[i + 1] = seen[i + 2] = seen[i + 3] = 0;
     s32 ccx = cam.pos.x >> 13, ccz = cam.pos.z >> 13;    /* camera sector */
     /* the reach goes by the camera's height over the ground round it: on Real Park's raised
        plaza, 6400 up, you are in the streets (the sky's view there cost 14 fps). That ground is
@@ -820,7 +840,7 @@ void world_draw(void)
     vg_drawn = view;
     /* (a sector is drawn when its middle is within view - 4096, so whole: with view_cut, when its near edge is within
        view, and each building then goes by its own distance) */
-    int slack = view_cut ? 4096 : -4096, vs = ((view + slack + 4096) >> 13) + 1, fs = far_fs;
+    int slack = view_cut ? 4096 : -4096, fs = far_fs;
     /* flat patches for distant sectors: only worth it from the air */
     if (vg_far && !pl_cover) {
         /* each sector's centre (and corner) in camera space, as r_cam_far gives them (>> 3 and
@@ -838,7 +858,8 @@ void world_draw(void)
             V3 c = c0, p = p0;
             for (int sz = z0; sz <= z1; sz++, c = vadd(c, v3(r.z << 10, u.z << 10, f.z << 10)),
                                               p = vadd(p, v3(r.z << 11, u.z << 11, f.z << 11))) {
-                int m = world.far[2 * (sx * 16 + sz)] & 0xff;
+                int far = world.far[2 * (sx * 16 + sz)];
+                int m = far & 0xff;
                 if (!m || m == M_ROAD)
                     continue;                   /* the island polygon already looks like road */
                 s32 ddx = sx * 8192 + 4096 - cam.pos.x, ddz = sz * 8192 + 4096 - cam.pos.z;
@@ -850,20 +871,24 @@ void world_draw(void)
                 if (cz < -rad || FOCAL * cx - 121 * cz > rad * FRX || -FOCAL * cx - 121 * cz > rad * FRX ||
                     FOCAL * cy - 81 * cz > rad * FRY || -FOCAL * cy - 81 * cz > rad * FRY)
                     continue;
-                draw_far(m, v3(p.x >> 14, p.y >> 14, p.z >> 14));
+                draw_far(far, v3(p.x >> 14, p.y >> 14, p.z >> 14));
             }
         }
     }
     if (!view)
         return;
-    for (int sx = ccx - vs; sx <= ccx + vs; sx++)
-        for (int sz = ccz - vs; sz <= ccz + vs; sz++) {
-            if (sx < 0 || sz < 0 || sx > 15 || sz > 15)
-                continue;
-            s32 dx = sx * 8192 + 4096 - cam.pos.x, dz = sz * 8192 + 4096 - cam.pos.z;
-            s32 adx = dx < 0 ? -dx : dx, adz = dz < 0 ? -dz : dz;
-            if ((adx > adz ? adx : adz) > view + slack)
-                continue;
+#ifdef MERGE
+    int tree_detail = opt_tree_detail(); /* decode once, outside the object loop */
+#else
+    int tree_detail = SF_TREE_NORMAL;
+#endif
+    int x0, x1, z0, z1;
+    sector_range(cam.pos.x, view + slack, &x0, &x1);
+    sector_range(cam.pos.z, view + slack, &z0, &z1);
+    for (unsigned i = 0; i < sizeof seen / sizeof seen[0]; i += 4)
+        seen[i] = seen[i + 1] = seen[i + 2] = seen[i + 3] = 0;
+    for (int sx = x0; sx <= x1; sx++)
+        for (int sz = z0; sz <= z1; sz++) {
             V3 c = r_cam(v3(sx * 8192 + 4096, 1500, sz * 8192 + 4096));
             const s32 rad = 7000;
             if (c.z < -rad || FOCAL * c.x - 121 * c.z > rad * FRX || -FOCAL * c.x - 121 * c.z > rad * FRX ||
@@ -887,7 +912,7 @@ void world_draw(void)
                     if (first_visit(SEEN_LINE + i)) draw_line(&world.line[i]);
                     break;
                 case 5:
-                    if (first_visit(SEEN_TREE + i)) draw_tree(&world.tree[i]);
+                    if (first_visit(SEEN_TREE + i)) draw_tree(&world.tree[i], tree_detail);
                     break;
                 }
             }

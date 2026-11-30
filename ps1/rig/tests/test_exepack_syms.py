@@ -126,6 +126,124 @@ class PackedExeSymbolTests(unittest.TestCase):
         no_sym = elf32(segs, {'__bss_start': syms['__bss_start']})
         self.assertIs(check(exe, no_sym), False)
 
+    def relocated(self, packed=True):
+        """Initialized data is stored at its LMA, then copied to a different VMA."""
+        elf, exe, segs, syms, _ = self.build()
+        vaddr = 0x801ed004
+        lma, data = segs[1]
+        syms['pinned_data'] = vaddr
+        elf = bytearray(elf32(segs, syms if packed else {'pinned_data': vaddr}))
+        struct.pack_into('<I', elf, 52 + 32 + 8, vaddr)  # second PT_LOAD p_vaddr only
+        if not packed:
+            raw = raw_image(segs)
+            raw += b'\0' * (-len(raw) % 2048)
+            exe = self.xp.exe_header(len(raw)) + raw
+        return bytes(elf), exe, vaddr, lma, data
+
+    def test_packed_initialized_data_matches_load_address(self):
+        elf, exe, _, _, _ = self.relocated()
+        self.assertIs(check(exe, elf), True)
+
+    def test_unpacked_initialized_data_matches_load_address(self):
+        elf, exe, _, _, _ = self.relocated(packed=False)
+        self.assertIs(check(exe, elf), True)
+
+    def test_symbol_value_stays_virtual_after_load_address_match(self):
+        elf, exe, vaddr, _, _ = self.relocated()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / 'relocated.elf'
+            path.write_bytes(elf)
+            self.assertEqual(ps1game.load_symbols(path)['pinned_data'], vaddr)
+        self.assertIs(check(exe, elf), True)
+
+    def test_mutation_at_initialized_data_load_address_fails(self):
+        elf, exe, _, lma, _ = self.relocated(packed=False)
+        changed = bytearray(exe)
+        changed[0x800 + lma - BASE] ^= 0xff
+        self.assertIs(check(bytes(changed), elf), False)
+
+    def test_virtual_address_copy_cannot_hide_wrong_load_address(self):
+        elf, exe, vaddr, lma, data = self.relocated(packed=False)
+        changed = bytearray(exe)
+        end = 0x800 + vaddr - BASE + len(data)
+        changed.extend(b'\0' * max(0, end - len(changed)))
+        changed[0x800 + vaddr - BASE:end] = data
+        changed[0x800 + lma - BASE] ^= 0xff
+        struct.pack_into('<I', changed, 0x1c, len(changed) - 0x800)
+        self.assertIs(check(bytes(changed), elf), False)
+
+    def test_invalid_load_segments_fail_closed(self):
+        elf, exe, _, _, _ = self.build()
+        # Changes that must never be accepted as evidence of matching symbols.
+        for label, offset, value in (
+            ('file bytes outside ELF', 52 + 4, len(elf) + 4),
+            ('file size exceeds memory size', 52 + 20, 1),
+            ('load address outside EXE', 52 + 12, 0x7ffff000),
+            ('no loadable segments', 52, 0),
+        ):
+            with self.subTest(label=label):
+                bad = bytearray(elf)
+                struct.pack_into('<I', bad, offset, value)
+                if label == 'no loadable segments':
+                    for i in range(3):
+                        struct.pack_into('<I', bad, 52 + 32 * i, 0)
+                self.assertIs(check(exe, bytes(bad)), False)
+
+    def test_invalid_elf_headers_fail_closed(self):
+        elf, exe, _, _, _ = self.build()
+        for label, offset, value in (
+            ('ELF64', 4, 2), ('big endian', 5, 2), ('wrong machine', 18, 3),
+            ('program header too short', 42, 16), ('zero program headers', 44, 0),
+        ):
+            with self.subTest(label=label):
+                bad = bytearray(elf)
+                bad[offset] = value
+                self.assertIs(check(exe, bytes(bad)), False)
+
+    def test_truncated_load_bytes_do_not_match_empty_slices(self):
+        # Even two absent slices must not make a claimed file segment match.
+        elf, exe, _, _, _ = self.build()
+        self.assertIs(check(exe[:-2048], elf), False)
+
+    def test_bad_exe_header_does_not_match(self):
+        elf, exe, _, _, _ = self.build()
+        bad = bytearray(exe)
+        bad[:8] = b'BAD EXE!'
+        self.assertIs(check(bytes(bad), elf), False)
+
+    def test_misaligned_packed_image_never_authorizes_symbols(self):
+        # A missing final zero byte can leave the reconstructed ELF bytes
+        # unchanged, but crt0 copies/clears whole words and would not finish.
+        elf, exe, _, syms, _ = self.build(overlay=b'\x5a' * 2999 + b'\0')
+        table = 0x800 + syms['__bss_start'] - BASE
+        count, end = struct.unpack_from('<II', exe, table + 4)
+        last_length = table + 12 + (count - 1) * 8 + 4
+        for offset, value in ((table + 8, end + 1),
+                              (last_length, struct.unpack_from('<I', exe, last_length)[0] - 1)):
+            with self.subTest(offset=offset):
+                bad = bytearray(exe)
+                struct.pack_into('<I', bad, offset, value)
+                self.assertIs(check(bytes(bad), elf), False)
+
+    def test_invalid_packed_run_layout_raises(self):
+        _, exe, _, syms, _ = self.build()
+        table = 0x800 + syms['__bss_start'] - BASE
+        first = table + 12
+        destination, length = struct.unpack_from('<II', exe, first)
+        for label, offset, value in (
+            ('empty table', table + 4, 0),
+            ('unaligned destination', first, destination + 1),
+            ('empty run', first + 4, 0),
+            ('overlapping runs', first + 8, destination + length - 4),
+            ('source above destination', first, syms['__bss_start']),
+            ('expanded image exceeds RAM', table + 8, BASE + 0x200004),
+        ):
+            with self.subTest(label=label):
+                bad = bytearray(exe)
+                struct.pack_into('<I', bad, offset, value)
+                with self.assertRaises(ValueError):
+                    ps1game.exe_image(bytes(bad), syms)
+
 
 if __name__ == '__main__':
     unittest.main()
