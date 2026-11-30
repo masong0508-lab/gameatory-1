@@ -96,6 +96,9 @@ void fl_poll(void);
 #else
 #define ROM_NPG 2048u
 #endif
+#ifdef B3_IW_BLOCK
+__asm__(".globl ip_guest_iw\n.set ip_guest_iw, 0x801f0000\n");
+#endif
 __asm__(".globl rom_pg\n.set rom_pg, 0x8002a000\n");
 static u32 g_pres, g_gframes;   /* presented pictures, guest (GBA) frames */
 u32 g_flips;                    /* display-start changes (flip_to, the CD error and fatal screens): g_pres counts present() STARTS, so a picture

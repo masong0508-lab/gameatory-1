@@ -310,6 +310,11 @@ u32 interp_step(IS*s){ s->ev=0; ip_stat_steps++; ip_knew=0;
   }
   return u; }
 /* ---------------------------------------------------------------- run loop */
+#ifdef B3_IW_BLOCK
+extern unsigned char ip_guest_iw[];
+#define IW_BLOCK_WORD(pc) (*(const volatile u32*)(ip_guest_iw+((pc)&0x7fffu)))
+#include <guestblock.h>
+#endif
 static u32 interp_run1(IS*s);
 /* A run nested in another one (SWI 5 in interpreted code -> h_vbl and the translated IRQ handler -> a miss into the interpreter) starts with no immediates
    and must not drop or replace the ones of the run it interrupts: the outer run's ip_km/ip_kv are kept across it. */
@@ -322,6 +327,9 @@ u32 interp_run(IS*s){
 static u32 interp_run1(IS*s){
   for(;;){
     u32 pc=s->pc;
+#if defined(B3_IW_BLOCK) && IW_BLOCK_AVAILABLE
+    if(pc-IW_BLOCK_START < IW_BLOCK_END-IW_BLOCK_START && iw_try_block(s)) continue;
+#endif
     if(pc>=0x80000000u){ u32 g=ip_is_host_iw(pc&~1u); if(g) s->pc=g|(pc&1); else return pc&~3u; }     /* leaving to translated code (a host return address) */
     if(interp_step(s)) { ip_stat_undef++; continue; }       /* undefined instruction: counted and skipped */
     u32 ev=s->ev;

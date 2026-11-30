@@ -6,6 +6,12 @@ next to translated Payback. Payback code stays as it was. Nothing here contains 
 generated from the ROM: the build reads guest addresses from the private GBA build of Stunt Fox (its ELF), never ROM bytes.
 The generated files (`sfnat.o`, `sfnat_gen.c`, linker scripts) live only in the build directory.
 
+For the merged stock PS1 build, add `-DB3_IW_BLOCK` to `CFL` to specialize
+a repeated ARM loop in writable IWRAM. Run the normal guest translation first.
+The runtime build reads its private `out/iw.bin` and emits its header in the
+build directory. Every accelerated instruction checks its live opcode before
+execution. An unrecognized image or a changed instruction uses the interpreter.
+
 ## Pieces
 
 | file | what it does |

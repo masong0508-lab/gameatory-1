@@ -57,7 +57,7 @@
     {
       "source": "stage19/interp/interp.c",
       "target": "interp/interp.c",
-      "sha256": "152411e4d1d260c6369f5c7234bd0856fe57326865aa263465af237e1173a0c9"
+      "sha256": "c8c751a041b80fde7aa6a14f6e0ab8ff67c40dadb9bb40c4d9cc905bd369db63"
     },
     {
       "source": "stage19/interp/interp.h",
@@ -147,7 +147,7 @@
     {
       "source": "stage19/ps1rt/build.sh",
       "target": "ps1rt/build.sh",
-      "sha256": "027266656f10861f9bb7771388472abfd5c886572b257856ae9fd4aeef93deeb"
+      "sha256": "1525d73dedf4c1cf55665046929c5cc08fc817fbb65e9e752975ca78c9cd40a1"
     },
     {
       "source": "stage19/ps1rt/clk.h",
@@ -222,7 +222,7 @@
     {
       "source": "stage19/ps1rt/rt.c",
       "target": "ps1rt/rt.c",
-      "sha256": "dbe7e95529c1757e2e80a16e4f3c1411836e6d330caded10d7ab589557987a84"
+      "sha256": "c010c3b9ff10a49eb73db8b55e451d67d7cf5cfae79fc3c3e480e12c80cf2ae1"
     },
     {
       "source": "stage19/rd/doll.c",
@@ -817,7 +817,7 @@
     {
       "source": "merged/README.md",
       "target": "merged/README.md",
-      "sha256": "efaa2511d073e5dcf777b7c73cdedbeb953a9d5ed531d1d32685fb8641bb8155"
+      "sha256": "2390619d76428b6c4e1b83713e3b37c5562f85703857862740b3ac897d6d349a"
     },
     {
       "source": "merged/irmem.py",
@@ -993,6 +993,11 @@
       "source": "stage19/ps1rt/b3_scalar.h",
       "target": "ps1rt/b3_scalar.h",
       "sha256": "5441fefea04371552887252476656675ede1489f6874490b849557eee554b55a"
+    },
+    {
+      "source": "merged/iwblock.py",
+      "target": "merged/iwblock.py",
+      "sha256": "ac40b0596899ce8bb53e81ae573ff4afb672fc568d22260a92f27d53aa1c5b19"
     }
   ],
   "patches": [

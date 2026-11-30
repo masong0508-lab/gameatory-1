@@ -48,6 +48,16 @@ if [ -z "$NO_INTERP" ]; then
 fi
 if [ "$SNAP" = 1 ] && [ ! -f ../out/SNAP.BIN ]; then echo 'Missing input: ../out/SNAP.BIN' >&2; missing=1; fi
 if [ -n "$SNAPFILE" ] && [ ! -f "../out/$SNAPFILE" ]; then echo "Missing input: ../out/$SNAPFILE" >&2; missing=1; fi
+IW_BLOCK=0
+case " $CFL " in
+    *" -DB3_IW_BLOCK "*)
+        IW_BLOCK=1
+        [ -n "${SFNAT:-}" ] && [ -z "$NO_INTERP" ] && [ "${MERGED:-}" = 1 ] || fail 'the IWRAM block needs the merged native interpreter'
+        for file in ../out/iw.bin ../merged/iwblock.py; do
+            if [ ! -f "$file" ]; then echo "Missing input: $file" >&2; missing=1; fi
+        done
+        ;;
+esac
 # speed item M11 (-DEXEPACK in CFL): a packed PSX.EXE, rebuilt by crt0 before main (exepack.py)
 EXEPACK=0; case " $CFL " in *" -DEXEPACK "*) EXEPACK=1 ;; esac
 if [ "$EXEPACK" = 1 ] && [ ! -f exepack.py ]; then echo 'Missing input: exepack.py' >&2; missing=1; fi
@@ -190,7 +200,13 @@ PY
     fi
     if [ -z "$NO_INTERP" ]; then
         case " $CFL " in *" -DB3_IP_CACHE "*) ip_cache=-DB3_IP_CACHE ;; *) ip_cache= ;; esac
-        run "interp-$PASS" "$PS1_CC" $F $ip_cache -Os -I../interp -c ../interp/interp.c -o "$WORK/interp.o"
+        if [ "$IW_BLOCK" = 1 ]; then
+            if [ "$PASS" = 1 ]; then
+                run iw-block python3 ../merged/iwblock.py ../out/iw.bin "$WORK/guestblock.h"
+            fi
+            ip_cache="$ip_cache -DB3_IW_BLOCK"
+        fi
+        run "interp-$PASS" "$PS1_CC" $F $ip_cache -Os -I"$WORK" -I../interp -c ../interp/interp.c -o "$WORK/interp.o"
         run "interp-asm-$PASS" "$PS1_CC" $F -c ../interp/interp_asm.s -o "$WORK/interp_asm.o"
         IPO="$WORK/interp.o $WORK/interp_asm.o"; CFL_IP=-I../interp
     else IPO=; CFL_IP=-DNO_INTERP; fi
