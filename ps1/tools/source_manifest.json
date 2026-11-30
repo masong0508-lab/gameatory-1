@@ -147,7 +147,7 @@
     {
       "source": "stage19/ps1rt/build.sh",
       "target": "ps1rt/build.sh",
-      "sha256": "272dd9fd961d4166b2fdc5722b9e7c6537308feb7498a1b4da2563acf56aaf7f"
+      "sha256": "ff01ac710852eb7342d63b34edede867959a130027587b67d1d3040d3fb2b6ea"
     },
     {
       "source": "stage19/ps1rt/clk.h",
@@ -202,7 +202,7 @@
     {
       "source": "stage19/ps1rt/ppu12.h",
       "target": "ps1rt/ppu12.h",
-      "sha256": "acb3cbceaf087fcf87b706cec5f9282da4a1ccc9bd5cab490b0600b8173c16b5"
+      "sha256": "17520e55039d008d296b3322b0b13dd1d5ebe5d3aff623758b4a59d867648292"
     },
     {
       "source": "stage19/ps1rt/ps1.ld",
@@ -222,7 +222,7 @@
     {
       "source": "stage19/ps1rt/rt.c",
       "target": "ps1rt/rt.c",
-      "sha256": "dd4f4c08200c4db110178a733051d0015f1160050beee5eba45cce5d9b08856d"
+      "sha256": "bf7af1383dc7d29122b4830f29021df739ef0084bc5c8828e3c35686b48c3231"
     },
     {
       "source": "stage19/rd/doll.c",
@@ -827,7 +827,7 @@
     {
       "source": "merged/natbuild.py",
       "target": "merged/natbuild.py",
-      "sha256": "9668d8c08d4236679d17ef93527b653d0800b5d8e1950a06ba002a2bb109875a"
+      "sha256": "3c750f055f664f0fdb8033cc570834b3f0b46d5ff6e5477c6c4d737c2e3726f9"
     },
     {
       "source": "merged/pin.py",
@@ -862,7 +862,7 @@
     {
       "source": "merged/sfport.c",
       "target": "merged/sfport.c",
-      "sha256": "098b4b6a303a63afa381b96c416d479e2f69598afb09821ee0496c122e03c489"
+      "sha256": "10e4191a91058110b077d1dbaab55526b5d7d11fcaa31d45d06be8ba59da8a54"
     },
     {
       "source": "merged/include/gba.h",
@@ -973,6 +973,21 @@
       "source": "merged/sfwall.py",
       "target": "merged/sfwall.py",
       "sha256": "083c7a4e36b11a9afdedd1ec83b471a19c1f25eabf74793bd451a7ee1ceb5030"
+    },
+    {
+      "source": "merged/sfgpu.c",
+      "target": "merged/sfgpu.c",
+      "sha256": "41020ec05f45a4398b8649fe0f844c6a1ec10f536e01153502bb28ddf88c276e"
+    },
+    {
+      "source": "merged/include/sfgpu_api.h",
+      "target": "merged/include/sfgpu_api.h",
+      "sha256": "f097da9d42ed7a9c17b414825f6af8bf5a440610038e3b89b032481bd193152a"
+    },
+    {
+      "source": "merged/sfprojective.h",
+      "target": "merged/sfprojective.h",
+      "sha256": "f2abc6c3558469471334dcef2076a10683384a57e7770fb3f69b701d09e24191"
     }
   ],
   "patches": [
