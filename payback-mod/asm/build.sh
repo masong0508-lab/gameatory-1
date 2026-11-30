@@ -7,10 +7,15 @@ trap 'rm -rf "$T"' EXIT
 # Compile a snapshot, then check that those same sources are still current before
 # replacing the checked-in artifact. An edit during compilation must not produce
 # metadata claiming that older machine code was built from the newer source.
-cp editor.c hook.s link.ld build.sh "$T/"
-clang --target=armv4t-none-eabi -mthumb -mcpu=arm7tdmi -Os -ffreestanding -fno-builtin -fno-stack-protector -nostdlib -c "$T/editor.c" -o "$T/editor.o"
+cp editor.c hook.s link.ld build.sh titlecard.py ../../stuntfox/src/title.c ../../stuntfox/src/gba.h ../../stuntfox/src/rt.s \
+   ../../stuntfox/tools/mklogo.py ../../stuntfox/tools/mkassets.py "$T/"
+python3 "$T/titlecard.py" "$T/card.c"
+for name in editor title card; do
+    clang --target=armv4t-none-eabi -mthumb -mcpu=arm7tdmi -Os -ffreestanding -fno-builtin -fno-stack-protector -nostdlib -c "$T/$name.c" -o "$T/$name.o"
+done
 clang --target=armv4t-none-eabi -c "$T/hook.s" -o "$T/hook.o"
-ld.lld -T "$T/link.ld" "$T/hook.o" "$T/editor.o" -o "$T/editor.elf"
+clang --target=armv4t-none-eabi -c "$T/rt.s" -o "$T/rt.o"
+ld.lld -T "$T/link.ld" "$T/hook.o" "$T/editor.o" "$T/title.o" "$T/rt.o" "$T/card.o" -o "$T/editor.elf"
 llvm-objcopy -O binary "$T/editor.elf" "$T/editor.bin"
 if command -v llvm-nm >/dev/null; then
     llvm-nm "$T/editor.elf" > "$T/symbols"
@@ -34,7 +39,7 @@ code = (temporary / 'editor.bin').read_bytes()
 symbols = {}
 for line in (temporary / 'symbols').read_text().splitlines():
     parts = line.split()
-    if len(parts) == 3 and parts[2] in ('hook', 'cols', 'maps'):
+    if len(parts) == 3 and parts[2] in ('hook', 'sf_studio_film', 'sf_intro_film', 'cols', 'maps'):
         symbols[parts[2]] = int(parts[0], 16)
 metadata = dict(symbols, format_version=1, code_size=len(code),
                 code_sha256=hashlib.sha256(code).hexdigest(),

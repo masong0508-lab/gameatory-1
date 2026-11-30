@@ -40,11 +40,23 @@ def is_driving(e):
     ptr = controlled_entity(e)
     return 0x08354af4 <= e.u32(ptr + 0x1c) < 0x08354ef0
 
-BOOT = ([(300, None), (4, 'A'), (200, None), (4, 'START'), (200, None), (4, 'START'), (160, None),
-         (4, 'A'), (120, None), (4, 'A'), (120, None)] + [(4, 'DOWN'), (12, None)] * 6 +
-        [(4, 'A'), (150, None)] * 3 +                                    # name entry -> game menu
-        [(4, 'DOWN'), (20, None), (4, 'DOWN'), (20, None), (4, 'A'), (200, None),   # single player rampage
-         (4, 'A'), (600, None)] + [(4, 'A'), (60, None)] * 3)           # play, dismiss messages
+def boot_inputs(film_button):
+    return ([(300, None), (4, 'A'), (200, None), (4, 'START'), (200, None), (4, 'START'), (160, None),
+             (4, 'A'), (120, None), (4, film_button), (120, None)] + [(4, 'DOWN'), (12, None)] * 6 +
+            [(4, 'A'), (150, None)] * 3 +                              # name entry -> game menu
+            [(4, 'DOWN'), (20, None), (4, 'DOWN'), (20, None), (4, 'A'), (200, None),
+             (4, 'A'), (600, None)] + [(4, 'A'), (60, None)] * 3)      # free roam, dismiss messages
+
+
+BOOT = boot_inputs('A')  # Original-film schedule for older callers.
+
+
+def boot_free_roam(game):
+    # The static title has already returned to the menu when the stock intro
+    # takes its final skip press. Sending that press selects a profile early.
+    stock_film = game.u32(0x08025534) == 0x03001660
+    for frames, button in boot_inputs('A' if stock_film else None):
+        game.run(frames, [button] if button else [])
 
 LANES = [('A: kicker, whoops, tabletop', stuntpark.LANE_A_START, 760, 79.0),
          ('B: deck climb and drop', stuntpark.LANE_B_START, 720, 46.0)]
@@ -52,8 +64,7 @@ LANES = [('A: kicker, whoops, tabletop', stuntpark.LANE_A_START, 760, 79.0),
 
 def boot_into_car(rom):
     e = Emu('gba', rom)
-    for n, b in BOOT:
-        e.run(n, [b] if b else [])
+    boot_free_roam(e)
     x, y = e.r32(TANK + 4), e.r32(TANK + 8)
     for attempt in range(8):            # L walks to the nearest door; passing traffic can steal it
         for dx, dy in ((1200, 0), (-1200, 0), (0, 1200), (0, -1200))[attempt % 4:attempt % 4 + 1]:
@@ -83,7 +94,8 @@ def position_car(e, start):
         e.write32(car + 8, int(sy * 2048))
         e.write16(car + 0x0c, GROUND_Z)
         e.write16(car + 0x12, ang)
-        for off in (0x40, 0x42, 0x44):
+        # Payback reconstructs XY velocity from its longitudinal speed on the next tick.
+        for off in (0x40, 0x42, 0x44, 0xba):
             e.write16(car + off, 0)
         e.run(10)
     return car

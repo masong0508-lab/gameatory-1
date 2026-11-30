@@ -232,7 +232,13 @@ int ray_surface(V3 p, V3 up, s32 max, Hit *h)
             if (t < best) {
                 best = t;
                 h->n = n;
-                h->kind = !ds && ramp_grip && n.y < 16000 ? SURF_RAMP : SURF_GROUND;
+                h->kind = SURF_GROUND;
+                if (ramp_grip) {
+                    if (ds > 1)
+                        h->kind = SURF_BRIDGE_RAMP;
+                    else if (!ds && n.y < 16000)
+                        h->kind = SURF_RAMP;
+                }
                 found = 1;
             }
         }

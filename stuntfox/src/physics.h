@@ -36,7 +36,7 @@ int body_collide(Body *b, V3 r, s32 bounce, s32 friction, s32 *impact);
 /* 0 at street level .. 16384 in space */
 s32 space_factor(s32 y_units);
 
-enum { SURF_NONE, SURF_GROUND, SURF_LOOP, SURF_DECK, SURF_ROCK, SURF_RAMP };
+enum { SURF_NONE, SURF_GROUND, SURF_LOOP, SURF_DECK, SURF_ROCK, SURF_RAMP, SURF_BRIDGE_RAMP };
 
 typedef struct {
     s32 dist;                      /* fine units */

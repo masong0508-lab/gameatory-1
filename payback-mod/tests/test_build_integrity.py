@@ -16,7 +16,8 @@ from paybackmod.stuntpark import build_mode_columns
 
 def artifact(code=b'\x00\xb5\x00\xbd'):
     cols = (RUNTIME_BASE + len(code) + 3) & ~3
-    metadata = dict(format_version=1, hook=RUNTIME_BASE, cols=cols, maps=cols + 85 * 4,
+    metadata = dict(format_version=1, hook=RUNTIME_BASE, sf_studio_film=RUNTIME_BASE,
+                    sf_intro_film=RUNTIME_BASE + 2, cols=cols, maps=cols + 85 * 4,
                     code_size=len(code), code_sha256=hashlib.sha256(code).hexdigest(),
                     source_sha256={name: hashlib.sha256(name.encode()).hexdigest()
                                    for name in RUNTIME_SOURCES})
@@ -32,6 +33,8 @@ def rom_fixture():
     rom.free = 0x9e0000
     rom.runtime_metadata = None
     struct.pack_into('<HH', rom.d, rom.HOOK_CALL - 0x08000000, 0xf064, 0xfade)
+    struct.pack_into('<II', rom.d, 0x236bc, 0x086f7cd8, 0x03001660)
+    struct.pack_into('<II', rom.d, 0x25530, 0x08700ccc, 0x03001660)
     return rom
 
 
@@ -39,7 +42,7 @@ class RuntimeProvenanceTest(unittest.TestCase):
     def test_source_change_requires_recompile(self):
         code, metadata = artifact()
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory) / 'payback-mod'
             for name in RUNTIME_SOURCES:
                 path = root / name
                 path.parent.mkdir(parents=True, exist_ok=True)
@@ -65,6 +68,7 @@ class RuntimeProvenanceTest(unittest.TestCase):
     def test_invalid_symbols_cannot_move_code_or_tables(self):
         code, metadata = artifact()
         cases = [('hook', RUNTIME_BASE - 2), ('hook', RUNTIME_BASE + len(code)),
+                 ('sf_studio_film', RUNTIME_BASE - 2), ('sf_intro_film', RUNTIME_BASE + len(code)),
                  ('hook', '0x081b0000'), ('cols', RUNTIME_BASE),
                  ('cols', metadata['cols'] + 4), ('maps', metadata['maps'] - 4),
                  ('maps', RUNTIME_LIMIT)]
@@ -81,6 +85,20 @@ class RuntimeProvenanceTest(unittest.TestCase):
 
 
 class RuntimeInjectionTest(unittest.TestCase):
+    def test_boot_and_replay_use_the_static_title_callbacks(self):
+        rom = rom_fixture()
+        rom.add_build_mode(*artifact(), *build_mode_columns())
+        self.assertEqual(struct.unpack_from('<II', rom.d, 0x236bc), (0x086f7cd8, RUNTIME_BASE | 1))
+        self.assertEqual(struct.unpack_from('<II', rom.d, 0x25530), (0x08700ccc, (RUNTIME_BASE + 2) | 1))
+
+    def test_unexpected_film_player_rejected_before_injection(self):
+        rom = rom_fixture()
+        struct.pack_into('<I', rom.d, 0x25534, 0)
+        before = bytes(rom.d)
+        with self.assertRaisesRegex(ValueError, 'film'):
+            rom.add_build_mode(*artifact(), *build_mode_columns())
+        self.assertEqual(bytes(rom.d), before)
+
     def test_wrong_original_call_rejected_before_rom_is_modified(self):
         rom = rom_fixture()
         # Still a well-formed Thumb BL, but targets a different routine.

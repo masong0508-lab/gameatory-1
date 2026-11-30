@@ -43,7 +43,7 @@ def main():
     ap.add_argument('rom')
     ap.add_argument('--symbols', required=True, help='editor.json belonging to this ROM')
     ap.add_argument('--out', required=True, help='private report/screenshot directory')
-    ap.add_argument('--baseline', action='store_true', help='skip newly added retry control')
+    ap.add_argument('--baseline', action='store_true', help='compare an older build before the loop input and steady cursor fixes')
     a = ap.parse_args()
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -121,11 +121,22 @@ def main():
     car = position_car(e, (60.5, 30.5, 1440))
     tx, ty = 62, 30
     target = grid + 4*(tx*128+ty)
-    blink_seen = False
+    marker_seen = False
     for _ in range(24):
         e.run(1, ['SELECT'])
-        blink_seen |= e.u32(target) in columns[83:85]
-    check('build_cursor_visible', blink_seen and e.r32(0x0203ffdc) == tx*128+ty+1)
+        marker_seen |= e.u32(target) in columns[83:85]
+    check('build_cursor_visible', marker_seen and e.r32(0x0203ffdc) == tx*128+ty+1)
+    if not a.baseline:
+        palette = e.read(0x05000000, 512)  # mode-4 background palette
+        palette_changes = other_tiles = 0
+        for _ in range(120):
+            e.run(1, ['SELECT'])
+            other_tiles += e.u32(target) != columns[83]
+            current_palette = e.read(0x05000000, 512)
+            palette_changes += current_palette != palette
+            palette = current_palette
+        check('steady_builder_cursor', other_tiles == 0 and palette_changes == 0,
+              video_frames=120, frames_without_marker=other_tiles, palette_changes=palette_changes)
 
     def build_key(key):
         e.run(8, ['SELECT', key])

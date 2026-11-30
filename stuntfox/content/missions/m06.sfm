@@ -1,6 +1,6 @@
 
 act sf "SANDFALL" map=6 act=1 giver=rook par=auto pay=300 score=50 fail=death start=a1.s mode=space,fly
-  brief "SANDFALL" "THE PIRATES TRAIN IN THE SAND.\nBRING WATER AND A BIG GUN."
+  brief "SANDFALL" "PIRATES TRAIN IN THE SAND.\nTAKE THE NORTH CAUSEWAY TO STAR COAST."
   rings a1.1..a1.4 "DIVE THROUGH RINGS"
   land a1.pad "LAND ON THE SAND"
   finish
@@ -26,7 +26,7 @@ act dd "DESERT DEATHMATCH" map=6 act=4 giver=dusty par=auto pay=450 score=60 fai
   finish
 
 act oa "OASIS" map=6 act=5 giver=quill par=auto pay=500 score=70 fail=death start=a5.gate mode=fly
-  brief "OASIS" "THE ONLY WATER FOR TEN MILES. KEEP\nTHE PIRATES AWAY FROM THE WELL."
+  brief "OASIS" "THE WELL FEEDS THE WHOLE COAST.\nKEEP THE PIRATES AWAY FROM IT."
   foes a5.foes n=3 kind=raider "FIRST RAIDERS"
   defend a5.well hp=30 secs=30 "GUARD THE WELL"
   foes a5.foes n=3 kind=raider "MORE RAIDERS"

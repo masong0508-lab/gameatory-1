@@ -194,10 +194,12 @@ void car_update(Car *c, u16 keys)
     if (c->slide && su > 12 && c->wheels)
         b->alpha.y += ((c->steer >> 6) * c->slide) >> 5;
 
-    b->acc.y -= (G_ACC * car_grav_k >> 2) * (ONE - air) >> 14;
+    s32 gravity = (G_ACC * car_grav_k >> 2) * (ONE - air) >> 14;
+    b->acc.y -= gravity;
 
     u16 sz[3];
     car_scale(sz);
+    V3 uphill = v3(0, 0, 0);
     c->wheels = 0;
     c->on_loop = 0;
     for (int i = 0; i < 4; i++) {
@@ -256,6 +258,14 @@ void car_update(Car *c, u16 keys)
         /* (on a ramp ramp_follow bears the car: only the tyres' grip along it) */
         V3 f = vadd(h.kind == SURF_RAMP ? v3(0, 0, 0) : vscale(h.n, N), vadd(vscale(wl, flat), vscale(wf, flon)));
         body_force(b, rc, f);
+        if (h.kind == SURF_BRIDGE_RAMP && throttle && N > 0 && wf.y > 0)
+            uphill = vadd(uphill, vscale(wf, (gravity * wf.y) >> 14));
+    }
+    /* Share the uphill correction among the tyres touching the road. A long vehicle can
+       have just one loaded tyre on the slope while its rear hull rests on the bank. */
+    if (uphill.y) {
+        static const s16 share[5] = {0, ONE, ONE / 2, ONE / 3, ONE / 4};
+        b->acc = vadd(b->acc, vscale(uphill, share[c->wheels]));
     }
 
     /* A loop's track is a helix: it drifts sideways by its width over one turn so the exit
