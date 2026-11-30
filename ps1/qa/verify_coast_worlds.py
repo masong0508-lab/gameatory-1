@@ -17,6 +17,33 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def verify_guest_elf(rom, elf):
+    """The ARM linker assigns ROM load addresses to code in ROM and copied RAM sections."""
+    image = elf.read_bytes()
+    if image[:6] != b"\x7fELF\x01\x01" or struct.unpack_from("<H", image, 18)[0] != 40:
+        raise ValueError("Expected a little-endian ELF32 ARM guest")
+    phoff, = struct.unpack_from("<I", image, 28)
+    stride, count = struct.unpack_from("<HH", image, 42)
+    if stride < 32 or phoff + stride * count > len(image):
+        raise ValueError("Invalid ELF program headers")
+    covered = 0
+    segments = 0
+    for i in range(count):
+        kind, offset, _, address, size = struct.unpack_from("<5I", image, phoff + i * stride)
+        if kind != 1 or not size or address < ROM_BASE:
+            continue
+        start = address - ROM_BASE
+        if offset + size > len(image) or start + size > len(rom):
+            raise ValueError(f"Load segment at {address:#010x} exceeds the guest image")
+        if rom[start:start + size] != image[offset:offset + size]:
+            raise ValueError(f"Guest ROM differs from ARM ELF at load address {address:#010x}")
+        covered += size
+        segments += 1
+    if not segments:
+        raise ValueError("Guest ELF has no ROM-backed load segments")
+    return {"segments": segments, "verified_bytes": covered}
+
+
 def world_offsets(rom, elf):
     symbols = subprocess.check_output(["llvm-nm", "-n", str(elf)], text=True).splitlines()
     table = next(int(row.split()[0], 16) for row in symbols if row.endswith(" world_table")) - ROM_BASE
@@ -131,6 +158,7 @@ def main():
     from paybackmod import mapcodec, rom as rom_module
 
     rom, pack = args.rom.read_bytes(), args.pack.read_bytes()
+    executable = verify_guest_elf(rom, args.elf)
     offsets = world_offsets(rom, args.elf)
     if args.reference_rom:
         reference = args.reference_rom.read_bytes()
@@ -173,6 +201,7 @@ def main():
         "maps": maps,
         "SF3M_sha256": digest(pack),
         "merged_sha256": digest(rom),
+        "linked_guest_executable": executable,
     }
     args.output.write_text(json.dumps(report, indent=2) + "\n")
     print(f"Verified {len(maps)} native and linked worlds and {len(maps) * COUNT} compact cells.")
