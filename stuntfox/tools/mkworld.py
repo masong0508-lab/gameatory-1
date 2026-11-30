@@ -923,9 +923,8 @@ def park_trees(cells):
 # the game finds the tiles through Payback's own table at run time.
 TILE_BANK = 0x0ce0bc
 TILE_IDS = 0x318
-# Payback's water: tile id 0x311 is not a picture in the bank (its renderer skips it there and
-# draws its own water image instead), so water cells get an id of their own, one no map uses,
-# which merge.c points at that image (see TEX_WATER in src/tex.h)
+# Water cells use the reserved material 0x317. The span renderer samples Payback's
+# screen-space reflection with the wave displacements stored in the native tile 0x311.
 WATER_TILE = 0x311
 TEX_WATER = 0x317
 
