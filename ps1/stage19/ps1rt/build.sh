@@ -189,13 +189,14 @@ PY
         PZI="-I$WORK"
     fi
     if [ -z "$NO_INTERP" ]; then
-        run "interp-$PASS" "$PS1_CC" $F -Os -I../interp -c ../interp/interp.c -o "$WORK/interp.o"
+        case " $CFL " in *" -DB3_IP_CACHE "*) ip_cache=-DB3_IP_CACHE ;; *) ip_cache= ;; esac
+        run "interp-$PASS" "$PS1_CC" $F $ip_cache -Os -I../interp -c ../interp/interp.c -o "$WORK/interp.o"
         run "interp-asm-$PASS" "$PS1_CC" $F -c ../interp/interp_asm.s -o "$WORK/interp_asm.o"
         IPO="$WORK/interp.o $WORK/interp_asm.o"; CFL_IP=-I../interp
     else IPO=; CFL_IP=-DNO_INTERP; fi
     set --
     if [ -n "${B3CACHE_DIR:-}" ]; then set -- -DB3_CACHE "-I$B3CACHE_DIR"; fi
-    run "runtime-$PASS" "$PS1_CC" $F $CFL $CFL_IP $PZI ${SFNAT:+-I$SFNAT} ${RTOPT:--Os} "$@" -c rt.c -o "$WORK/rt.o"
+    run "runtime-$PASS" "$PS1_CC" $F $CFL $CFL_IP $PZI ${SFNAT:+-I$SFNAT} ${SFNAT:+-DSF3_STUB_LINKED} ${RTOPT:--Os} "$@" -c rt.c -o "$WORK/rt.o"
     if [ "$EXEPACK" = 1 ]; then ASF=-Wa,-defsym,EXEPACK=1; else ASF=; fi
     run "startup-$PASS" "$PS1_CC" $F $ASF -c crt0.s -o "$WORK/crt0.o"
     run "symbols-$PASS" "$PS1_CC" $F -c "$WORK/syms.c" -o "$WORK/syms.o"

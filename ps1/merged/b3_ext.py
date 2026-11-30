@@ -12,16 +12,22 @@ PAGE = 4096
 ROM_BYTES = 16 * 1024 * 1024
 MAX_PAGES = 52
 
+def available_pages(nat_lo, cold_host):
+    if nat_lo < cold_host or (nat_lo-cold_host) % 16384:
+        raise ValueError("native start must be a cold-group boundary")
+    # Preserve the boot image and cold group 27 (B2 translated cell fix).
+    limit = max(0x800a8100, cold_host + 28*16384)
+    return max(0, (nat_lo - limit) // (4*PAGE)) * 4
+
 def plan(nat_lo, cold_host, pages):
     if not isinstance(pages, int) or not 0 <= pages <= MAX_PAGES or pages % 4:
         raise ValueError("SFNAT_EXT_PAGES must be 0 or a multiple of 4 through 52")
-    if nat_lo < cold_host or (nat_lo-cold_host) % 16384:
-        raise ValueError("native start must be a cold-group boundary")
-    lo = nat_lo - pages*PAGE
-    # Preserve the boot image and cold group 27 (B2 translated cell fix).
-    if pages and lo < max(0x800a8100, cold_host+28*16384):
+    if pages > available_pages(nat_lo, cold_host):
         raise ValueError("expanded cache would reclaim boot or cell-fix code; reduce SFNAT_EXT_PAGES")
-    return lo
+    return nat_lo - pages*PAGE
+
+def stock_pages(nat_lo, cold_host):
+    return min(44, available_pages(nat_lo, cold_host))
 
 def parse_seeds(text, pages):
     ids = []

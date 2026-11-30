@@ -17,4 +17,13 @@ case "$ROM" in /*) ;; *) ROM="$PWD/$ROM" ;; esac
 [ "$(stat -c %s "$ROM")" = 16777216 ] || { echo "build_msb.sh: the merged ROM must be 16 MiB (--no-remixes)" >&2; exit 2; }
 cd "$(dirname "$0")/.."
 export ROM MERGED=1 ROMPAGES=4096 PZLIST=t/pause_pages_msb.txt PRUNE_DROP=3      # PRUNE_DROP: mkps1.py writes STUBTAB without id 3, as the translation was made
-NPAGES=61 RPG=${RPG:-t/resident_msb.txt} bash tools12/build.sh "${1:?give an output name}" "-DMERGED ${2:-}"
+flags=" -DMERGED ${2:-} "
+# The native CPU renderer leaves its texture atlas available for ROM backing.
+# Keep historical hardware experiments selectable for exact A/B comparisons.
+if [ "${B3_STOCK:-1}" = 1 ] && [[ $flags == *" -DMERGED_NATIVE "* && $flags == *" -DB3_SPU_CDDA_ONLY "* && $flags == *" -DB3_SPU_CACHE "* && $flags != *" -DB3_GPU_FRAME "* ]]; then
+    flags+=" -DB3_VRAM_CACHE -DB3_VRAM_FIRST -DB3_NATIVE_VBLANK -DB3_IP_CACHE"
+    if [ -n "${SFNAT:-}" ] && grep -Eq '^#define SF_NAT_SCALAR_SETS [1-9][0-9]*u$' "$SFNAT/sfnat_place.h"; then
+        flags+=" -DB3_SCALAR_LINES"
+    fi
+fi
+NPAGES=61 RPG=${RPG:-t/resident_msb.txt} bash tools12/build.sh "${1:?give an output name}" "$flags"

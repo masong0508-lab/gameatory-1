@@ -6,6 +6,23 @@
 #ifndef B3_SPU_CACHE_H
 #define B3_SPU_CACHE_H
 #define B3_SPU_N 96u
+#ifdef B3_VRAM_CACHE
+#define B3_VRAM_N 112u
+#define B3_BACK_N (B3_SPU_N + B3_VRAM_N)
+/* sf3stub leaves seven 128x256 world atlas pages unused. Each 128x16
+ * strip holds exactly one 4 KiB page. PPU atlas starts at (576,256). */
+static u32 b3_vram_xy(u32 slot){
+  u32 page=slot/16u;
+  u32 x=320u+128u*(page%5u);
+  u32 y=256u*(page/5u)+16u*(slot%16u);
+  return (y<<16)|x;
+}
+static int b3_vram_transfer(u32 slot,u8 *p,int write);
+/* b3_spu_hits/writes remain the aggregate successful backing operations. */
+volatile u32 b3_vram_reads,b3_vram_writes;
+#else
+#define B3_BACK_N B3_SPU_N
+#endif
 #define B3_SPU_U16(a) (*(volatile u16*)(a))
 #define B3_SPU_U32(a) (*(volatile u32*)(a))
 #define B3_SPU_CTRL B3_SPU_U16(0x1f801daau)
@@ -17,8 +34,8 @@
 #define B3_SPU_DPCR B3_SPU_U32(0x1f8010f0u)
 #define B3_SPU_DICR B3_SPU_U32(0x1f8010f4u)
 #define B3_SPU_DEV4 B3_SPU_U32(0x1f801014u)
-static u16 b3_spu_owner[B3_SPU_N];
-static u32 b3_spu_hash[B3_SPU_N];
+static u16 b3_spu_owner[B3_BACK_N];
+static u32 b3_spu_hash[B3_BACK_N];
 static u32 b3_spu_hand;
 u32 b3_spu_hits,b3_spu_writes,b3_spu_errors,b3_spu_disabled;
 
@@ -32,7 +49,17 @@ static int b3_spu_wait(u32 mask,u32 value){
   return 0;
 }
 static __attribute__((noinline)) int b3_spu_copy(u32 slot,u8 *p,int write){
-  if(b3_spu_disabled || slot>=B3_SPU_N || ((u32)p&3)) return 0;
+  if(b3_spu_disabled || slot>=B3_BACK_N || ((u32)p&3)) return 0;
+#ifdef B3_VRAM_CACHE
+/* Empty slots are filled in ascending order. Keep a single L2 owner for
+   * each page across both devices, whatever the preferred storage order. */
+#ifdef B3_VRAM_FIRST
+  if(slot<B3_VRAM_N) return b3_vram_transfer(slot,p,write);
+  slot-=B3_VRAM_N;
+#else
+  if(slot>=B3_SPU_N) return b3_vram_transfer(slot-B3_SPU_N,p,write);
+#endif
+#endif
   u16 orig=B3_SPU_CTRL;
   u32 dp=B3_SPU_DPCR,dev=B3_SPU_DEV4;
   /* Do not take over an active transfer. Disable rather than fighting it. */
@@ -65,11 +92,11 @@ done:
  * any backing entry for a newly resident page is expendable. */
 static void b3_spu_forget(u32 pg){
   if(b3_spu_disabled) return;
-  for(u32 i=0;i<B3_SPU_N;i++) if(b3_spu_owner[i]==pg+1){b3_spu_owner[i]=0;return;}
+  for(u32 i=0;i<B3_BACK_N;i++) if(b3_spu_owner[i]==pg+1){b3_spu_owner[i]=0;return;}
 }
 static int b3_spu_restore(u32 pg,u8 *d){
   if(b3_spu_disabled) return 0;
-  for(u32 i=0;i<B3_SPU_N;i++) if(b3_spu_owner[i]==pg+1){
+  for(u32 i=0;i<B3_BACK_N;i++) if(b3_spu_owner[i]==pg+1){
     if(!b3_spu_copy(i,d,0)) return 0;
     if(b3_spu_page_hash(d)!=b3_spu_hash[i]){b3_spu_errors++;b3_spu_disabled=1;return 0;}
     b3_spu_owner[i]=0; b3_spu_hits++; return 1;
@@ -79,22 +106,28 @@ static int b3_spu_restore(u32 pg,u8 *d){
 /* Prefer empty slots, avoid duplicating an existing entry, and never
  * overwrite the page about to be restored when storing its L1 victim. */
 static u32 b3_spu_pick(u32 pg,u32 wanted){
-  if(pg==wanted) return B3_SPU_N;
-  u32 i=B3_SPU_N;
-  for(u32 j=0;j<B3_SPU_N;j++){
-    if(b3_spu_owner[j]==pg+1) return B3_SPU_N;
-    if(!b3_spu_owner[j]) i=j;
+  if(pg==wanted) return B3_BACK_N;
+  u32 i=B3_BACK_N;
+  for(u32 j=0;j<B3_BACK_N;j++){
+    if(b3_spu_owner[j]==pg+1) return B3_BACK_N;
+    if(!b3_spu_owner[j] && i==B3_BACK_N) i=j;
   }
-  if(i==B3_SPU_N) for(u32 j=0;j<B3_SPU_N;j++){
-    u32 k=b3_spu_hand; b3_spu_hand=k+1<B3_SPU_N?k+1:0;
-    if(b3_spu_owner[k]!=wanted+1){i=k;break;}
+  /* Fill in the same direction as replacement. If a restore freed the
+   * slot at the hand, pass it now so it gets a turn before eviction. */
+  if(i!=B3_BACK_N){
+    if(i==b3_spu_hand) b3_spu_hand=i+1<B3_BACK_N?i+1:0;
+    return i;
   }
-  return i;
+  for(u32 j=0;j<B3_BACK_N;j++){
+    u32 k=b3_spu_hand; b3_spu_hand=k+1<B3_BACK_N?k+1:0;
+    if(b3_spu_owner[k]!=wanted+1) return k;
+  }
+  return B3_BACK_N;
 }
 static void b3_spu_store(u32 pg,u8 *d,u32 wanted){
   if(b3_spu_disabled) return;
   u32 i=b3_spu_pick(pg,wanted);
-  if(i==B3_SPU_N) return;
+  if(i==B3_BACK_N) return;
   b3_spu_owner[i]=0;
   if(b3_spu_copy(i,d,1)){
     b3_spu_hash[i]=b3_spu_page_hash(d); b3_spu_owner[i]=pg+1; b3_spu_writes++;

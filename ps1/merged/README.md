@@ -274,7 +274,9 @@ ROM bytes or private logs committed.
 
 ## B3 playable cache experiment: extra cold-arena frames
 
-Opt in at placement with `SFNAT_EXT_PAGES=48` (multiple of four,
+Use `SFNAT_EXT_PAGES=auto` for the stock profile. The placer measures
+the linked native inputs and reserves as many whole groups of four pages
+as fit, up to 44. Opt in to a fixed size with `SFNAT_EXT_PAGES=48` (multiple of four,
 maximum 52, rejected if it would cross the actual boot image or cold
 group 27). This trades translated cold functions for extra 4 KiB ROM
 cache frames; it is mutually exclusive with the future GPU scene slot.

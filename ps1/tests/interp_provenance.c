@@ -20,6 +20,10 @@ typedef struct {
 
 static Program programs[2];
 static unsigned swi_count;
+#ifdef B3_IP_CACHE
+const unsigned char *rom_pg[4096];
+static unsigned opcode_fallbacks, lookups, hle_checks;
+#endif
 
 static void expect(const char *what, u32 actual, u32 expected)
 {
@@ -31,6 +35,9 @@ static void expect(const char *what, u32 actual, u32 expected)
 
 u32 ip_rd(u32 addr, u32 width)
 {
+#ifdef B3_IP_CACHE
+    opcode_fallbacks++;
+#endif
     for (size_t i = 0; i < sizeof programs / sizeof programs[0]; ++i) {
         const Program *program = &programs[i];
         if (width == program->width && addr >= program->start) {
@@ -61,9 +68,21 @@ u32 ip_map(u32 value)
 }
 
 u32 ip_res_push(u32 sp, u32 lr) { (void)sp; return lr; }
-u32 ip_lookup(u32 target) { (void)target; return 0; }
+u32 ip_lookup(u32 target) {
+    (void)target;
+#ifdef B3_IP_CACHE
+    lookups++;
+#endif
+    return 0;
+}
 u32 ip_is_host_iw(u32 addr) { (void)addr; return 0; }
-u32 ip_hle(IS *state, u32 target) { (void)state; (void)target; return 0; }
+u32 ip_hle(IS *state, u32 target) {
+    (void)state; (void)target;
+#ifdef B3_IP_CACHE
+    hle_checks++;
+#endif
+    return 0;
+}
 
 static void test_all_masks(void)
 {
@@ -205,6 +224,37 @@ static void test_nested_run(void)
     expect("unrelated outer register still folds", state.r[5], 0x801b0000u);
 }
 
+#ifdef B3_IP_CACHE
+static void test_rom_dispatch(void)
+{
+    /* MOVS r0,#5; SUBS r0,#1; BNE loop; BX lr. */
+    static const unsigned short rom[] = {0x2005, 0x3801, 0xd1fd, 0x4770};
+    static const u32 fallback[] = {0x2005, 0x3801, 0xd1fd, 0x4770};
+    IS s = {.pc = OUTER_PC | 1, .r = {[14] = HOST_RETURN}};
+    rom_pg[0] = (const unsigned char *)rom;
+    expect("resident ROM return", interp_run(&s), HOST_RETURN);
+    expect("ROM loop completion", s.r[0], 0);
+    expect("direct instruction fetches", opcode_fallbacks, 0);
+    expect("one ROM lookup across four branches", lookups, 1);
+    expect("one HLE check across four branches", hle_checks, 1);
+
+    /* Once the page leaves RAM the old host pointer must no longer be read. */
+    rom_pg[0] = 0;
+    programs[0] = (Program){OUTER_PC, 2, fallback, 4};
+    s.pc = OUTER_PC | 1;
+    expect("evicted ROM return", interp_run(&s), HOST_RETURN);
+    expect("evicted instructions take the ordinary read path", opcode_fallbacks, 12);
+    expect("ROM dispatch decision survived eviction", lookups, 1);
+
+    /* A RAM branch can later name a different overlay. Check every iteration. */
+    programs[0].start = 0x03000000u;
+    s.pc = programs[0].start | 1;
+    expect("mutable RAM return", interp_run(&s), HOST_RETURN);
+    expect("RAM lookups", lookups, 5);
+    expect("RAM HLE checks", hle_checks, 5);
+}
+#endif
+
 int main(int argc, char **argv)
 {
     if (argc != 2)
@@ -215,6 +265,10 @@ int main(int argc, char **argv)
         test_guest_writes();
     else if (strcmp(argv[1], "nested") == 0)
         test_nested_run();
+#ifdef B3_IP_CACHE
+    else if (strcmp(argv[1], "dispatch") == 0)
+        test_rom_dispatch();
+#endif
     else
         return 2;
     return 0;
