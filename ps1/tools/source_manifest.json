@@ -697,7 +697,7 @@
     {
       "source": "stage7/integration/tools7/dumpworld.py",
       "target": "tools7/dumpworld.py",
-      "sha256": "85ecdcdfeb43d7068da4d11a5637fe5a63bed6daf506ca35498ee9d1dba4d16d"
+      "sha256": "209c14210e85e0ab5e00b4e9a4112d4bb567624332a1e8424f1a92a610636956"
     },
     {
       "source": "stage7/integration/tools7/explore.py",

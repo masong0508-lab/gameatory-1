@@ -354,8 +354,9 @@ def build_merge(payback, out, bps_out=None, remixes=True, amiga=None, street_jun
     mksolo.offer_every_map(rom.d)             # every map in single-player rampage ...
     phones = mksolo.add_phones(rom)           # ... with phones (so missions and a target) on each
     loops = s2build.pre_world(rom, orig)      # (stage 2: an arena regrids its map and stamps its loops)
-    if amiga:                                 # the player's Amiga Payback: what its maps say of water and bridges
-        mkworld.AMIGA = {g: amiga_classify.classify(amiga, g) for g in range(4)}
+    # Select the reference for this build even if an earlier build supplied Amiga maps.
+    mkworld.AMIGA = {g: amiga_classify.classify(amiga, g) for g in range(4)} if amiga else None
+    if amiga:
         for lv, sp in stunt_spots.add(rom).items():   # (tools/stunt_spots.py: kickers on open plazas)
             print('stunt spots, level %d: %s' % (lv, ', '.join('(%d,%d)' % s[:2] for s in sp) or 'none'))
     mkmusic.drop_song(rom.d, bl_target)       # one song less (tools/mkmusic.py)

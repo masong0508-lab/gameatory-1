@@ -706,10 +706,9 @@ def main():
     ap.add_argument('--unpainted', action='store_true', help="Payback's own grid, without mksolo's phones")
     ap.add_argument('--amiga', metavar='DIR', help="the world as build.py --amiga DIR builds it")
     a = ap.parse_args()
-    if a.amiga:
-        import mkworld
-        import amiga_classify
-        mkworld.AMIGA = {g: amiga_classify.classify(a.amiga, g) for g in range(4)}
+    import mkworld
+    import amiga_classify
+    mkworld.AMIGA = {g: amiga_classify.classify(a.amiga, g) for g in range(4)} if a.amiga else None
     rom_bytes = open(a.rom, 'rb').read()
     rom = payback_rom(rom_bytes, not a.unpainted)
     if a.amiga and not a.unpainted:

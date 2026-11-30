@@ -98,8 +98,8 @@ def build_blob(payback, amiga, level, repo):
     mksolo.offer_every_map(rom.d)
     mksolo.add_phones(rom)
     loops = s2build.pre_world(rom, orig)
+    mkworld.AMIGA = {g: amiga_classify.classify(amiga, g) for g in range(4)} if amiga else None
     if amiga:
-        mkworld.AMIGA = {g: amiga_classify.classify(amiga, g) for g in range(4)}
         stunt_spots.add(rom)
     data, stats = mkworld.build(orig, merge=True, level=level, rom=rom, loops=loops)
     return data, stats, bytes(rom.d)
