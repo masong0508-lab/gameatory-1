@@ -182,6 +182,7 @@ MERGE_PACE = (
     (0x08024736, 0x4656, 0x468a),  # mov r10,r1: final elapsed
     (0x0802473a, 0x2e04, 0x4650),  # mov r0,r10
     (0x0802473c, 0xdb00, 0xe001),  # jump to original 19-tick clamp
+    (0x08024744, 0xdd00, 0xd900),  # unsigned <=: a backwards divided timer must also be bounded
     (0x0802474e, 0x3202, 0x1952),  # adds r2,r2,r5 before dividing by four
 )
 # Payback's effect records (sparks, debris, the puff of a pick-up: 0x02015bc4, slot n of the four kinds at 0x90 * n + 0x24 * kind)

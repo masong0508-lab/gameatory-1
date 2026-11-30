@@ -9,7 +9,7 @@ import unittest
 
 try:
     from unicorn import Uc, UC_ARCH_ARM, UC_HOOK_CODE, UC_MODE_THUMB
-    from unicorn.arm_const import UC_ARM_REG_PC, UC_ARM_REG_R0, UC_ARM_REG_SP
+    from unicorn.arm_const import UC_ARM_REG_PC, UC_ARM_REG_R0, UC_ARM_REG_SP, UC_ARM_REG_LR
 except ImportError:
     Uc = None
 
@@ -22,7 +22,8 @@ from build import MERGE_GUARDS, MERGE_PACE
 class FramePacingTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        image = bytearray(Path(ROM).read_bytes()[0x24000:0x25000])
+        cls.rom = Path(ROM).read_bytes()
+        image = bytearray(cls.rom[0x24000:0x25000])
         for address, old, new in MERGE_PACE:
             offset = address - 0x08024000
             assert struct.unpack_from('<H', image, offset)[0] == old
@@ -94,6 +95,35 @@ class FramePacingTest(unittest.TestCase):
                 dt = min(duration, 19)
                 self.assertEqual(self.frame(start, [start+duration, start+duration]),
                                  (dt, dt, ((start & 3) + dt) // 4, ((start & 3) + duration) // 4))
+
+    def divided_time(self, raw):
+        # Execute the original cartridge's timer reader and signed divider
+        # rather than inventing a 32-bit rollover of its divided result.
+        m = Uc(UC_ARCH_ARM, UC_MODE_THUMB)
+        m.mem_map(0x08000000, 0x800000)
+        m.mem_write(0x08000000, self.rom)
+        m.mem_map(0x03000000, 0x8000)
+        m.mem_map(0x04000000, 0x1000)
+        m.mem_write(0x04000108, struct.pack('<H', raw & 0xffff))
+        m.mem_write(0x0400010c, struct.pack('<H', raw >> 16))
+        m.reg_write(UC_ARM_REG_SP, 0x03007000)
+        m.reg_write(UC_ARM_REG_LR, 0x08000101)
+        m.emu_start(0x08077c85, 0x08000100, count=10000)
+        self.assertEqual(m.reg_read(UC_ARM_REG_PC), 0x08000100)
+        return m.reg_read(UC_ARM_REG_R0)
+
+    def test_backward_divided_clock_never_becomes_negative_actor_step(self):
+        # The native signed divider jumps at the sign bit of the raw timer.
+        # Its previous signed <=19 comparison accepted a negative step;
+        # this corrupted the level clock and could look like a level reset.
+        before = self.divided_time(0x7fffff00)
+        after = self.divided_time(0x80000100)
+        self.assertLess(before, 0x80000000)
+        self.assertGreaterEqual(after, 0x80000000)
+        for start, end in ((before, after), (10000, 0), (100, 99)):
+            with self.subTest(start=start, end=end):
+                dt = ((start & 3) + 19) // 4
+                self.assertEqual(self.frame(start, [end, end]), (19, 19, dt, dt))
 
     def test_first_level_tick_discards_previous_level_delay(self):
         self.assertEqual(self.frame(0, [60, 60], level_clock=0), (19, 19, 4, 4))
