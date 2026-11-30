@@ -12,7 +12,7 @@ from pathlib import Path
 import sys
 
 from retro import Emu
-from drive_lanes import BOOT, PLAYER_POS, controlled_entity
+from drive_lanes import boot_free_roam, PLAYER_POS, controlled_entity
 
 FIRST_CAR = 0x08354AF4
 ARWING = 0x08354EF0
@@ -39,8 +39,7 @@ def vehicle_state(game):
 
 
 def boot_real_car(game, attempts):
-    for frames, button in BOOT:
-        game.run(frames, [button] if button else [])
+    boot_free_roam(game)
     for attempt in range(16):
         player = controlled_entity(game)
         px, py = game.r32(player + 4), game.r32(player + 8)
@@ -53,7 +52,9 @@ def boot_real_car(game, attempts):
                     and 5 * 2048 < x < 123 * 2048 and 5 * 2048 < y < 123 * 2048):
                 cars.append((abs(px - x) + abs(py - y), address, descriptor, x, y))
         if not cars:
-            raise RuntimeError('no accessible non-tank road vehicle found')
+            # Traffic can still be spawning when the free-roam setup dialog closes.
+            game.run(60)
+            continue
         _, target, target_desc, x, y = sorted(cars)[attempt % min(len(cars), 3)]
         dx, dy = ((1200, 0), (-1200, 0), (0, 1200), (0, -1200))[attempt % 4]
         for address in PLAYER_POS:
@@ -109,7 +110,18 @@ def main():
             )
             for name, buttons, frames in scenarios:
                 game.load_state(initial)
-                game.run(frames, buttons)
+                if 'turn' in name:
+                    # Retry during a moving turn. Traffic can stop a car again
+                    # before the end of a fixed-duration steering input.
+                    for _ in range(frames):
+                        game.run(1, buttons)
+                        turning = vehicle_state(game)
+                        speed = turning['propulsion_speed']
+                        moving = speed < -20 if 'reverse' in name else speed > 20
+                        if moving and turning['heading'] != entered['heading']:
+                            break
+                else:
+                    game.run(frames, buttons)
                 before = vehicle_state(game)
                 if name != 'stationary':
                     check(f'{name}: scenario has real propulsion', abs(before['propulsion_speed']) > 20,

@@ -29,7 +29,7 @@ import mksolo  # noqa: E402
 
 N = 128
 CELL = 1024
-VERSION = 4                                   # (bump it with any change that alters what an Atlas holds: it keys the cache)
+VERSION = 5                                   # (bump it with any change that alters what an Atlas holds: it keys the cache)
 
 
 def _tool_hash():
@@ -82,18 +82,28 @@ class Roof:
 
 
 class Atlas:
-    def __init__(self, rom, level, cache=None):
+    def __init__(self, rom, level, cache=None, grid=None):
         self.level = level
-        grid = rom.painted.get(level) or rom.grid(level)
+        mission_grid = None
+        if grid is None:
+            grid = rom.painted.get(level) or rom.grid(level)
+            mission_grid = rom.mission_source_grids.get(level)
         self.grid = list(grid)
-        key = hashlib.sha1(b''.join(rom.column(g) for g in sorted(set(grid))) + bytes(
-            b for g in grid for b in struct.pack('<H', g)) + struct.pack('<HH', VERSION, level)).hexdigest()[:16]
+        fingerprint = hashlib.sha1(struct.pack('<HH', VERSION, level))
+        for layout in (grid, mission_grid) if mission_grid is not None else (grid,):
+            fingerprint.update(b''.join(rom.column(g) for g in sorted(set(layout))))
+            fingerprint.update(struct.pack('<%dH' % len(layout), *layout))
+        key = fingerprint.hexdigest()[:16]
         path = os.path.join(cache, 'map%02d_%s.pkl' % (level, key)) if cache else None
         if path and os.path.exists(path):
             with open(path, 'rb') as f:
                 self.__dict__.update(pickle.load(f))
             return
         self._build(rom, grid)
+        if mission_grid is not None:
+            # Reproduce released jobs against their original streets; resolve and
+            # validate their places, and draw the station map, on the playable atlas.
+            self.mission_source = Atlas(rom, level, grid=mission_grid)
         if path:
             os.makedirs(cache, exist_ok=True)
             for f in os.listdir(cache):

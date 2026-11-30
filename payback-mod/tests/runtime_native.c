@@ -243,6 +243,40 @@ static void reload_state(void)
     sync_state(car);
     assert(IN_NEO && GRID[0] == 0x02015000);
 }
+static void steady_builder_cursor(void)
+{
+    u8 buttons[8] = {0};
+    const int ahead = 50 * 128 + 52, right = 52 * 128 + 50;
+    u32 ground = GRID[ahead];
+    keys(KSEL);
+    editor(buttons);
+    u32 marker = GRID[ahead];
+    assert(marker != ground);
+    for (int poll = 0; poll < 64; ++poll) {
+        editor(buttons);
+        assert(GRID[ahead] == marker);
+    }
+    *(s16 *)(car + 0x12) = 1440;
+    editor(buttons);
+    assert(GRID[ahead] == ground && GRID[right] == marker);
+    keys(0);
+    editor(buttons);
+    assert(GRID[right] == CITY_MAP[right] && CUR_I == 0);
+}
+static void game_replaces_cursor(void)
+{
+    u8 buttons[8] = {0};
+    const int i = 50 * 128 + 52;
+    keys(KSEL);
+    editor(buttons);
+    assert(GRID[i] != CITY_MAP[i]);
+    GRID[i] = 0x02015000;  /* Game generates a RAM column under the held cursor. */
+    editor(buttons);
+    assert(GRID[i] == 0x02015000);
+    keys(0);
+    editor(buttons);
+    assert(GRID[i] == 0x02015000);
+}
 static void landed_arwing_exit(void)
 {
     u8 buttons[8] = {0};
@@ -397,6 +431,8 @@ int main(int argc, char **argv)
     RUN(entity_bounds)
     RUN(world_and_column_bounds)
     RUN(cursor_and_map_swap)
+    RUN(steady_builder_cursor)
+    RUN(game_replaces_cursor)
     RUN(reload_state)
     RUN(landed_arwing_exit)
     RUN(loop_entry_and_z)

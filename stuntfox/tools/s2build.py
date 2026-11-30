@@ -1,7 +1,7 @@
 """Stage 2's part of the merge build: build.py calls the three hooks below and nothing else of stage 2.
 
-    pre_world(rom, orig)            after the phones are added, before the worlds are built: a stage-2 arena
-                                    (tools/content/mkarena.py) regrids its map; returns {level: loops} for mkworld
+    pre_world(rom, orig)            after adding phones, paint the Killing Zone arena and map 6's STAR COAST quay
+                                    in the native grids before building worlds; return the arena loops for mkworld
     pre_link(rom, orig, gen)        after the worlds and tables, before the compile: the content blobs go above
                                     8 MiB (rom.alloc) and into the link as symbols; returns (sources, ld flags)
     post_link(rom, sym, elf, ...)   after the link and the code is placed: the redirects that only apply when
@@ -59,7 +59,12 @@ def pre_world(rom, orig):
     arena = present([ARENA])
     if not arena:
         return {}
-    return load(arena[0]).build(rom, orig) or {}
+    tool = load(arena[0])
+    vocab = tool.Vocab(rom)
+    loops = tool.build(rom, orig, vocab=vocab)
+    coast = load(os.path.join(os.path.dirname(arena[0]), 'campaign_coast.py'))
+    coast.add(rom, orig, vocab)
+    return loops
 
 
 def pre_link(rom, orig, gen):

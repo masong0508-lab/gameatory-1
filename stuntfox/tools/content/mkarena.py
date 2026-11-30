@@ -194,9 +194,9 @@ class Vocab:
 
 
 class Arena:
-    def __init__(self, rom, plan):
+    def __init__(self, rom, plan, vocab=None):
         self.rom, self.plan = rom, plan
-        self.voc = Vocab(rom)
+        self.voc = vocab or Vocab(rom)
         self.ix = rom.column_index()
         self.seed = plan['seed']
         self.t = plan['tiles']
@@ -816,12 +816,12 @@ class Arena:
 ARM_STEP = tuple(ARMS[d] for d in 'NESW')      # edge order of the side words: -y, +x, +y, -x
 
 
-def build(rom, orig=None, plan=None, check=True):
+def build(rom, orig=None, plan=None, check=True, vocab=None):
     """Paint the Killing Zone into rom (a paybackmod PaybackRom) and return {3: loops} for mkworld.build(loops=...).
     orig: Payback's bytes (the minimap's compass is read from them). Raises AssertionError on any validator."""
     plan = plan or json.load(open(PLAN))
     orig = orig or bytes(rom.orig)
-    a = Arena(rom, plan)
+    a = Arena(rom, plan, vocab)
     a.paint_all()
     stamp = minimap.compass(orig, LEVEL)
     lanes = [c[3] & 15 for c in a.cols]

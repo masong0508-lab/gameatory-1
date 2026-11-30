@@ -1,4 +1,4 @@
-/* In-game build mode: hold SELECT (the ticker lists the keys and the target cell blinks)
+/* In-game build mode: hold SELECT (the ticker lists the keys and marks the target cell)
    and press A (kicker ramp), B (platform), R (raise), L (clear), UP (loop plate),
    or DOWN (dash plate). SELECT+START retries the stadium run in a free-roam car.
    Edits affect the live RAM grid and last until a map change or level reload. */
@@ -23,7 +23,6 @@ typedef __UINTPTR_TYPE__ uptr;
 #define STATE_MODE (*(volatile u8 *)0x0203ffd6)
 #define CUR_I (*(volatile u32 *)0x0203ffdc)     /* cursor cell + 1, 0 when none */
 #define CUR_C (*(volatile u32 *)0x0203ffd8)     /* the column under the cursor */
-#define BLINK (*(volatile u8 *)0x0203ffd7)
 #define STATE_START 0x0203ffc0u
 #define STATE_TAG 0x5346
 
@@ -51,11 +50,10 @@ static u8 *controlled_entity(void)
 
 /* Filled in by build.py: flat columns for heights 0x100 + 0x20*i (i < 17), then ramps
    rising toward +y, +x, -y, -x from 0x100 + 0x20*k (k < 16). */
-extern const u32 cols[17 + 4 * 16 + 4];       /* + loop pad, boost pad, two build cursor frames */
+extern const u32 cols[17 + 4 * 16 + 4];       /* + loop pad, boost pad, cursor, legacy cursor slot */
 #define LOOP_PAD cols[81]
 #define BOOST_PAD cols[82]
 #define CURSOR cols[83]                          /* red target */
-#define CURSOR2 cols[84]                         /* white checker */
 /* Also filled in by build.py: full column-pointer grids for space, Mute City (level 0) as the
    story uses it, and Neo Mute City, the free-roam city built on the same streets. */
 extern const u32 *const maps[3];
@@ -70,7 +68,7 @@ extern const u32 *const maps[3];
 
 static void load_map(const u32 *src)
 {
-    cursor_off();                                 /* never carry the old map's blink/column into the new one */
+    cursor_off();                                 /* restore the old map's column before switching grids */
     stop_stunt();
     u32 *g = GRID;
     for (int i = 0; i < 128 * 128; i++)
@@ -351,8 +349,7 @@ static void stunts(u8 *e, u16 keys)
     v[2] = 0;
 }
 
-/* Build mode speaks through the game's own message ticker (the phone bar at the bottom of the
-   screen), and marks the cell it will build on by blinking it, in the world itself. */
+/* Build mode uses the game's message ticker and marks the target with a steady street tile. */
 /* the game's ticker (0x08079a4c) formats a string-table entry into one of ten 500-byte slots
    at 0x02019450 and queues it with 0x08039870(slot, 2); this does the same with our own text */
 #define TICK_IDX (*(volatile s16 *)0x02019424)
@@ -378,7 +375,7 @@ static void cursor_off(void)
 {
     if (CUR_I && CUR_I <= 128 * 128 && world_ready() && STATE_GRID == GRID_PTR) {
         u32 i = CUR_I - 1;
-        if ((GRID[i] == CURSOR || GRID[i] == CURSOR2) && valid_column(CUR_C))
+        if (GRID[i] == CURSOR && valid_column(CUR_C))
             GRID[i] = CUR_C;
     }
     CUR_I = 0;
@@ -389,15 +386,14 @@ static void cursor_on(int x, int y)
     if (x < 1 || x >= 127 || y < 1 || y >= 127)
         return;
     u32 i = x * 128 + y;
-    if (CUR_I != i + 1) {
-        cursor_off();
+    if (CUR_I == i + 1 && GRID[i] == CURSOR)
+        return;
+    cursor_off();
+    u32 col = GRID[i];
+    if ((col >> 24) != 0x02 && valid_column(col) && top(col) == 0x100) {
         CUR_I = i + 1;
-        CUR_C = GRID[i];
-    }
-    if (valid_column(CUR_C) && (CUR_C >> 24) != 0x02 && top(CUR_C) == 0x100)
-    {
-        int t = ++BLINK & 15;                        /* pulse: red, white, red, then the ground */
-        GRID[i] = t < 4 ? CURSOR : t < 8 ? CURSOR2 : t < 12 ? CURSOR : CUR_C;
+        CUR_C = col;
+        GRID[i] = CURSOR;
     }
 }
 
@@ -482,7 +478,6 @@ static void sync_state(u8 *e)
         STATE_MODE != FREE_ROAM || replaced) {
         /* A stale cursor must never restore a column into a different level. */
         CUR_I = 0;
-        BLINK = 0;
         IN_SPACE = IN_NEO = 0;
         ROLL = 0;
         LOOP_ON = NITRO_T = DEBUG_T = 0;

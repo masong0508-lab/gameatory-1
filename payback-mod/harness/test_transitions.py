@@ -15,7 +15,7 @@ import struct
 import sys
 
 from retro import Emu
-from drive_lanes import BOOT
+from drive_lanes import boot_free_roam
 
 ARWING = 0x08354EF0
 ENTITY_TABLE = 0x03000C60
@@ -134,8 +134,7 @@ def main():
                   first_mismatches=mismatches[:12])
 
         try:
-            for frames, button in BOOT:
-                game.run(frames, [button] if button else [])
+            boot_free_roam(game)
             initial = event('01-free-roam')
             check('Free roam starts in Neo', initial['free_roam'] == 1
                   and initial['neo'] == 1 and initial['space'] == 0)
