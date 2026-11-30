@@ -19,6 +19,19 @@ and native campaign saves that retain the jet pack and all game settings.
 Use that milestone's instructions for the new features; the stadium target
 below has its own controls and save format.
 
+## Play the merged STAR COAST campaign
+
+On both GBA and PlayStation, open **Desert Deathmatch** (map 6). Take the causeway north from the island road and turn along the warehouse quay. You can drive or walk back to the city on the same road.
+
+To build the GBA cartridge with the original soundtrack, run this from the repository root. Give `--amiga` the folder containing the Amiga edition’s `maps/` directory. The builder uses those maps to identify water and overhead roads in the four matching cities.
+
+```sh
+python3 stuntfox/build.py "Payback Europe.gba" --merge --no-remixes \
+    --amiga "/path/to/Amiga Payback" -o Star-FlyBack-Coast.gba
+```
+
+Omit `--no-remixes` for the remix soundtrack. The PlayStation build uses the same campaign, city geometry and collision code. [PlayStation build instructions](ps1/rebuild/merged/README.md)
+
 ## GBA playability milestone
 
 A Payback (GBA, Europe) mod with a stadium stunt park, a rebuilt free-roam city,
