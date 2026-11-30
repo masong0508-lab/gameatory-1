@@ -28,6 +28,14 @@ class InterpreterProvenanceTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_stock_rom_dispatch_and_opcode_fetch(self):
+        with tempfile.TemporaryDirectory() as folder:
+            binary = Path(folder) / "stock-interpreter"
+            subprocess.run(["cc", "-std=c99", "-O2", "-DB3_IP_CACHE",
+                            "-I", str(INTERP), str(TESTS / "interp_provenance.c"),
+                            "-o", str(binary)], check=True)
+            subprocess.run([binary, "dispatch"], check=True, timeout=15)
+
     def test_all_32768_live_masks_in_arm_and_thumb(self):
         self.run_case("masks")
 
