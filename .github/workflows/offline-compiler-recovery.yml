@@ -6,6 +6,27 @@ on:
 permissions:
   contents: read
 jobs:
+  legacy-source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Export pinned simulator source
+        run: |
+          git archive --format=tar.gz --prefix=legacy/ -o legacy-simulator.tar.gz d02652abe643a8be4a38e5eda278b10ae12d0eb5 ps1
+          git rev-parse 'd02652abe643a8be4a38e5eda278b10ae12d0eb5^{tree}' > legacy-tree.txt
+          sha256sum legacy-simulator.tar.gz > legacy-simulator.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: starflyback-legacy-simulator-source
+          path: |
+            legacy-simulator.tar.gz
+            legacy-simulator.sha256
+            legacy-tree.txt
+          retention-days: 7
   toolchain:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -36,7 +57,8 @@ jobs:
             [ -f "$binary" ] || continue
             ldd "$binary" | awk '/=> \// {print $3}' | while IFS= read -r lib; do
               case "$(basename "$lib")" in libc.so.*|libm.so.*|libpthread.so.*|libdl.so.*|librt.so.*|ld-linux*) continue;; esac
-              cp -L "$lib" "$root/lib/$(basename "$lib")"
+              dest="$root/lib/$(basename "$lib")"
+              [ -e "$dest" ] || cp -L "$lib" "$dest"
             done
           done
           # Preserve public package version and tool identity without owner data.
