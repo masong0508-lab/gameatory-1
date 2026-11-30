@@ -1,5 +1,5 @@
 """Build-time palette colors for the distant city sectors."""
-from mkpal import FOG, TILE_BANK, TILE_IDS, TEX_WATER, WATER, WATER_ID, palette
+from mkpal import FOG, TILE_IDS, TEX_WATER, WATER_ID, palette, tile_pixels
 
 
 def far_colours(rom, ctex, dtex):
@@ -22,9 +22,8 @@ def far_colours(rom, ctex, dtex):
                     if tid == WATER_ID:
                         tid = TEX_WATER
                     if tid not in tile_sums:
-                        at = WATER if tid == TEX_WATER else TILE_BANK + tid * texels
                         r = g = b = 0
-                        for px in rom[at:at + texels]:
+                        for px in tile_pixels(rom, tid):
                             pr, pg, pb = pal[px]
                             r += pr
                             g += pg

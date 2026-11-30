@@ -186,6 +186,17 @@ static u32 packuv(s32 X, s32 Z) { return ((u32)X << 14 & 0xffff0000u) | (u32)Z <
 static const u32 mlvs[4] = {0x1b0603e0, 0x1c0800f0, 0x1d0a0038, 0x1e0c000c};
 
 /* texrun.s tex_walk: n pairs of pixels of a floor from d, split at the city cells' edges, each piece one run of its cell's tile */
+extern void tex_water_row(u8 *d, int n, u32 uv, u32 duv, int row2);
+int sf_water_span(u8 *d, int n, u32 uv, u32 duv, int row2, const u8 *base, const u8 *wave, unsigned phase)
+{
+#ifdef SFNAT_FASTSPAN
+    extern int sf_fast_water_span(u8 *, int, u32, u32, int, const u8 *, const u8 *, unsigned);
+    return sf_fast_water_span(d, n, uv, duv, row2, base, wave, phase);
+#else
+    return 0;
+#endif
+}
+
 void tex_walk(u8 *d, int n, s32 X, s32 Z, s32 dX, s32 dZ, u32 ix, u32 iz, int row2, int color)
 {
     u32 duv = ((u32)dX << 14 & 0xffff0000u) + (u32)((s32)((u32)dZ << 3) >> 5);
@@ -223,13 +234,15 @@ void tex_walk(u8 *d, int n, s32 X, s32 Z, s32 dX, s32 dZ, u32 ix, u32 iz, int ro
         int i = cx * 128 + cz;
         u32 id = tab[i];
         const u8 *tile = 0;
-        if (id < 0x318) {
+        if (id < 0x317) {
             u32 t = PB_TILEPTR[id], bank = t >> 24;
             /* (on the GBA: a tile in EWRAM, IWRAM, VRAM or ROM; on the PS1 a RAM tile's pointer is its host address) */
             if ((bank <= 8 && (0x14c >> bank & 1)) || (s32)t < 0)
                 tile = (const u8 *)t;
         }
-        if (!tile) {
+        if (id == 0x317) {
+            tex_water_row(d, m, packuv(X, Z), duv, row2);
+        } else if (!tile) {
             tex_flat_cell(d, m, i, row2);
         } else {
             u32 mo;

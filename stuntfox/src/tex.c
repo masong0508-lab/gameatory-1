@@ -256,6 +256,34 @@ __attribute__((target("arm"), noinline)) void tex_flat_pairs(u8 *d, int n, int c
 {
     flat_pairs(d, n, color, row2);
 }
+/* Payback refracts its 240-wide reflection image at the screen position of each
+   pixel. The 32x32 tile contains unsigned horizontal displacements, not colors.
+   Draw pairs at the same density as the rest of the city. */
+void tex_water_row(u8 *d, int n, u32 uv, u32 duv, int row2)
+{
+    u32 offset = (u32)(d - r_target());
+    unsigned image = *(volatile u8 *)0x02002c4c;
+    const u8 *reflection = PB_REFLECTION + (image == 1 ? PB_REFLECTION_SIZE : 0) + offset;
+    const u8 *wave = PB_TEXTAB[PB_WAVE_TILE];
+    unsigned drift = (frame_count >> 4) & 63;
+    unsigned phase = drift < 32 ? drift : 63 - drift;
+#ifdef PS1
+    extern int sf_water_span(u8 *, int, u32, u32, int, const u8 *, const u8 *, unsigned);
+    if (sf_water_span(d, n, uv, duv, row2, reflection, wave, phase))
+        return;
+#endif
+    for (; n > 0; --n, d += 2, reflection += 2, uv += duv) {
+        unsigned index = ((uv >> 6) & 0x3e0) | (uv >> 27);
+        unsigned shift = wave[(index + phase) & 1023];
+        unsigned c = reflection[shift];
+        *(u16 *)d = c * 0x101;
+        if (row2) {
+            c = reflection[row2 + shift];
+            *(u16 *)(d + row2) = c * 0x101;
+        }
+    }
+}
+
 /* (a deck's polygon spills a pair or two past its cells: there it leaves what is drawn under it, not a
    neighbour's flat colour, water's blue in a line along a bridge) */
 __attribute__((target("arm"), noinline)) void tex_flat_cell(u8 *d, int n, int i, int row2)

@@ -52,6 +52,24 @@ static u8 *span(u8 *d,int n,u32 stride,u32 width,int tail){
   if(n<=0||n>160||tail<0||tail>720||((u32)d&(width-1u))||((u32)tail&(width-1u)))return 0;
   return screen(d,((u32)n-1u)*stride+width+(u32)tail);
 }
+int sf_fast_water_span(u8 *dst, int n, u32 uv, u32 duv, int row2,
+                       const u8 *base, const u8 *wave, unsigned phase)
+{
+    if (n <= 0) return 1;
+    u8 *d = span(dst, n, 2, 2, row2);
+    /* The native wave tile lives in IWRAM. Only the reflection fetch may page. */
+    if (!d || (u32)wave < 0x03000000u || (u32)wave > 0x03007c00u) return 0;
+    const u8 *w = tilemap(wave, 1024);
+    const u8 *r = tilemap(base, (unsigned)(n - 1) * 2 + row2 + 256);
+    if (!w || !r) return 0;
+    for (; n > 0; --n, d += 2, r += 2, uv += duv) {
+        unsigned shift = w[(TEXEL(uv) + phase) & 1023];
+        *(half *)d = r[shift] * 0x101;
+        if (row2) *(half *)(d + row2) = r[row2 + shift] * 0x101;
+    }
+    sf_fast_poll();
+    return 1;
+}
 int sf_fast_tex_hrun(u8 *dst,int n,u32 uv,u32 duv,const u8 *tile,int row2){
   if(n<=0)return 1;u8 *d=span(dst,n,2,2,row2);const u8*t=d?tilemap(tile,1024):0;
   if(!t)return 0;

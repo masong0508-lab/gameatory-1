@@ -47,8 +47,7 @@ def mips(rom, ids):
         return near[k]
     out = []
     for t in ids:
-        a = mkpal.WATER if t == mkpal.TEX_WATER else mkpal.TILE_BANK + t * 0x400
-        px = [pal[p] for p in rom[a:a + 0x400]]   # (index 0 too: it is drawn, as its colour)
+        px = [pal[p] for p in mkpal.tile_pixels(rom, t)]   # (index 0 too: it is drawn, as its colour)
         blk = []
         for lv in LEVELS:
             s, w = 32 >> lv, 1 << lv

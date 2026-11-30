@@ -22,8 +22,12 @@ def surface_data(colors, tiles):
         r, g, b = colors.get(i, (31, 31, 0))
         struct.pack_into('<H', rom, mkpal.PALETTE + i * 2, r << 10 | g << 5 | b)
     for tile, pixels in tiles.items():
-        at = mkpal.WATER if tile == mkpal.TEX_WATER else mkpal.TILE_BANK + tile * 1024
-        rom[at:at + 1024] = pixels
+        if tile == mkpal.TEX_WATER:
+            assert len(set(pixels)) == 1
+            rom[mkpal.WATER:mkpal.WATER + 240 * 162] = bytes([pixels[0]]) * (240 * 162)
+        else:
+            at = mkpal.TILE_BANK + tile * 1024
+            rom[at:at + 1024] = pixels
     return rom
 
 
@@ -49,6 +53,20 @@ class SurfaceColorTests(unittest.TestCase):
         expected[2 * 16 + 1] = 22
         self.assertIsInstance(colors, bytes)
         self.assertEqual(colors, bytes(expected))
+
+    def test_water_uses_screen_stride_and_the_native_wave_displacement(self):
+        rom = surface_data({}, {})
+        for y in range(162):
+            for x in range(240):
+                rom[mkpal.WATER + y * 240 + x] = (x + y * 13) & 255
+        wave = mkpal.TILE_BANK + mkpal.WATER_ID * 1024
+        rom[wave:wave + 1024] = bytes(range(256)) * 4
+        px = mkpal.tile_pixels(rom, mkpal.TEX_WATER)
+        for v, u in ((0, 0), (2, 9), (23, 29), (31, 31)):
+            shift = (v * 32 + u) & 255
+            screen_x = (2 * u + 1) * 240 // 64 + shift
+            screen_y = (2 * v + 1) * 160 // 64 + screen_x // 240
+            self.assertEqual(px[v * 32 + u], (screen_x % 240 + 13 * screen_y) & 255)
 
     def test_water_alias_and_canonical_tile_use_the_external_image(self):
         self.ctex[0] = mkpal.WATER_ID

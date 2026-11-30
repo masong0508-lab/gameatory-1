@@ -4004,11 +4004,6 @@ int sf_draw(int view)
         level_enter(map);
     level_clock = PB_LEVEL_CLOCK;
     progress_check();
-    /* (Payback rebuilds its table at each level.) The water drifts a texel every quarter of a
-       second, 32 one way then 32 back, a slow swell: the tile moves as a whole, so nothing in it
-       blinks, and it never jumps (the image does not repeat every 32) */
-    u32 drift = (frame_count >> 4) & 63;
-    ((const u8 **)PB_TEXTAB)[TEX_WATER] = PB_WATER + (drift < 32 ? drift : 63 - drift);
     /* Payback's pause menu (or a replay): it draws the world, but none of its game ticks has read
        the keys since our last frame. Nothing of ours moves or takes a key then, and our HUD keeps
        off its menu. */

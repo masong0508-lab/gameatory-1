@@ -49,8 +49,7 @@ def cell_colours(rom, pal, world):
 
     def tile(t):
         if t not in cache:
-            a = mkpal.WATER if t == mkpal.TEX_WATER else mkpal.TILE_BANK + t * 0x400
-            px = [pal[p] for p in rom[a:a + 0x400]]
+            px = [pal[p] for p in mkpal.tile_pixels(rom, t)]
             cache[t] = tuple(sum(c[k] for c in px) / len(px) for k in range(3))
         return cache[t]
     img = np.zeros((N, N, 3))

@@ -36,7 +36,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = '/home/user/gameatory-1'
 GBA = 0x08000000
 N, CELL, HBIAS, NWORLD = 128, 1024, 40, 11
-TILE_BANK, TILE_IDS, TEX_WATER, WATER_IMG, PALETTE = 0x0ce0bc, 0x318, 0x317, 0x2f8de8, 0x6367a8
+TILE_BANK, TILE_IDS, TEX_WATER, WATER_IMG, PALETTE = 0x0ce0bc, 0x318, 0x317, 0x2f6de8, 0x6367a8
 NEW_COLUMNS, LEVEL_TABLE = 0x800000, 0x1aa8b4
 OBJ_DESC, OBJ_SIN, OBJ_COS = 0x353f00, 0x666daa, 0x669aaa
 STARTS, START_COUNT, PHONE_TABLE, PHONE_COUNT = 0x1928e0, 0x193490, 0x193940, 0x193d08
@@ -155,8 +155,8 @@ def palette(rom):
 
 
 def tile(rom, tid):
-    a = WATER_IMG if tid == TEX_WATER else TILE_BANK + tid * 0x400
-    return np.frombuffer(rom, 'u1', 0x400, a).reshape(32, 32)       # [row = z or down, column = x or along]
+    from mkpal import tile_pixels
+    return np.frombuffer(tile_pixels(rom, tid), 'u1').reshape(32, 32)       # [row = z or down, column = x or along]
 
 
 # ---- Payback's own records, for the street objects, starts and phones ----
@@ -343,7 +343,7 @@ def dump(blob, rom, level, out, repo, source):
         undrawn=w['undrawn'],
         far=[[int(w['far'][sx, sz]['mat']), int(w['far'][sx, sz]['h'])] for sx in range(16) for sz in range(16)],
         tiles=dict(size=32, bits=8, ids=ids, atlas_columns=16, water_id=TEX_WATER,
-                   rom_bank='0x%x + id * 0x400' % TILE_BANK, water_texels='0x%x' % WATER_IMG, palette_rom='0x%x' % PALETTE),
+                   rom_bank='0x%x + id * 0x400' % TILE_BANK, water_reflection='0x%x' % WATER_IMG, water_displacement_id=0x311, palette_rom='0x%x' % PALETTE),
         **extra)
     json.dump(js, open(os.path.join(out, 'world.json'), 'w'), separators=(',', ':'))
     c = w['cell']
@@ -385,6 +385,7 @@ def main():
     ap.add_argument('--out', default=os.path.join(HERE, '..', 'world0'))
     ap.add_argument('--all-maps', action='store_true', help='with --rom: sizes.json for all 11 maps')
     a = ap.parse_args()
+    repo_paths(a.repo)
     if not (a.rom or a.payback):
         ap.error('give --rom, --payback or both')
     blob = rom = None

@@ -697,7 +697,7 @@
     {
       "source": "stage7/integration/tools7/dumpworld.py",
       "target": "tools7/dumpworld.py",
-      "sha256": "5dfd2ee4764f10b3f6b33f8dec6f9439ab9d5c07c90ee412a71d4f49291c7fbc"
+      "sha256": "85ecdcdfeb43d7068da4d11a5637fe5a63bed6daf506ca35498ee9d1dba4d16d"
     },
     {
       "source": "stage7/integration/tools7/explore.py",
@@ -862,7 +862,7 @@
     {
       "source": "merged/sfport.c",
       "target": "merged/sfport.c",
-      "sha256": "10e4191a91058110b077d1dbaab55526b5d7d11fcaa31d45d06be8ba59da8a54"
+      "sha256": "d15bd3fb73046e36df59b14ee512555c4543b1a8e3ab443a7536b0fc77e1db57"
     },
     {
       "source": "merged/include/gba.h",
@@ -962,7 +962,7 @@
     {
       "source": "merged/sfspan.c",
       "target": "merged/sfspan.c",
-      "sha256": "c0a7e25545fe4a8a3b3669b0a7351e14d88474fb0dd0b50bd489fb4682ee6586"
+      "sha256": "a0e04478aee0bf8acfe6429ee89b320cd724c53a4dd1447dcd687fabdffc4b37"
     },
     {
       "source": "merged/include/gtecam.h",

@@ -21,7 +21,7 @@ from paybackmod.rom import PaybackRom   # noqa: E402
 PALETTE = 0x6367a8                  # Payback's BG palette in ROM (red and blue swapped)
 TILE_BANK = 0x0ce0bc
 TILE_IDS = 0x318
-TEX_WATER, WATER = 0x317, 0x2f8de8  # our id for Payback's water, and the texels it shows (src/tex.h)
+TEX_WATER, WATER = 0x317, 0x2f6de8  # emitted water surface and the original screen-space reflection
 WATER_ID = 0x311                    # Payback's own water tile (a mesh by the measure below, never a wall)
 # src/palette.c
 BASE = [(0, 0, 0), (7, 7, 10), (19, 19, 18), (6, 17, 7), (21, 17, 12), (20, 20, 21), (8, 15, 25),
@@ -30,6 +30,20 @@ BASE = [(0, 0, 0), (7, 7, 10), (19, 19, 18), (6, 17, 7), (21, 17, 12), (20, 20, 
 LIGHT = (12, 17, 22, 27)
 FOG = (22, 26, 30)
 SHADE = (0.58, 0.72, 0.86)
+
+
+def tile_pixels(rom, tid):
+    """A 32-square texture for offline map, mip and planet sampling."""
+    if tid != TEX_WATER:
+        at = TILE_BANK + tid * 1024
+        return rom[at:at + 1024]
+    wave_at = TILE_BANK + WATER_ID * 1024
+    wave = rom[wave_at:wave_at + 1024]
+    # Sample the centers of a 32 x 32 grid covering the actual 240 x 160 display.
+    # Payback's wave texel offsets the screen lookup into the 240 x 162 backdrop.
+    return bytes(rom[WATER + ((2 * v + 1) * 160 // 64) * 240 +
+                     (2 * u + 1) * 240 // 64 + wave[v * 32 + u]]
+                 for v in range(32) for u in range(32))
 
 
 def palette(rom):
@@ -102,8 +116,7 @@ def tables(rom):
         shade.append([i if i in free else near(*(c * s for c in pal[i])) for i in range(256)])
     avg = []
     for t in range(TILE_IDS):
-        a = WATER if t == TEX_WATER else TILE_BANK + t * 0x400
-        px = [p for p in rom[a:a + 0x400] if p]
+        px = [p for p in tile_pixels(rom, t) if p]
         if not px:
             avg.append(0)
             continue

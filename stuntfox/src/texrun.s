@@ -348,8 +348,9 @@ tex_walk:
     ldr     r2, [sp, #20]
     add     r2, r2, r1, lsl #1
     ldrh    r2, [r2]                    @ its tile id
-    cmp     r2, #0x318
-    bhs     .Lflat
+    ldr     r3, =0x317                 @ water has a screen-space reflection
+    cmp     r2, r3
+    bhs     .Lspecial
     ldr     r3, =0x02002c60             @ Payback's pointer to it, if it is in RAM or ROM
     ldr     r3, [r3, r2, lsl #2]
     mov     r11, r3, lsr #24
@@ -442,6 +443,12 @@ tex_walk:
     ldr     r11, [sp, #88]
     bl      tex_hrun
     b       .Lnext
+.Lspecial:
+    bne     .Lflat
+    ldr     r12, =.Lwater_span
+    mov     lr, pc
+    bx      r12
+    b       .Lnext
 .Lflat:                                 @ no tile: the cell's colour (r1: its index)
     mov     r2, r1
     mov     r0, r8
@@ -467,5 +474,22 @@ tex_walk:
 .Lret:
     add     sp, sp, #36
     pop     {r4-r11, lr}
+    bx      lr
+    .ltorg
+
+
+    .section .text.tex_water_bridge, "ax"
+    .arm
+.Lwater_span:
+    ldr     r0, [sp, #88]              @ fifth argument at the caller's stack pointer
+    push    {r0, lr}
+    mov     r0, r8
+    mov     r1, r10
+    PACKUV  r2, r3
+    ldr     r3, [sp, #8]               @ duv before the push
+    ldr     r12, =tex_water_row
+    mov     lr, pc
+    bx      r12
+    pop     {r0, lr}
     bx      lr
     .ltorg

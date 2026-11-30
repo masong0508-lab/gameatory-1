@@ -13,11 +13,12 @@
 #define TEX_TOP 12000              /* ground and roofs: no tiles from a camera higher than this */
 #define TEX_IDS 0x318              /* Payback's tile ids */
 #define PB_TEXTAB ((const u8 *const *)0x02002c60)   /* Payback's tile pointers, by id */
-/* Payback's water is not one of its tiles: its renderer draws water cells (tile 0x311) from an
-   image of its own at 0x082f6de8. Our world data names water TEX_WATER, an id no map uses,
-   and merge.c points that id's entry 8 KiB into the image: 1024 bytes of it, read as a tile */
+/* The native water tile stores horizontal offsets into a screen-sized reflection.
+   Each 240-byte scanline is followed by the next, with two extra rows at the end. */
 #define TEX_WATER 0x317
-#define PB_WATER ((const u8 *)0x082f8de8)
+#define PB_WAVE_TILE 0x311
+#define PB_REFLECTION ((const u8 *)0x082f6de8)
+#define PB_REFLECTION_SIZE (240 * 162)
 
 /* polygon kinds (the top bits of a polygon's vertex count) */
 enum { PT_FLAT, PT_FLOOR, PT_GROUND, PT_WALL };
