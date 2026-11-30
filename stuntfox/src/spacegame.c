@@ -1215,8 +1215,62 @@ static void foes_tick(Ship *s)
 #undef DIR
 
 static int near_cam(V3 p, s32 r);
+/* Clip a shot to the three face pairs of a moving box in relative coordinates. Times are
+   exact fractions of its step. A distant target fails its first separating axis without a
+   division. A prop can shorten the interval to the part of the shot still in the open. */
+typedef struct { u32 n, d; } ShotTime;
+
+static int time_compare(ShotTime a, ShotTime b)
+{
+    if ((a.d | b.d) <= 65535) {
+        u32 l = a.n * b.d, r = b.n * a.d;
+        return (l > r) - (l < r);
+    }
+    unsigned long long l = (unsigned long long)a.n * b.d, r = (unsigned long long)b.n * a.d;
+    return (l > r) - (l < r);
+}
+
+static int hit_axis(s32 a, s32 b, s32 radius, int open, ShotTime *enter, ShotTime *leave)
+{
+    if (a > b) {
+        a = -a;
+        b = -b;
+    }
+    if (b < -radius || a > radius || (open && (b == -radius || a == radius)))
+        return 0;
+    if (a < -radius) {
+        ShotTime t = {(u32)(-radius - a), (u32)(b - a)};
+        if (time_compare(t, *enter) > 0)
+            *enter = t;
+    }
+    if (b > radius) {
+        ShotTime t = {(u32)(radius - a), (u32)(b - a)};
+        if (time_compare(t, *leave) < 0)
+            *leave = t;
+    }
+    return 1;
+}
+
+static int flight_box(V3 a, V3 b, V3 radius, int open, ShotTime end)
+{
+    ShotTime enter = {0, 1};
+    if (!hit_axis(a.x, b.x, radius.x, open, &enter, &end) ||
+        !hit_axis(a.z, b.z, radius.z, open, &enter, &end) ||
+        !hit_axis(a.y, b.y, radius.y, open, &enter, &end))
+        return 0;
+    int order = time_compare(enter, end);
+    return open ? order < 0 : order <= 0;
+}
+
+static const ShotTime full_step = {1, 1};
+
+static int hits_arwing(V3 a, V3 b, V3 me)
+{
+    return flight_box(vsub(a, me), vsub(b, me), v3(330, 200, 330), 1, full_step);
+}
+
 /* a mission's foes' shots (they carry their harm in pad): every other tick, two ticks' worth in one step, the city looked at
-   once and the Arwing at the half and at the end (the street objects are no cover from them: that look is a shot's dearest) */
+   once and the Arwing along both steps (the street objects are no cover from them: that look is a shot's dearest) */
 static void enemy_step(Ship *s, Shot *sh, int idx, V3 me)
 {
     if (!SGX_DUE(idx))
@@ -1235,8 +1289,8 @@ static void enemy_step(Ship *s, Shot *sh, int idx, V3 me)
     if (sg_state != SG_FLY)
         return;
     for (int k = 0; k < 2; k++) {
-        V3 at = k ? sh->p : mid, d = vsub(at, me);
-        if (iabs(d.x) < 330 && iabs(d.y) < 200 && iabs(d.z) < 330) {
+        V3 at = k ? sh->p : mid;
+        if (hits_arwing(k ? mid : was, at, me)) {
             sh->life = 0;
             if (sgx_shed < 2)
                 boom(at, SPARK);                 /* (a short one: it is a boom a frame draws for every hit) */
@@ -1246,7 +1300,7 @@ static void enemy_step(Ship *s, Shot *sh, int idx, V3 me)
     }
 }
 
-static void shots_tick(Ship *s)
+static void shots_tick(Ship *s, const V3 *foe_start, unsigned old_slots)
 {
     V3 me = ship_at(s), lo = v3(0x7fffffff, 0x7fffffff, 0x7fffffff), hi = v3(-0x7fffffff, -0x7fffffff, -0x7fffffff);
     u32 near[2] = {0, 0};
@@ -1318,8 +1372,7 @@ static void shots_tick(Ship *s)
                 break;
             }
             if (sh->who == S_ENEMY) {
-                V3 d = vsub(prop ? q : sh->p, me);
-                if (sg_state == SG_FLY && iabs(d.x) < 330 && iabs(d.y) < 200 && iabs(d.z) < 330) {
+                if (sg_state == SG_FLY && hits_arwing(was, prop ? q : sh->p, me)) {
                     sh->life = 0;
                     boom(sh->p, 0);
                     hurt(s, sh->pad ? sh->pad : 6 + 2 * job_lv);
@@ -1338,18 +1391,24 @@ static void shots_tick(Ship *s)
                     city_blast(sh->p, 100, 450, hit - 1);   /* (the one hit took the whole of it) */
                 break;
             }
+            ShotTime end = full_step;
+            if (prop && hh) {
+                s32 remaining = met - (step ? hh : 0);
+                if (remaining < hh)
+                    end = (ShotTime){remaining > 0 ? (u32)remaining : 0, (u32)hh};
+            }
             for (int k = 0; nfoe && k < NFOE; k++) {
                 Foe *f = &foes[k];
                 if (!f->kind)
                     continue;
+                V3 start = (old_slots & (1u << k)) ? foe_start[k] : f->p;
+                V3 middle = vadd(start, vshr(vsub(f->p, start), 1));
+                V3 a = vsub(was, step ? middle : start), b = vsub(sh->p, step ? f->p : middle);
                 s32 r = sgx_radius(f);
-                V3 d = vsub(sh->p, f->p);
-                if (iabs(d.x) > r || iabs(d.y) > r || iabs(d.z) > r)
+                if (!flight_box(a, b, v3(r, r, r), 0, end))
                     continue;
                 if (f->tag && sgx_shielded(k))
                     continue;            /* (a shield: the shot goes through to the guns inside it) */
-                if (prop && met < (f->p.x - p0.x) * half.x + (f->p.y - p0.y) * half.y + (f->p.z - p0.z) * half.z)
-                    continue;            /* (the street object stands before it) */
                 sh->life = 0;
                 int dm = sh->who == S_MISSILE ? 12 : laser_lv == 2 ? 3 : 2, dead;
                 if (f->tag || f->kind > F_CARRIER)
@@ -1517,8 +1576,22 @@ void sg_tick(Ship *s, u16 keys, u16 hit)
     }
     }
     if (sg_state != SG_DOCKED) {
+        /* Keep the centers before movement only while a player bolt can cross a foe. A
+           raider launched by a carrier this tick starts at its new position. */
+        V3 foe_start[NFOE];
+        unsigned old_slots = 0;
+        for (int j = 0; j < NSHOT; j++) {
+            if (!shots[j].life || shots[j].who == S_ENEMY)
+                continue;
+            for (int k = 0; k < NFOE; k++)
+                if (foes[k].kind) {
+                    foe_start[k] = foes[k].p;
+                    old_slots |= 1u << k;
+                }
+            break;
+        }
         foes_tick(s);
-        shots_tick(s);
+        shots_tick(s, foe_start, old_slots);
         sgx_tick();
         /* Authored and procedural foes share the same repeating map. Keep
            both their current position and their patrol home reachable. */
