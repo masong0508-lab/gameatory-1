@@ -1,5 +1,7 @@
 """Water elevation and distinct ground/deck textures for covered passages."""
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -37,3 +39,14 @@ class CoveredPassages(unittest.TestCase):
                     merge=True, decks={0:(-300,0,1,514,0,1)}, tiles={0:mkworld.WATER_TILE})
             self.assertEqual(ctex,[mkworld.TEX_WATER])
             self.assertEqual(dtex,[514])
+
+    def test_projected_edges_keep_existing_pixels_on_both_decks(self):
+        src = Path(__file__).resolve().parents[2] / 'src'
+        with tempfile.TemporaryDirectory() as tmp:
+            probe = Path(tmp) / 'edge'
+            subprocess.run(['clang', '-DMERGE', '-Wno-ignored-attributes',
+                            '-Wno-int-to-pointer-cast', '-Wno-pointer-to-int-cast',
+                            '-O2', '-ffunction-sections', '-fdata-sections', '-I', str(src),
+                            str(Path(__file__).with_name('deck_edge.c')), str(src / 'tex.c'),
+                            '-Wl,--gc-sections', '-o', str(probe)], check=True)
+            subprocess.run([str(probe)], check=True)
