@@ -226,7 +226,9 @@ MERGE_REPLAY_CAP = ((0x0807243c, 0x389c, 0x8c0),   # the limit
 # cmp r3,#20; ble; movs r3,#20 (then cmp r2,r3), at its spawner's door and twice inside. sf_hook_traffic (keyhook.s)
 # returns it moved by GAME SETTINGS' traffic.
 MERGE_TRAFFIC_CAP = (0x080039fc, 0x08003b20, 0x08003b98)
-MERGE_GUARDS = ((0x08000b96, (0x9f17, 0x8010), 'sf_hook_blast'),   # an explosion's harm
+MERGE_GUARDS = ((0x08024636, (0x6828, 0x680b), 'sf_hook_level_time'),  # elapsed mission clock, where Payback advances it
+                (0x08024754, (0x1090, 0x6028), 'sf_hook_step_time'),   # bounded native actor step plus clock remainder
+                (0x08000b96, (0x9f17, 0x8010), 'sf_hook_blast'),   # an explosion's harm
                 (0x080140da, (0x1a42, 0x8022), 'sf_hook_knock'),   # a knock's harm, to one
                 (0x08014178, (0x1b72, 0x8022), 'sf_hook_knock2'),  # ... and to the other
                 (0x08015134, (0x880a, 0x1a10), 'sf_hook_shot'),    # a shot's harm

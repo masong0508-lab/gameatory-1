@@ -2,6 +2,8 @@
 import os
 from pathlib import Path
 import struct
+import subprocess
+import tempfile
 import sys
 import unittest
 
@@ -13,7 +15,7 @@ except ImportError:
 
 ROM = os.environ.get('PAYBACK_ROM')
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from build import MERGE_PACE
+from build import MERGE_GUARDS, MERGE_PACE
 
 
 @unittest.skipUnless(ROM and Uc, 'needs the European Payback ROM and Unicorn')
@@ -25,14 +27,40 @@ class FramePacingTest(unittest.TestCase):
             offset = address - 0x08024000
             assert struct.unpack_from('<H', image, offset)[0] == old
             struct.pack_into('<H', image, offset, new)
+        # Link the exact assembly used by the cartridge. The small test image
+        # reserves only the two hooks and their private four-byte clock state.
+        with tempfile.TemporaryDirectory() as work:
+            work = Path(work)
+            script = work / 'clock.ld'
+            script.write_text('SECTIONS { . = 0x081b0000; .text : { KEEP(*(.text.sf_hook_step_time)) '
+                              'KEEP(*(.text.sf_hook_level_time)) } . = 0x02030000; '
+                              '.bss (NOLOAD) : { *(.bss.sf_clock_extra30) } /DISCARD/ : { *(.text*) *(.data*) *(.bss*) *(.ARM*) } }')
+            obj, elf, raw = (work / name for name in ('clock.o', 'clock.elf', 'clock.bin'))
+            src = Path(__file__).resolve().parents[2] / 'src/keyhook.s'
+            subprocess.run(['clang', '--target=armv4t-none-eabi', '-c', str(src), '-o', str(obj)], check=True)
+            subprocess.run(['ld.lld', '-T', str(script), '-e', 'sf_hook_step_time', str(obj), '-o', str(elf)], check=True)
+            subprocess.run(['llvm-objcopy', '-O', 'binary', '--only-section=.text', str(elf), str(raw)], check=True)
+            cls.hooks = raw.read_bytes()
+            symbols = {f[2]: int(f[0], 16) for line in subprocess.check_output(['llvm-nm', str(elf)], text=True).splitlines()
+                       if len(f := line.split()) == 3}
+        for address, old, name in MERGE_GUARDS:
+            if name not in ('sf_hook_step_time', 'sf_hook_level_time'):
+                continue
+            offset = address - 0x08024000
+            assert struct.unpack_from('<HH', image, offset) == old
+            disp = (symbols[name] & ~1) - address - 4
+            struct.pack_into('<HH', image, offset, 0xf000 | ((disp >> 12) & 0x7ff), 0xf800 | ((disp >> 1) & 0x7ff))
         cls.code = bytes(image)
 
-    def frame(self, start, reads):
+    def frame(self, start, reads, level_clock=1000):
         m = Uc(UC_ARCH_ARM, UC_MODE_THUMB)
         m.mem_map(0x08024000, 0x1000)
         m.mem_write(0x08024000, self.code)
         m.mem_map(0x08077000, 0x1000)
         m.mem_write(0x08077c84, b'\x70\x47')  # bx lr
+        m.mem_map(0x081b0000, 0x1000)
+        m.mem_write(0x081b0000, self.hooks)
+        m.mem_map(0x02000000, 0x40000)
         m.mem_map(0x03000000, 0x8000)
         m.reg_write(UC_ARM_REG_SP, 0x03007000)
         m.mem_write(0x03007030, struct.pack('<I', start))
@@ -45,14 +73,19 @@ class FramePacingTest(unittest.TestCase):
         m.emu_start(0x0802471d, 0x08024758, count=180)
         self.assertEqual(m.reg_read(UC_ARM_REG_PC), 0x08024758)
         self.assertEqual(list(times), [])
+        m.mem_write(0x02001e00, struct.pack('<I', level_clock))
+        m.emu_start(0x08024633, 0x0802463e, count=32)
+        actual_clock = struct.unpack('<I', m.mem_read(0x02001e00, 4))[0]
+        assert actual_clock >= level_clock
         return tuple(struct.unpack('<I', m.mem_read(addr, 4))[0]
-                     for addr in (0x03000010, 0x03000020, 0x0300001c))
+                     for addr in (0x03000010, 0x03000020, 0x0300001c)) + (actual_clock - level_clock,)
 
     def test_fast_frames_wait_once_without_doubling_simulation_time(self):
-        elapsed, mirrors, steps = zip(*(self.frame(t, [t, t+1, t+2]) for t in range(0, 120, 2)))
+        elapsed, mirrors, steps, level = zip(*(self.frame(t, [t, t+1, t+2]) for t in range(0, 120, 2)))
         self.assertEqual(sum(elapsed), 120)
         self.assertEqual(elapsed, mirrors)
         self.assertEqual(sum(steps), 30)
+        self.assertEqual(steps, level)
         self.assertEqual(steps[:4], (0, 1, 0, 1))
 
     def test_slow_frames_mixed_refreshes_and_timer_rollover(self):
@@ -60,4 +93,7 @@ class FramePacingTest(unittest.TestCase):
             with self.subTest(start=start, duration=duration):
                 dt = min(duration, 19)
                 self.assertEqual(self.frame(start, [start+duration, start+duration]),
-                                 (dt, dt, ((start & 3) + dt) // 4))
+                                 (dt, dt, ((start & 3) + dt) // 4, ((start & 3) + duration) // 4))
+
+    def test_first_level_tick_discards_previous_level_delay(self):
+        self.assertEqual(self.frame(0, [60, 60], level_clock=0), (19, 19, 4, 4))

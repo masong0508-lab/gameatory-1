@@ -3604,7 +3604,14 @@ static void step(u8 *me, int ticks)
     if (mode != DRIVE && me && is_person(me) && !swimming && !bail)
         swim_check(me);                                /* (under the Arwing too: Payback's own move of him;
                                                           a body bailing out floats to the bank itself) */
-    for (int t = 0; t < ticks; t++) {
+    /* Ordinary walking belongs to Payback; the only fixed-step work here is
+       coasting shots and fading explosions. Neither can spawn a new effect. */
+    int walking = mode == FOOT && !swimming && !bail && !ghost && !arrive;
+    if (walking && ticks) {
+        sg_fx_tick(ticks);
+        hits = 0;
+    }
+    for (int t = 0; !walking && t < ticks; t++) {
         if (mode == DRIVE) {
             s32 vx = car.b.vel.x >> 4, vz = car.b.vel.z >> 4, was = isqrt(vx * vx + vz * vz) << 4;
             if (dead) {
@@ -3635,12 +3642,12 @@ static void step(u8 *me, int ticks)
         else if (ghost == GH_SHIP)
             ghost_ship();
         if (mode != FLY)
-            sg_fx_tick();
+            sg_fx_tick(1);
         if (arrive)
             arrive_tick();
-        space_tick();
         hits = 0;
     }
+    space_tick(ticks);
     /* (our car's record only while it is the player's, or rolls on empty: after a wreck Payback
        gives it to someone new) */
     int empty = ghost == GH_CAR && mode != DRIVE && car_ent && (!bail || bail_out);
@@ -3714,6 +3721,7 @@ static void level_enter(int map)
     sw_reset();
     cam_yaw = 0, cam_zoom = cam_dflt, cam_home = 0;
     tick_acc = 0;
+    last_clock = pb_clock();
     sg_level_enter();
     opt_level_enter();
     r_reset();
@@ -4028,14 +4036,18 @@ int sf_draw(int view)
     if (mode == DRIVE && car_kind == TANK)
         keys &= ~KEY_R;                                /* (a tank's R is Payback's: it fires, no boost jet) */
     u32 now = pb_clock();
-    tick_acc += (now - last_clock) * 60;
+    u32 counts = now - last_clock;
     last_clock = now;
-    int ticks = tick_acc >> 14;
+    tick_acc += (counts & 0x3fff) * 60;
+    int ticks = (counts >> 14) * 60 + (tick_acc >> 14);
     tick_acc &= 0x3fff;
-    if (ticks > 8) ticks = 8;
     if (fade_d || paused)
         ticks = 0;                                     /* Payback's pause menu is up */
     frame_count += ticks;
+    /* The HUD and campaign see wall time. Fixed-step physics catches ordinary
+       slow frames in full. A suspension cannot queue minutes of controller
+       replay on the first frame back. */
+    int physics_ticks = ticks > 60 ? 60 : ticks;
 
     /* while Payback kills (or arrests) the player and brings him back, its index may point at
        anyone, a car nearby or nothing: we take no orders from it then */
@@ -4048,10 +4060,10 @@ int sf_draw(int view)
     opt_frame(me, ticks);
     if (!paused) {
         choose_mode(me);
-        step(me, ticks);
-        rag_scan(ticks);
+        step(me, physics_ticks);
+        rag_scan(physics_ticks);
         fall_scan(me);
-        bail_frame(me, ticks);
+        bail_frame(me, physics_ticks);
         hint_now = hint_pick(me);
     }
     s2_gather(me, paused);
@@ -4065,7 +4077,7 @@ int sf_draw(int view)
         at_coast = inside;
     }
     s2_tick();                     /* (every frame: the mailbox and the clocks run through a pause too) */
-    camera_move(ticks);
+    camera_move(physics_ticks);
     camera_update(me ? me : hero && is_person(hero) ? hero : 0);
 
     r_pmap = pb_pmap;
