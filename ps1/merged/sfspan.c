@@ -62,10 +62,24 @@ int sf_fast_water_span(u8 *dst, int n, u32 uv, u32 duv, int row2,
     const u8 *w = tilemap(wave, 1024);
     const u8 *r = tilemap(base, (unsigned)(n - 1) * 2 + row2 + 256);
     if (!w || !r) return 0;
-    for (; n > 0; --n, d += 2, r += 2, uv += duv) {
+    if (((u32)r ^ (u32)d) & 3 || (row2 & 3)) return 0;
+    while (n > 0) {
         unsigned shift = w[(TEXEL(uv) + phase) & 1023];
-        *(half *)d = r[shift] * 0x101;
-        if (row2) *(half *)(d + row2) = r[row2 + shift] * 0x101;
+        int width = n >= 2 && !((u32)d & 2) ? (n >= 4 ? 8 : 4) : 2;
+        if (width >= 4) {
+            shift &= ~3u;
+            if (shift == 112) shift = 116;
+            for (int x = 0; x < width; x += 4) {
+                *(word *)(d + x) = *(const word *)(r + x + shift);
+                if (row2) *(word *)(d + x + row2) = *(const word *)(r + x + row2 + shift);
+            }
+        } else {
+            shift &= ~1u;
+            *(half *)d = *(const half *)(r + shift);
+            if (row2) *(half *)(d + row2) = *(const half *)(r + row2 + shift);
+        }
+        d += width; r += width; n -= width / 2;
+        uv += duv * (width / 2);
     }
     sf_fast_poll();
     return 1;

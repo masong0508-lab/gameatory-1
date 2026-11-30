@@ -133,8 +133,24 @@ const u8 *tex_tile(int id)
     return TILE(id);
 }
 
+#ifndef PS1
+/* The screen and tide stay fixed across the many water spans in one frame. */
+u32 tex_water_state[3];              /* displacement tile, reflection minus framebuffer base, phase */
+__attribute__((noinline)) static void water_frame(void)
+{
+    unsigned image = *(volatile u8 *)0x02002c4c;
+    unsigned drift = (frame_count >> 4) & 63;
+    tex_water_state[0] = (u32)PB_TEXTAB[PB_WAVE_TILE];
+    tex_water_state[1] = (u32)PB_REFLECTION + (image == 1 ? PB_REFLECTION_SIZE : 0) - (u32)r_target();
+    tex_water_state[2] = drift < 32 ? drift : 63 - drift;
+}
+#endif
+
 HOT4 void tex_frame(void)
 {
+#ifndef PS1
+    water_frame();
+#endif
     camx8 = cam.pos.x << 8;
     camz8 = cam.pos.z << 8;
     camy = cam.pos.y;
@@ -256,9 +272,9 @@ __attribute__((target("arm"), noinline)) void tex_flat_pairs(u8 *d, int n, int c
 {
     flat_pairs(d, n, color, row2);
 }
-/* Payback refracts its 240-wide reflection image at the screen position of each
-   pixel. The 32x32 tile contains unsigned horizontal displacements, not colors.
-   Draw pairs at the same density as the rest of the city. */
+#ifdef PS1
+/* Payback's 32x32 wave tile displaces horizontal reads from its 240-wide
+   reflection. Transfer consecutive image pixels like the GBA span loop. */
 void tex_water_row(u8 *d, int n, u32 uv, u32 duv, int row2)
 {
     u32 offset = (u32)(d - r_target());
@@ -267,22 +283,33 @@ void tex_water_row(u8 *d, int n, u32 uv, u32 duv, int row2)
     const u8 *wave = PB_TEXTAB[PB_WAVE_TILE];
     unsigned drift = (frame_count >> 4) & 63;
     unsigned phase = drift < 32 ? drift : 63 - drift;
-#ifdef PS1
     extern int sf_water_span(u8 *, int, u32, u32, int, const u8 *, const u8 *, unsigned);
     if (sf_water_span(d, n, uv, duv, row2, reflection, wave, phase))
         return;
-#endif
-    for (; n > 0; --n, d += 2, reflection += 2, uv += duv) {
+    while (n > 0) {
         unsigned index = ((uv >> 6) & 0x3e0) | (uv >> 27);
         unsigned shift = wave[(index + phase) & 1023];
-        unsigned c = reflection[shift];
-        *(u16 *)d = c * 0x101;
-        if (row2) {
-            c = reflection[row2 + shift];
-            *(u16 *)(d + row2) = c * 0x101;
+        /* Match the GBA's two-word bursts, single words and halfword ends. */
+        int width = n >= 2 && !((u32)d & 2) ? (n >= 4 ? 8 : 4) : 2;
+        if (width >= 4) {
+            shift &= ~3u;
+            if (shift == 112) shift = 116;   /* native displacement is 114..138 */
+            for (int x = 0; x < width; x += 4) {
+                *(u32 *)(d + x) = *(const u32 *)(reflection + x + shift);
+                if (row2) *(u32 *)(d + x + row2) = *(const u32 *)(reflection + x + row2 + shift);
+            }
+        } else {
+            shift &= ~1u;
+            *(u16 *)d = *(const u16 *)(reflection + shift);
+            if (row2) *(u16 *)(d + row2) = *(const u16 *)(reflection + row2 + shift);
         }
+        d += width;
+        reflection += width;
+        n -= width / 2;
+        uv += duv * (width / 2);
     }
 }
+#endif
 
 /* (a deck's polygon spills a pair or two past its cells: there it leaves what is drawn under it, not a
    neighbour's flat colour, water's blue in a line along a bridge) */

@@ -445,9 +445,7 @@ tex_walk:
     b       .Lnext
 .Lspecial:
     bne     .Lflat
-    ldr     r12, =.Lwater_span
-    mov     lr, pc
-    bx      r12
+    bl      .Lwater_span
     b       .Lnext
 .Lflat:                                 @ no tile: the cell's colour (r1: its index)
     mov     r2, r1
@@ -478,18 +476,74 @@ tex_walk:
     .ltorg
 
 
-    .section .text.tex_water_bridge, "ax"
+    .section .iwram5, "ax"
     .arm
+@ Payback refracts a screen-sized image. Keep the image, phase and pair loop in
+@ registers: the fully visible harbor fills most of the screen with these spans.
 .Lwater_span:
-    ldr     r0, [sp, #88]              @ fifth argument at the caller's stack pointer
-    push    {r0, lr}
-    mov     r0, r8
-    mov     r1, r10
     PACKUV  r2, r3
-    ldr     r3, [sp, #8]               @ duv before the push
-    ldr     r12, =tex_water_row
-    mov     lr, pc
-    bx      r12
-    pop     {r0, lr}
+    ldr     r3, [sp]                   @ packed UV step
+    ldr     r11, [sp, #88]             @ second scanline, or zero
+    push    {r4-r10, lr}
+    ldr     r0, =tex_water_state
+    ldmia   r0, {r4, r5, r7}           @ displacement tile, reflection delta, tide phase
+    add     r5, r5, r8
+    mov     r6, #0x3e0
+.Lwater_sample:
+1:  and     r0, r6, r2, lsr #6
+    orr     r0, r0, r2, lsr #27
+    add     r2, r2, r3
+    add     r0, r0, r7
+    bic     r0, r0, #0x400
+    ldrb    r0, [r4, r0]
+    tst     r8, #2
+    bne     2f
+    cmp     r10, #1
+    beq     2f
+    bic     r0, r0, #3                 @ one wave offset for four consecutive native pixels
+    cmp     r0, #112                   @ preserve the native tile's 114..138 pixel range
+    moveq   r0, #116
+    add     r0, r5, r0
+    cmp     r10, #4
+    bge     .Lwater8
+    ldr     r1, [r0, r11]
+    ldr     r0, [r0]
+    str     r1, [r8, r11]
+    str     r0, [r8], #4
+    add     r5, r5, #4
+    add     r2, r2, r3                  @ consumed a second UV pair
+    subs    r10, r10, #2
+    bgt     1b
+    b       3f
+2:  bic     r0, r0, #1                 @ unaligned start or final pair
+    add     r0, r5, r0
+    ldrh    r1, [r0, r11]
+    ldrh    r0, [r0]
+    strh    r1, [r8, r11]
+    strh    r0, [r8], #2
+    add     r5, r5, #2
+    subs    r10, r10, #1
+    bgt     1b
+3:  pop     {r4-r10, lr}
     bx      lr
     .ltorg
+
+
+    .section .iwram3, "ax"
+    .arm
+@ Two consecutive words share the wave offset. Their eight native pixels are
+@ still distinct. Use burst reads for the two scanlines on the cartridge bus.
+.Lwater8:
+    add     r9, r0, r11
+    ldmia   r0, {r1, r12}
+    add     lr, r8, r11
+    stmia   r8!, {r1, r12}
+    ldmia   r9, {r1, r12}
+    stmia   lr, {r1, r12}
+    add     r5, r5, #8
+    add     r2, r2, r3, lsl #1
+    add     r2, r2, r3
+    subs    r10, r10, #4
+    bgt     .Lwater_sample
+    pop     {r4-r10, lr}
+    bx      lr
