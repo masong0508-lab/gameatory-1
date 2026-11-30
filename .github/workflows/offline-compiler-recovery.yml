@@ -1,0 +1,57 @@
+name: Offline compiler recovery
+on:
+  push:
+    branches: [recovery/llvm19-offline-20261130]
+    paths: [.github/workflows/offline-compiler-recovery.yml]
+permissions:
+  contents: read
+jobs:
+  toolchain:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Install supported public tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y clang-19 lld-19 llvm-19 genisoimage
+          sudo apt-get install -y libretro-mgba || true
+          sudo apt-get install -y mame-tools || true
+      - name: Collect relocatable compiler and disc tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$PWD/offline-tools"
+          mkdir -p "$root/bin" "$root/lib" "$root/cores"
+          for name in clang ld.lld llvm-nm llvm-objcopy llvm-objdump llvm-readelf llvm-ar llvm-ranlib llvm-strip llvm-size; do
+            cp -L "/usr/lib/llvm-19/bin/$name" "$root/bin/$name"
+          done
+          for name in genisoimage isoinfo chdman; do
+            if command -v "$name" >/dev/null; then cp -L "$(command -v "$name")" "$root/bin/$name"; fi
+          done
+          resource=$(/usr/lib/llvm-19/bin/clang -print-resource-dir)
+          mkdir -p "$root/lib/clang"
+          cp -a "$resource" "$root/lib/clang/"
+          find /usr/lib -name 'mgba_libretro.so' -exec cp -L {} "$root/cores/" \; || true
+          for binary in "$root"/bin/* "$root"/cores/*; do
+            [ -f "$binary" ] || continue
+            ldd "$binary" | awk '/=> \// {print $3}' | while IFS= read -r lib; do
+              case "$(basename "$lib")" in libc.so.*|libm.so.*|libpthread.so.*|libdl.so.*|librt.so.*|ld-linux*) continue;; esac
+              cp -L "$lib" "$root/lib/$(basename "$lib")"
+            done
+          done
+          # Preserve public package version and tool identity without owner data.
+          dpkg-query -W 'clang-19' 'lld-19' 'llvm-19' 'genisoimage' 'libllvm19' 'libclang-cpp19' > "$root/package-versions.txt"
+          /usr/lib/llvm-19/bin/clang --version > "$root/clang-version.txt"
+          export LD_LIBRARY_PATH="$root/lib"
+          "$root/bin/clang" --target=armv4t-none-eabi -x c -c -o "$RUNNER_TEMP/arm.o" - <<< 'int check(void){return 1;}'
+          "$root/bin/clang" --target=mipsel-none-elf -x c -c -o "$RUNNER_TEMP/mips.o" - <<< 'int check(void){return 1;}'
+          "$root/bin/llvm-nm" "$RUNNER_TEMP/arm.o"
+          tar -czf offline-tools.tar.gz offline-tools
+          sha256sum offline-tools.tar.gz > offline-tools.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: llvm19-offline-recovery
+          path: |
+            offline-tools.tar.gz
+            offline-tools.sha256
+          retention-days: 7
