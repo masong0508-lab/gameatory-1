@@ -111,6 +111,47 @@ def verify_compact(rom_world, starts, compact, side):
     return cells
 
 
+def verify_shores(world, starts, cells):
+    """Check packed shoreline runs against the two heights of every adjoining cell edge."""
+    nbox, _, nramp = struct.unpack_from("<3I", world, 4)
+    first = starts[11] + 32 * nbox
+    end = starts[12]
+    if first == end:
+        return None
+    offsets = struct.unpack_from(f"<{nramp + 1}H", world, first)
+    faces = first + 2 * (nramp + 1)
+    last = faces + 8 * offsets[-1]
+    assert offsets[0] == 0 and 0 <= end - last < 4 and not any(world[last:end])
+    assert all(a <= b for a, b in zip(offsets, offsets[1:]))
+    dry_edges = 0
+    for i in range(nramp):
+        x, z, right, bottom, water, top, direction, _ = struct.unpack_from("<BBBBhhBB", world, starts[2] + 10 * i)
+        wants = {}
+        if cells[6 * (x * 128 + z) + 4] == 6 and water == top and water < 0 and not direction & 128:
+            around = ((x, z-1, 1, 0, right-x), (right, z, 0, 1, bottom-z),
+                      (x, bottom, 1, 0, right-x), (x-1, z, 0, 1, bottom-z))
+            for side, (x0, z0, dx, dz, length) in enumerate(around):
+                for k in range(length):
+                    xx, zz = x0 + k*dx, z0 + k*dz
+                    if not 0 <= xx < 128 or not 0 <= zz < 128:
+                        continue
+                    lo, hi, shape = struct.unpack_from("<hhB", cells, 6 * (128*xx + zz))
+                    heights = {2:(lo, lo, hi, hi), 3:(lo, hi, hi, lo),
+                               4:(hi, hi, lo, lo), 5:(hi, lo, lo, hi)}.get(shape, (hi,)*4)
+                    a, b = ((3, 2), (0, 3), (0, 1), (1, 2))[side]
+                    edge = min(heights[a], 0), min(heights[b], 0)
+                    if max(edge) > water:
+                        wants[side, k] = edge
+        for j in range(offsets[i], offsets[i+1]):
+            tag, count, h0, h1, _ = struct.unpack_from("<BBhhH", world, faces + 8*j)
+            assert count and (count == 1 or h0 == h1)
+            for k in range(tag >> 2, (tag >> 2) + count):
+                assert wants.pop((tag & 3, k), None) == (h0, h1), f"Invalid shore face on ramp {i}"
+                dry_edges += 1
+        assert not wants, f"Missing exposed shore on ramp {i}"
+    return {"packed_runs": offsets[-1], "verified_unit_edges": dry_edges}
+
+
 def verify_quay(grid, cells, source):
     sys.path.insert(0, str(source / "stuntfox/tools"))
     import starcoast
@@ -172,6 +213,7 @@ def main():
         side_start = (first + nworld + natlas) * SECTOR
         side = pack[side_start:side_start + sidebytes]
         cells = verify_compact(current, starts, compact, side)
+        shores = verify_shores(current, starts, cells)
         grid = native_records(rom, level, mapcodec, rom_module)
         changes = {}
         if args.reference_rom:
@@ -184,11 +226,14 @@ def main():
             if level == 6:
                 assert guest_changed > 0 and visible_changed > 0
             else:
-                assert guest_changed == 0 and current == previous, f"unexpected change to map {level}"
+                assert guest_changed == 0, f"unexpected original native map change at slot {level}"
+                if shores is None:
+                    assert current == previous, f"unexpected world change at slot {level}"
         if level == 6:
             landmarks = verify_quay(grid, cells, args.source)
         maps.append({
             "slot": level,
+            "shoreline": shores,
             **changes,
             "linked_SFW4_sha256": digest(current),
             "native_column_records_sha256": digest(grid),
