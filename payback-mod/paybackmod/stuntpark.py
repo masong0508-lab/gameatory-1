@@ -103,7 +103,7 @@ def boost_pad():
 
 
 def build_cursor():
-    """Street-level target marker build mode pulses on the cell it will build on: red, then white."""
+    """Steady red street marker and the legacy checker slot in the 85-entry build table."""
     return [rec(G, shape=1, flags=0x60, tex=tex, attr=0x90, sides=(3, 3, 3, 3)) + EMPTY + EMPTY
             for tex in (0x2e, CHECKER)]
 

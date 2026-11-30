@@ -17,7 +17,7 @@ The merged game now finishes its final act with a three-card epilogue, returns
 to Fox Station, and keeps completed chapters open for postgame travel and jobs.
 The station's **SPACE WALKS** board exposes Beacon Patrol, Moon Survey and
 Orbital Relay, with first-clear records and replay rewards. Campaign EEPROM
-saves now retain the purchased jet pack, all 33 game settings, ragdoll and radio
+saves retain the purchased jet pack, game settings, ragdoll and radio
 choices, including continuing a stopped campaign after a cold boot.
 
 See [completion milestone and validation](../docs/completion-milestone.md) for
@@ -34,8 +34,9 @@ additional, optional dependency for rendering remix audio.
 
 The build patches a copy of the ROM; the `.bps` patch applies to the untouched Payback ROM.
 The car radio also plays our remixes of Payback's songs 1, 2 and 4 (a 32 MiB ROM): they are
-rendered from your ROM by `tools/music` at build time, which needs numpy and scipy and takes a
-few minutes the first time (cached in `build/radio`). `--no-remixes` skips rendering
+rendered from your ROM by `tools/music` at build time, which needs NumPy and SciPy.
+The first build renders one song at a time to limit peak memory. It saves each finished
+song in `build/radio` so an interrupted build can resume. `--no-remixes` skips rendering
 them and needs no SciPy; the radio then plays Payback's own songs. NumPy remains
 required by the world and planet tools, including builds without remixes.
 The same way the title song (Payback's song 0: the title, the menus, a few vehicles' radios) becomes a nu metal remix that
@@ -205,6 +206,25 @@ Needs Python 3, NumPy, Pillow, and Clang/LLD/LLVM 19 (`clang`, `ld.lld`,
 `llvm-objcopy` and `llvm-nm` on PATH; no devkitARM).
 
     python3 build.py "Payback (Europe) (En,Fr,De,Es,It).gba" -o stuntfox.gba
+
+Build the **STAR COAST** standalone preview from its original map and the
+engine's own assets. Cartridge output uses devkitPro's `gbafix` on PATH.
+The ELF output needs only the standalone toolchain above.
+
+    python3 build.py --star-coast -o star-coast.gba
+    python3 build.py --star-coast -o star-coast.elf
+
+You can also supply your verified Payback cartridge to the first command to
+use its boot header when `gbafix` is unavailable.
+
+You start in the stunt stadium beside the Arwing. Drive through the east gate
+and continue to the waterfront junction. Turn along the quay to follow the
+warehouse fronts, or cross the market streets back to the west gate. The
+shoreline, buildings and two-lane street network share one 128 × 128 map.
+In the merged campaign, the same warehouse quay is part of Desert Deathmatch
+(map 6). Take the causeway north from the island's northern road, then turn
+east or west along the waterfront. The larger world still has a reserved
+twelfth map slot.
 
 The standalone link reserves at least 3 KiB below the system stack. Rendering,
 city drawing, model drawing and fixed-point math stay in fast ARM IWRAM;

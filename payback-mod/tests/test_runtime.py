@@ -46,6 +46,12 @@ class RuntimeStateTests(unittest.TestCase):
     def test_cursor_and_map_swap(self):
         self.check("cursor_and_map_swap")
 
+    def test_steady_builder_cursor(self):
+        self.check("steady_builder_cursor")
+
+    def test_game_replaces_cursor(self):
+        self.check("game_replaces_cursor")
+
     def test_reload_state(self):
         self.check("reload_state")
 

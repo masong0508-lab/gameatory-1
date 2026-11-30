@@ -320,6 +320,7 @@ static s32 fade_d;                 /* Payback's last fade (0: none), see sf_fade
 
 static int map_now;                /* the map whose world is loaded */
 static u16 air_run;                /* units flown level since the wheels (or gear) left the ground (EV_LAND) */
+static u8 at_coast;                /* ground-level district entrance, rearmed when the player leaves */
 static u8 chain_to;                /* 1 + the map the rampage campaign goes on to (sf_menu) */
 static u32 level_clock;            /* Payback's level clock at our last frame */
 static int mirror_load(void);
@@ -3681,6 +3682,7 @@ void s2_dock_start(void)
    progress (credits, missiles, upgrades, paint, medals, jobs done) stays. */
 static void level_enter(int map)
 {
+    at_coast = 0;
     world_select(map_now = map);
     pl_set(map);
     space_init();                  /* (the station hangs over this map's planet) */
@@ -4046,6 +4048,15 @@ int sf_draw(int view)
         hint_now = hint_pick(me);
     }
     s2_gather(me, paused);
+    if (map == 6 && me && !s2f.paused) {
+        int x = s2f.pos.x >> 10, z = s2f.pos.z >> 10;
+        int inside = mode != FLY && !swimming &&
+            ((x >= 15 && x < 95 && z >= 1 && z < 17) ||
+             (x >= 58 && x <= 59 && z >= 17 && z < 32));
+        if (inside && !at_coast)
+            sg_note("STAR COAST");
+        at_coast = inside;
+    }
     s2_tick();                     /* (every frame: the mailbox and the clocks run through a pause too) */
     camera_move(ticks);
     camera_update(me ? me : hero && is_person(hero) ? hero : 0);

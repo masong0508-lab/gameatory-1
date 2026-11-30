@@ -793,10 +793,16 @@ def swim_table(cells, decks, decks2, walls, foot, car, cols, face, city):
 
 
 def classify(rom, grid):
+    return classify_columns(map(rom.column, grid))
+
+
+def classify_columns(columns, sea_column=None):
     """Per cell: (kind, low, high, shape, material). kind: road, kerb, ground, ramp, building."""
     cells = []
-    for i in range(N * N):
-        col = rom.column(grid[i])
+    for col in columns:
+        if col == sea_column:
+            cells.append(('ramp', -128 - WATER_DEEP, -128, SHAPE_WATER, WATER_MAT))
+            continue
         top, top_tex = STREET, None
         recs = []
         for k in range(3):
@@ -866,11 +872,11 @@ def stunt_park(cells):
     return ramps
 
 
-def centre_lines(rom, cells, grid):
+def centre_lines(cells, columns):
     """Dashed lines between a road's two opposite lanes (Payback marks each road cell with its
     traffic directions: 1 / 4 for the two lanes along y, 2 / 8 along x). Runs of at most 16
     cells. A run that ends at a junction gets a zebra crossing there."""
-    lanes = [rom.column(grid[i])[3] & 15 if cells[i][0] == 'road' else 0 for i in range(N * N)]
+    lanes = [col[3] & 15 if cell[0] == 'road' else 0 for cell, col in zip(cells, columns)]
     junction = lambda i: cells[i][0] == 'road' and lanes[i] not in (1, 2, 4, 8)
     out = []
     for d, pair in ((0, {1, 4}), (1, {2, 8})):
@@ -1082,7 +1088,7 @@ def pick_loop(cells, decks, decks2, walls, objs, level):
 
 
 
-def build(rom_bytes, merge=False, level=0, rom=None, limits=True, loops=None):
+def build(rom_bytes, merge=False, level=0, rom=None, limits=True, loops=None, star_coast=False):
     """merge: for Stunt Fox inside Payback, where Payback's own collision decides where people
     walk, so the city is drawn exactly as Payback has it (its stadium, not the stunt arena).
     level: which of Payback's 11 level grids; rom: a PaybackRom whose grids may be repainted.
@@ -1092,19 +1098,28 @@ def build(rom_bytes, merge=False, level=0, rom=None, limits=True, loops=None):
     (tools/s2build.py: a stage-2 arena that stamps its own)."""
     over = loops
     global STREET
-    rom = rom or PaybackRom(rom_bytes)
-    grid = rom.painted.get(level) or rom.grid(level)
-    global AMIGA_LEVEL
-    AMIGA_LEVEL = AMIGA.get(level) if AMIGA and merge else None
-    STREET = street_level(rom, grid)
-    yoff = (0x100 - STREET) * 8         # (Payback's heights are from 0x100: see world.h)
     decks, decks2, walls, tiles, swim = {}, {}, {}, None, ([0] * (N * N), [], [])
-    global UNDRAWN
+    global UNDRAWN, AMIGA_LEVEL
     UNDRAWN = []
-    if merge:
-        cells, decks, walls, tiles, objs, decks2, swim = merged(rom, grid)
+    AMIGA_LEVEL = AMIGA.get(level) if AMIGA and merge else None
+    if star_coast:
+        if merge or level != 0:
+            raise ValueError('STAR COAST is a standalone world')
+        import starcoast
+        columns, sea_column = starcoast.grid()
+        STREET = 0x100
+        cells = classify_columns(columns, sea_column)
     else:
-        cells = classify(rom, grid)
+        rom = rom or PaybackRom(rom_bytes)
+        grid = rom.painted.get(level) or rom.grid(level)
+        columns = map(rom.column, grid)
+        STREET = street_level(rom, grid)
+        if merge:
+            cells, decks, walls, tiles, objs, decks2, swim = merged(rom, grid)
+        else:
+            cells = classify(rom, grid)
+    yoff = (0x100 - STREET) * 8         # (Payback's heights are from 0x100: see world.h)
+    if not merge:
         stunt_park(cells)
 
     boxes = greedy(cells, lambda i: (cells[i][2], cells[i][4], 0) if cells[i][0] == 'building' else None, 4)
@@ -1127,7 +1142,7 @@ def build(rom_bytes, merge=False, level=0, rom=None, limits=True, loops=None):
     loops = over[level] if over and level in over else \
         [(60 * CELL, int(36.5 * CELL), 1, 2560, 1536)] if level == 0 else \
         pick_loop(cells, decks, decks2, walls, objs, level) if merge else []
-    lines = centre_lines(rom, cells, grid)
+    lines = centre_lines(cells, columns)
     if merge:
         # Payback's walls and railings along cell edges (merged()) at the height of the floor
         # they stand on (units / 32), its trees, benches, bins and lamps (citydraw.c draw_tree)
@@ -1145,7 +1160,13 @@ def build(rom_bytes, merge=False, level=0, rom=None, limits=True, loops=None):
         trees += objs
     else:
         trees = park_trees(cells)
-    ctex, btex, dtex = tex_tables(rom, rom_bytes, cells, boxes, grid, merge, decks, tiles, decks2)
+    if star_coast:
+        # Standalone draws the materials in the geometry. 0xffff is SFW4's
+        # absent-tile marker for each slot that would address a Payback texture.
+        ctex = dtex = [0xffff] * (N * N)
+        btex = [(0xffff,) * 16] * len(boxes)
+    else:
+        ctex, btex, dtex = tex_tables(rom, rom_bytes, cells, boxes, grid, merge, decks, tiles, decks2)
 
     # sector index
     sectors = [[] for _ in range(256)]

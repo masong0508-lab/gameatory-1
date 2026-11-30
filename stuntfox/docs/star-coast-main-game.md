@@ -2,19 +2,18 @@
 
 ## Current implementation
 
-Star Coast is the planned coherent large world named in `AGENTS.md`. The
-campaign reserves its twelfth chapter (`map=11`, `CH_RESERVED`) for it. The
-last act of Isla Nublar already executes `GATEWAY 0` before finishing.
+The warehouse district from the standalone STAR COAST world is connected to
+the existing road network in Desert Deathmatch, chapter eight. From the
+island's north road, cross the causeway and turn east or west at the quay.
+Both lanes lead back to the island. The station briefing and the ground-level
+arrival banner identify the district. Payback uses the same coast geometry
+for collision and traffic that Star-FlyBack uses for rendering.
 
-The repository has the integration hooks, but does not yet contain Star Coast
-world content, a streaming implementation, or a working world provider.
-`s2core.c` supplies a weak `bigmap_enter()` that returns unavailable, and
-`pb_window_origin()` in `pbapi.h` always reports zero. The restored Milestone B
-GBA ELF also has the weak gateway stub and eleven-entry world/planet tables.
-
-The gateway result contract is a source preparation step for a real provider.
-It does not make Star Coast playable. The existing eleven maps and the
-stage-2 ending remain the available game content.
+The campaign still reserves its twelfth chapter (`map=11`, `CH_RESERVED`)
+for the larger streaming world. The final act of Isla Nublar executes
+`GATEWAY 0` before finishing. Its weak `bigmap_enter()` provider reports
+unavailable and leaves the stage-2 ending intact. The intra-city causeway
+uses the existing map 6 and save slots, independently of that future gateway.
 
 ## Gateway contract
 
