@@ -147,7 +147,7 @@
     {
       "source": "stage19/ps1rt/build.sh",
       "target": "ps1rt/build.sh",
-      "sha256": "272dd9fd961d4166b2fdc5722b9e7c6537308feb7498a1b4da2563acf56aaf7f"
+      "sha256": "33b3c97512a5c1a21711eac83a320a2262caf503fdfb5c5a3691a9520aa7e5c1"
     },
     {
       "source": "stage19/ps1rt/clk.h",
@@ -222,7 +222,7 @@
     {
       "source": "stage19/ps1rt/rt.c",
       "target": "ps1rt/rt.c",
-      "sha256": "dd4f4c08200c4db110178a733051d0015f1160050beee5eba45cce5d9b08856d"
+      "sha256": "8d6e5c9c1a3f027cdf3d0aa809e3517a2981823c2c9706066f6c530b7e43c3b1"
     },
     {
       "source": "stage19/rd/doll.c",
@@ -797,7 +797,7 @@
     {
       "source": "stage19/tools12/build_msb.sh",
       "target": "tools12/build_msb.sh",
-      "sha256": "69c1207975c422c6e35e35e86dee548d19ec21d09a06774193ec72c63b54bc8b"
+      "sha256": "736059f2043f0ad127fc39ca14b7e4f31ccfb7d77850be374cb364bbf86170fb"
     },
     {
       "source": "stage19/tools12/translate_msb.sh",
@@ -842,7 +842,7 @@
     {
       "source": "merged/place.py",
       "target": "merged/place.py",
-      "sha256": "074320769e2b06baef8fe493c9e77ca5893e79f3bc6fae2165429d343da9f5dc"
+      "sha256": "182b4e1506213750d80ecd8a197db0e18a3a271f95c0c5a54e3d2be9220c2d70"
     },
     {
       "source": "merged/sf3stub.c",
@@ -952,7 +952,7 @@
     {
       "source": "stage19/ps1rt/b3_spu_cache.h",
       "target": "ps1rt/b3_spu_cache.h",
-      "sha256": "f9dc534cab3d7ab327500d2fd6fef3340b96d97d0bf7e54f14e12e1034b6a0c1"
+      "sha256": "ee568c6064a173b72b51b078cfb107a64557ae246b852547e5f4216173934661"
     },
     {
       "source": "stage19/ps1rt/b3_key_edges.h",
@@ -973,6 +973,11 @@
       "source": "merged/sfwall.py",
       "target": "merged/sfwall.py",
       "sha256": "083c7a4e36b11a9afdedd1ec83b471a19c1f25eabf74793bd451a7ee1ceb5030"
+    },
+    {
+      "source": "stage19/ps1rt/b3_scalar.h",
+      "target": "ps1rt/b3_scalar.h",
+      "sha256": "5441fefea04371552887252476656675ede1489f6874490b849557eee554b55a"
     }
   ],
   "patches": [

@@ -32,18 +32,21 @@ def main():
     if os.environ.get('B3CACHE_DIR'):
         from b3_cache_pack import load_meta
         cache_sizes = load_meta(os.environ['B3CACHE_DIR'])['region_bytes']
+    scalar_sets = int(os.environ.get('SFNAT_SCALAR_SETS', '0'))
+    if scalar_sets < 0 or scalar_sets > 512 or scalar_sets & (scalar_sets - 1):
+        raise ValueError('SFNAT_SCALAR_SETS must be 0 or a power of two through 512')
     secs = []
     for line in open(natdir + '/sfnat_sections.txt'):
         n, t, size, al = line.split()
         secs.append((n, t, int(size), max(1, int(al))))
     ro = [s for s in secs if s[0].startswith(('.rodata', '.lit'))]
     caps = {'R3': 0x801b0000 - 0x80199000 - 0x2400 - 0x1800, 'R2': 0x8017a000 - 0x80165000 - 0x1000 - 0x40}
-    if cache_sizes['r3']:
-        caps['R3'] -= cache_sizes['r3'] + 16
+    if cache_sizes['r3'] or scalar_sets:
+        caps['R3'] -= cache_sizes['r3'] + scalar_sets * 16 + 16
     where, used = pack_text(secs, caps)
     r1 = upper_bound([s for s in secs if s[0] in set(where['R1'])]) + upper_bound(ro)
-    if cache_sizes['r1']:
-        r1 += cache_sizes['r1'] + 16
+    if cache_sizes['r1'] or scalar_sets:
+        r1 += cache_sizes['r1'] + scalar_sets * 4 + 16
     g = open(natdir + '/sfnat_gen.c').read()            # the entry table (8 bytes an entry), the guest stubs (12 bytes each) and sf_gstub
     # Include the IWRAM dispatch table as well as the normal entries, the
     # sentinel, generated stubs and a conservative code/alignment margin.
@@ -188,6 +191,7 @@ SECTIONS{ . = 0x80010000;
                            % (nat_lo, stack_lo, top - 16))
     with open(out_h, 'a') as header:
         header.write('#define SF_NAT_EXT_N %du\n#define SF_NAT_EXT_LO 0x%08xu\n' % (ext_n, ext_lo))
+        header.write('#define SF_NAT_SCALAR_SETS %du\n' % scalar_sets)
         for region in ('r1', 'r3', 'rt'):
             header.write('#define SF_NAT_CACHE_%s %du\n' % (region.upper(), cache_sizes[region]))
     print('place: .data image: %d bytes of interpreted files\' initial values in %d runs (GBA build), the rest from the native variables' % (nfill, ngap))
@@ -198,7 +202,7 @@ SECTIONS{ . = 0x80010000;
                        R1_upper_bound_bytes=r1, R1_start=nat_lo,
                        first_interpreted_cold_group=(ext_lo-cold_host)//16384, stack_reserved_bytes=top-stack_lo,
                        expanded_cache_pages=ext_n, expanded_cache_start=ext_lo, expanded_seed_pages=ext_seed_n,
-                       gba_data_bytes=D1-D0, private_cache_bytes=cache_sizes), report, sort_keys=True, indent=2)
+                       gba_data_bytes=D1-D0, scalar_cache_sets=scalar_sets, private_cache_bytes=cache_sizes), report, sort_keys=True, indent=2)
         report.write('\n')
 
 

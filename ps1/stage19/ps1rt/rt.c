@@ -1,3 +1,11 @@
+/* The merged stock profile uses the guest's actual timer for simulation
+ * and queues completed pictures for the next safe hardware VBlank. */
+#ifdef B3_NATIVE_VBLANK
+#if !defined(MERGED_NATIVE) || !defined(PRES_ASYNC) || !defined(RTC_TIMERS)
+#error "native VBlank presentation requires merged rendering and a real-time clock"
+#endif
+#undef RTC_QUANT
+#endif
 /* Star-FlyBack PS1 stage 2 runtime: hosts the translated Payback blob (t2m, cfg 'P' layout).
    - GBA memory windows in PS1 RAM, IO model (port of gbaenv.Io), DMA3 immediate + EEPROM, ROM page store, scripted pad
    - C helpers called from the blob through RT_CC: memrd / memwr / miss / vbl
@@ -709,13 +717,32 @@ static inline const u8 *rom_page(u32 pg){ if(pg>=ROM_NPG) rom_past(pg); const u8
 #else
 static inline const u8 *rom_page(u32 pg){ pg&=2047; const u8*p=rom_pg[pg]; return p?p:cd_fetch(pg); }
 #endif
+#ifdef B3_SCALAR_LINES
+#if !defined(MERGED_NATIVE) || !defined(PCACHE1) || !defined(MERGED)
+#error "scalar ROM cache requires merged native page-cache placement"
+#endif
+#if !defined(SF_NAT_SCALAR_SETS) || !SF_NAT_SCALAR_SETS
+#error "reserve the scalar table with SFNAT_SCALAR_SETS during native placement"
+#endif
+#define B3_SCALAR_SETS SF_NAT_SCALAR_SETS
+#include "b3_scalar.h"
+#endif
 static u32 rom_byte(u32 off){ return rom_page(off>>12)[off&4095]; }
 /* one page lookup (and one reference mark) per access that stays inside its page, and cd_fetch out of line: the hit path of rom_page is a load, a store
    and a test.  With the mark in rom_page, a lookup per byte through an out-of-line rom_page with a full register save made every ROM access of translated
    code slower than rc5's, before the first level too (cold boot to the title menu 81 frames later on SwanStation). */
 static u32 rom_read(u32 ea,u32 size){
   u32 off=ea&0x01ffffff, o=off&4095; u32 v=0;
-  if(o+size<=4096){ const u8*p=rom_page(off>>12)+o; v=p[0]; if(size>=2) v|=(u32)p[1]<<8; if(size>=4) v|=(u32)p[2]<<16|(u32)p[3]<<24; return v; }
+  if(o+size<=4096){
+    const u8 *p;
+#ifdef B3_SCALAR_LINES
+    if(off<ROM_NPG*4096u && !rom_pg[off>>12] && !pg_fr[off>>12] &&
+       (off&(B3_SCALAR_BYTES-1u))+size<=B3_SCALAR_BYTES)
+      p=b3_scalar_slice(off);
+    else
+#endif
+      p=rom_page(off>>12)+o;
+    v=p[0]; if(size>=2) v|=(u32)p[1]<<8; if(size>=4) v|=(u32)p[2]<<16|(u32)p[3]<<24; return v; }
   for(u32 k=0;k<size;k++) v|=rom_byte(off+k)<<(8*k);
   return v;
 }
@@ -752,7 +779,12 @@ static u32 pad_gba=0x3ff; static void present(void); static void ppu_flush(void)
 static int nat_lvl; static u32 nat_flips, nat_flips_shown;
 /* Direct mode-4 spans bypass the per-pixel slow-path poll. Keep the
  * same elapsed-time throttle after a bounded span. */
-void sf_fast_poll(void){ CD_PADPOLL(526u); }
+void sf_fast_poll(void){
+#ifdef B3_NATIVE_VBLANK
+  FL_POLL();
+#endif
+  CD_PADPOLL(526u);
+}
 #if defined(B3_CACHE) || SF_NAT_EXT_N || defined(B3_SPU_CACHE)
 static int b3_cache_active(void){
   if(!nat_lvl || !rom_pool) return 0;
@@ -1786,6 +1818,29 @@ static u32 last_dl, last_rc, logic_lines, max_lines, tot_lines, nfr_meas;
 #define PPU_SF3HUD 0
 #endif
 #include "ppu12.h"
+#if defined(B3_VRAM_FIRST) && !defined(B3_VRAM_CACHE)
+#error "B3_VRAM_FIRST requires B3_VRAM_CACHE"
+#endif
+#ifdef B3_VRAM_CACHE
+#if !defined(MERGED_NATIVE) || !defined(SF3_STUB_LINKED) || !defined(B3_SPU_CACHE) || \
+    !defined(PP_RBDMA) || !defined(PRES_ASYNC) || defined(SF3_B3_BRIDGE)
+#error "VRAM backing requires sf3stub, guarded GPU DMA2 and the exclusive merged cache profile"
+#endif
+static int b3_vram_transfer(u32 slot,u8 *p,int write){
+  u32 xy=b3_vram_xy(slot);
+  u32 x=xy&0xffffu, y=xy>>16;
+  if(write){
+    /* Raw upload into the unused world atlas, never sampled as a texture. */
+    gp0_2(0xa0000000u,xy,XY(128,16));
+    gpu_dma(p,1024);
+    b3_vram_writes++;
+  } else {
+    pp_vread_rows(x,y,128,16,(u32 *)p);
+    b3_vram_reads++;
+  }
+  return 1;
+}
+#endif
 #ifdef PRES_ASYNC
 /* rc10 (PROFILE.md): the level picture without the CPU standing still.  present() sends the 3D list (sf3_frame) and returns: the GPU draws it while
    the guest runs its next iteration.  The next present() first finishes that picture (pres_finish: the 2D layer over it, pp_draw, with the 2D
@@ -1802,7 +1857,11 @@ static u32 last_dl, last_rc, logic_lines, max_lines, tot_lines, nfr_meas;
    (4-13 % of the pictures with an overclock).  Flips land within FL_WIN lines after a blank begins, so two flips one blank apart are 247..279
    lines apart (PAL 297..329) and two blanks apart 510..542 (PAL 610..642): FL_MINL separates them on both. */
 #ifndef FL_MINL
+#ifdef B3_NATIVE_VBLANK
+#define FL_MINL 0       /* the next hardware VBlank can show a completed picture */
+#else
 #define FL_MINL 400
+#endif
 #endif
 #if !defined(RTC64)
 #error "PRES_ASYNC needs RTC64 (clk_lines)"
@@ -1819,11 +1878,14 @@ void fl_poll(void){ u32 t=RC1_VAL&0xffff, dt=(t-fl_pt)&0xffff; fl_pt=t;
     else fl_nlate++;
     ISTAT=~1u; } }
 void fl_sync(void){ if(fl_req>=0){ SP_T0(t0); gpu_idle(); SP_ADD(SP_GIDLE,t0); SP_T0(t1); do vsync(); while(clk_lines-fl_tl<FL_MINL); SP_ADD(SP_VS,t1); fl_do(fl_req); fl_nsync++; } }
+static void fl_queue(int oy){
+  fl_req=oy; ISTAT=~1u; fl_pt=RC1_VAL&0xffff;
+}
 static void pres_finish(void){
   if(pend_oy<0) return;
   SP_T0(td); while(D2_CHCR&0x01000000){} SP_ADD(SP_DMA,td);
   SP_T0(tp); pp_draw(pend_oy,1); SP_ADD(SP_PPD,tp);
-  fl_req=pend_oy; pend_oy=-1; ISTAT=~1u; fl_pt=RC1_VAL&0xffff; }
+  fl_queue(pend_oy); pend_oy=-1; }
 #endif
 static u32 rd32g(u32 off){ return rom_read(0x08000000+off,4); }
 /* ---------------------------------------------------------------- stage 3: the PS1 city renderer (sf3.c) driven from Payback's state */
@@ -2257,6 +2319,9 @@ static void present(void){
  flip:
 #ifdef PRES_ASYNC
   if(pr_async) pend_oy=oy; else
+#ifdef B3_NATIVE_VBLANK
+  if(nat_lvl) fl_queue(oy); else
+#endif
 #endif
   { flip_to(oy); buf^=1; }
   (void)pr_async;
