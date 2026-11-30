@@ -288,7 +288,7 @@ void tex_water_row(u8 *d, int n, u32 uv, u32 duv, int row2)
    neighbour's flat colour, water's blue in a line along a bridge) */
 __attribute__((target("arm"), noinline)) void tex_flat_cell(u8 *d, int n, int i, int row2)
 {
-    if (tex_tab != world.dtex)
+    if (tex_tab == world.ctex)
         flat_pairs(d, n, pb_pmap[COLOR(world.cell[i].mat, 2, 0)], row2);
 }
 
