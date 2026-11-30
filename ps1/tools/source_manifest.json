@@ -817,7 +817,7 @@
     {
       "source": "merged/README.md",
       "target": "merged/README.md",
-      "sha256": "f256ef44bfd0ab09f5890944752546475413452a0e81792e4a324356b1b940d6"
+      "sha256": "efaa2511d073e5dcf777b7c73cdedbeb953a9d5ed531d1d32685fb8641bb8155"
     },
     {
       "source": "merged/irmem.py",
@@ -842,7 +842,7 @@
     {
       "source": "merged/place.py",
       "target": "merged/place.py",
-      "sha256": "182b4e1506213750d80ecd8a197db0e18a3a271f95c0c5a54e3d2be9220c2d70"
+      "sha256": "621772d30ca46073559d09bfe50dc6864d91ff1b4c054d365b880bb1e61fc977"
     },
     {
       "source": "merged/sf3stub.c",
@@ -947,7 +947,7 @@
     {
       "source": "merged/b3_ext.py",
       "target": "merged/b3_ext.py",
-      "sha256": "aa5cdfa294057eaf79c055c5bc9463523b27b8cbb9c7e0ad6296f6a3269c8108"
+      "sha256": "df968978ce7dc721a8c8fc47ab460990ba2a2a302f59c2d64122e66a5c62ea32"
     },
     {
       "source": "stage19/ps1rt/b3_spu_cache.h",
