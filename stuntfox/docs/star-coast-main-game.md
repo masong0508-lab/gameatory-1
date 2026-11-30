@@ -1,6 +1,6 @@
 # Star Coast in the main game
 
-## Current implementation
+## Play the waterfront
 
 The warehouse district from the standalone STAR COAST world is connected to
 the existing road network in Desert Deathmatch, chapter eight. From the
@@ -8,6 +8,54 @@ island's north road, cross the causeway and turn east or west at the quay.
 Both lanes lead back to the island. The station briefing and the ground-level
 arrival banner identify the district. Payback uses the same coast geometry
 for collision and traffic that Star-FlyBack uses for rendering.
+
+| Platform | Open | Enter or leave a car | Drive |
+| --- | --- | --- | --- |
+| GBA | The 16 MiB original-music or 32 MiB remix `.gba` | L beside a car | A to accelerate, B to brake, D-pad to steer |
+| PlayStation | The `.chd`, or the `.cue` with its `.bin` alongside | L1 beside a car | Cross to accelerate, Circle to brake, D-pad to steer |
+
+Both GBA editions include the same 303 campaign missions. The separate
+`Star-Coast.gba` preview opens the full standalone waterfront. To visit
+the integrated district from a campaign save, open Desert Deathmatch.
+On GBA, import your existing battery save with the emulator's save manager.
+On PS1, attach the memory card containing the profile to port 1 and load
+the profile from the game menu.
+
+## City rendering and collision
+
+The city builder reads shoreline faces and slopes from the European GBA
+cartridge. The optional Amiga maps supply water, bridge and lower-road
+materials for the four matching cities. Desert Deathmatch uses its GBA
+geometry and the authored STAR COAST extension. The water renderer uses
+the cartridge's reflection and wave displacement.
+
+The lower road and upper deck each have their own surface and clearance.
+The chase and first-person cameras check the path from the player to the
+camera under low roofs. Flight projectiles check the cells and moving
+hulls crossed between updates, allowing a deck or railing to stop a shot
+before it reaches a target behind it.
+
+## Stock emulator settings
+
+Use 100% speed on GBA and PS1. Leave the PlayStation CPU and the CD read
+and seek settings at their defaults. With those settings the mission clock
+counts about 30 ticks per second. Drawing a new 3D view takes longer,
+especially while driving on PS1.
+
+| Tested build | Freedom City, walk / drive | Desert Deathmatch, walk / drive |
+| --- | --- | --- |
+| GBA original music, mGBA | 17.67 / 13.44 fps | 21.65 / 17.92 fps |
+| GBA remixes, mGBA | 20.66 / 15.68 fps | 22.15 / 18.42 fps |
+| PS1, SwanStation | 2.29 / 0.75 fps | 2.69 / 1.54 fps |
+
+These November 30 measurements used the `c72f026` cartridge and the
+`0e46339` native PS1 runtime. They count new 3D pictures over the same
+walking and driving routes. Desktop emulator checks also covered crossing
+the quay and returning, both sides of an underpass, projectile hits and
+misses, and cold-loading a saved profile. Pizza Boy A, DuckStation on
+Android and physical hardware remain unverified.
+
+## Reserved streaming chapter
 
 The campaign still reserves its twelfth chapter (`map=11`, `CH_RESERVED`)
 for the larger streaming world. The final act of Isla Nublar executes
@@ -38,11 +86,10 @@ the caller still owns pointers to the current mission. A future provider
 needs a queued transition with cancellation and a safe commit point after
 mission completion. The current code supplies no such provider or queue.
 
-## Requirements for a playable integration
+## Future work for a streamed world
 
-1. Recover or implement the actual authored Star Coast world builder and
-   content. Keep the coherent geography and long road borders requested in
-   `AGENTS.md`; do not substitute existing cities for that world.
+1. Extend the authored standalone STAR COAST world beyond its current
+   128-by-128 window, preserving its geography and long road borders.
 2. Define a destination record with the logical world identifier, the actual
    loadable level/window identifier, spawn coordinates, heading, and return
    destination. Validate the destination before accepting the request. A
@@ -79,15 +126,15 @@ mission completion. The current code supplies no such provider or queue.
    translation exclusion ranges before regenerating the PS1 translation,
    native module, page caches, and disc.
 
-## Validation boundary
+## Streaming gateway test coverage
 
 The ROM-free mission tests cover unavailable, accepted, failed, and unknown
 provider outcomes, one request per attempt, pause, retries, blocked rewards,
 debug stepping, and autopilot. Existing VM golden traces, campaign ending,
-and save tests cover the fallback game behavior. These checks do not test a
-Star Coast world or establish emulator performance.
+and save tests cover the fallback game behavior. The playable map 6
+district and its emulator checks are described above.
 
-A real integration needs ordinary controller travel into the coast and back,
+A future streamed chapter needs ordinary controller travel into the coast and back,
 walking/driving/flight across window boundaries, collision and road
 continuity, station return, pause, death/retry, and save/load on both sides.
 Run the existing memory/build checks and flicker checks, then verify the GBA

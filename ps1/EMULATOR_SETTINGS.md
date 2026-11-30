@@ -1,5 +1,10 @@
 # DuckStation settings for the Payback PS1 port
 
+For the merged **Star-FlyBack Coast** campaign, use 100% CPU speed and
+normal CD read and seek speeds. The stock measurements and their test
+conditions are in the [STAR COAST play guide](../stuntfox/docs/star-coast-main-game.md).
+The overclock experiments below apply to the historical rc6 and rc7 discs.
+
 Measured on 2026-11-22 on the rc6 and rc7 discs in SwanStation (DuckStation's libretro fork) with our own boot ROM
 openboot (no Sony BIOS), in emulated time: seconds are core frames / 59.94, gf/s are guest (GBA) frames per emulated
 second (the GBA runs 59.73). Not yet measured on a phone. rc7 here is the draft built from c753516.

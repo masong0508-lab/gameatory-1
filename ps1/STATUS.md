@@ -1,5 +1,10 @@
 # PlayStation port: current handoff
 
+For the current merged **Star-FlyBack** campaign, use the
+[stock emulator settings and STAR COAST play guide](../stuntfox/docs/star-coast-main-game.md)
+and the [merged disc build instructions](rebuild/merged/README.md).
+The stage history below also covers the earlier 8 MiB plain Payback port.
+
 The repository now has a reproducible, ROM-free assembly of the **stage16 runtime
 plus stage17 models/trees, stage18 model refinements and the stage19
 accurate-emulation fixes**. The combined native modules compile and link with

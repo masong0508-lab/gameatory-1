@@ -32,6 +32,12 @@ python3 stuntfox/build.py "Payback Europe.gba" --merge --no-remixes \
 
 Omit `--no-remixes` for the remix soundtrack. The PlayStation build uses the same campaign, city geometry and collision code. [PlayStation build instructions](ps1/rebuild/merged/README.md)
 
+Use 100% emulator speed for both games and normal CD read and seek speeds on
+PlayStation. Mission time advances at about 30 ticks per second. On PS1,
+walking and driving can still look choppy at these settings. For the route,
+save instructions and measured rendering speeds, see the
+[STAR COAST play guide](stuntfox/docs/star-coast-main-game.md).
+
 ## GBA playability milestone
 
 A Payback (GBA, Europe) mod with a stadium stunt park, a rebuilt free-roam city,
