@@ -59,6 +59,11 @@ static void world_load(const u32 *h)
     world.ctex = (const u16 *)(base + h[19]);
     world.btex = (const u16 *)(base + h[20]);
     world.deck = (const s8 *)(base + h[21]);
+#ifdef MERGE
+    const u16 *banks = world.btex + 16 * world.nbox;
+    world.bank_offsets = (const u8 *)banks < base + h[21] ? banks : 0;
+    world.bank_faces = world.bank_offsets ? (const ShoreFace *)(banks + world.nramp + 1) : 0;
+#endif
     world.yoff = (s32)h[8];
     world.wall = base + h[22];
     world.deck2 = (const s8 *)(base + h[23]);

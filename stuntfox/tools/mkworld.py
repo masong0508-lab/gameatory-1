@@ -1022,7 +1022,7 @@ def tex_tables(rom, rom_bytes, cells, boxes, grid, merge=False, decks=None, tile
     return ctex, btex, dtex
 
 
-def greedy(cells, want, cap):
+def greedy(cells, want, cap, ramps=False):
     """Merge cells into rectangles. want(i) -> key or None. Returns [(x0, y0, x1, y1, key)]."""
     used = [False] * (N * N)
     out = []
@@ -1032,11 +1032,15 @@ def greedy(cells, want, cap):
             k = want(i)
             if k is None or used[i]:
                 continue
+            # Repeated one-cell slopes share geometry across their width only.
+            direction = (k[2] & 7) if ramps and k[0] != k[1] else 0
+            wcap = 1 if direction in (3, 5) else cap
+            hcap = 1 if direction in (2, 4) else cap
             w = 1
-            while x + w < N and w < cap and not used[(x + w) * N + y] and want((x + w) * N + y) == k:
+            while x + w < N and w < wcap and not used[(x + w) * N + y] and want((x + w) * N + y) == k:
                 w += 1
             h = 1
-            while y + h < N and h < cap and all(
+            while y + h < N and h < hcap and all(
                     not used[(x + j) * N + y + h] and want((x + j) * N + y + h) == k for j in range(w)):
                 h += 1
             for j in range(w):
@@ -1132,11 +1136,11 @@ def build(rom_bytes, merge=False, level=0, rom=None, limits=True, loops=None, st
                   else None, 16)
     # (water below the street: a flat floor at its surface)
     ramps = greedy(cells, lambda i: ((cells[i][2], cells[i][2], 1, cells[i][4]) if cells[i][3] == SHAPE_WATER
-                                     else cells[i][1:5]) if cells[i][0] == 'ramp' else None, 8)
+                                     else cells[i][1:5]) if cells[i][0] == 'ramp' else None, 8, ramps=True)
     # a sloped deck's top: a ramp on its box, sides from its low end (dir | 0x80, citydraw.c)
     for dd in (decks, decks2):
         ramps += greedy(cells, lambda i: (dd[i][4], dd[i][1], dd[i][5] | 0x80, dd[i][2])
-                        if i in dd and dd[i][5] != 1 else None, 8)
+                        if i in dd and dd[i][5] != 1 else None, 8, ramps=True)
     # loops: (x, z) of the entry point in units, direction (0 +z, 1 +x, 2 -z, 3 -x), radius, width
     # (Freedom City's, in its stadium)
     loops = over[level] if over and level in over else \
@@ -1253,7 +1257,25 @@ def build(rom_bytes, merge=False, level=0, rom=None, limits=True, loops=None, st
     section(b''.join(struct.pack('<HHBBbB', *t) for t in trees) +
             (struct.pack('<H%dH' % len(UNDRAWN), len(UNDRAWN), *UNDRAWN) if merge else b''))
     section(struct.pack('<%dH' % len(ctex), *ctex))
-    section(b''.join(struct.pack('<16H', *b) for b in btex))
+    bank_data = b''
+    if merge:
+        import shorebank
+        face_cache = {}
+        def bank_tile(i, side, water, bank):
+            key = (grid[i], side, water, bank)
+            if key not in face_cache:
+                records = pb_records(rom.column(grid[i]))
+                middle = STREET + (water + bank) // 16  # midpoint in native height units
+                k = pb_layer_at(records, middle)
+                tile = (records[k][5][side] & 0x3ff) if k >= 0 else 0
+                if tile == WATER_TILE:
+                    tile = TEX_WATER
+                elif not tile or not tile_ok(rom_bytes, tile):
+                    tile = ctex[i]
+                face_cache[key] = tile
+            return face_cache[key]
+        bank_data = shorebank.pack(cells, ramps, N, bank_tile)
+    section(b''.join(struct.pack('<16H', *b) for b in btex) + bank_data)
     # per cell: bottom and top (units / 64) of what spans over it, its top's low end and shape
     # (as a cell's), 0 0 0 0 for nothing (collision)
     hb = lambda v: max(-128, min(127, v // 64 - HBIAS))      # (world.h)

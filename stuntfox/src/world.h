@@ -10,6 +10,7 @@
 typedef struct { u8 x0, z0, x1, z1; s16 h; u8 mat; s8 base; } Box;
 typedef struct { u8 x0, z0, x1, z1, mat; } Lot;
 typedef struct { u8 x0, z0, x1, z1; s16 h0, h1; u8 dir, mat; } Ramp;
+typedef struct { u8 edge_start, count; s16 h0, h1; u16 tile; } ShoreFace;
 typedef struct { s32 x, z; u8 dir, pad; s16 r, w; s16 pad2; } Loop;
 typedef struct { s16 lo, hi; u8 shape, mat; } Cell;
 /* a Cell's shape for Payback's water, which people and cars go into and sink: its surface at hi
@@ -51,6 +52,10 @@ typedef struct {
     const u8 *swim;           /* 128 x 128: a swimmer's ways out of a water cell, bits 0..3 the edges he
                                  climbs out across, 4 one in reach, 5 a ladder, 6..7 the edge to swim
                                  across for the nearest onto the streets (mkworld.py) */
+#ifdef MERGE
+    const u16 *bank_offsets;  /* one range per ramp, optional in older SFW4 data */
+    const ShoreFace *bank_faces;
+#endif
     int nladder;
     const Ladder *ladder;
     s32 yoff;                 /* added to Payback's heights: its streets are at 0x100 on all maps but one */

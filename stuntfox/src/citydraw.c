@@ -331,6 +331,62 @@ static void sunk_side(V3 b0, V3 b1, V3 t1, V3 t0, s32 e, s32 f, s32 ox, s32 oz, 
     }
 }
 
+#ifdef MERGE
+/* Faces are baked from the two actual endpoints of the neighbouring Payback
+   cell. A beach that dips below the sea produces a triangle up to the crossing. */
+static void draw_shore(const Ramp *r, V3 p, int fog)
+{
+    int i = r - world.ramp;
+    for (int k = world.bank_offsets[i]; k < world.bank_offsets[i + 1]; k++) {
+        const ShoreFace *face = &world.bank_faces[k];
+        int side = face->edge_start & 3, start = (face->edge_start >> 2) * CELL;
+        s32 length = face->count * CELL, a = 0, b = length;
+        s32 water = r->h0, h0 = face->h0, h1 = face->h1;
+        if (h0 < water) {
+            a = length * (water - h0) / (h1 - h0);
+            h0 = water;
+        } else if (h1 < water) {
+            b = length * (h0 - water) / (h0 - h1);
+            h1 = water;
+        }
+        int along_z = side & 1;
+        int x = along_z ? (side == 1 ? (r->x1 - r->x0) * CELL : 0) : start;
+        int z = along_z ? start : (side == 2 ? (r->z1 - r->z0) * CELL : 0);
+        V3 origin = cadd(p, x, 0, z), dir = along_z ? az : ax;
+        V3 q[4] = {wpt(origin, dir, a, h0), wpt(origin, dir, b, h1),
+                   wpt(origin, dir, b, water), wpt(origin, dir, a, water)};
+        int outside = side == 0 ? cam.pos.z < r->z0 * CELL :
+                      side == 1 ? cam.pos.x > r->x1 * CELL :
+                      side == 2 ? cam.pos.z > r->z1 * CELL : cam.pos.x < r->x0 * CELL;
+        int light = along_z ? 1 : 0;
+        int color = COLOR(M_CONCRETE, light, fog);
+        if (outside) {
+            if (cam.pos.y > 0) {
+                if (tex_on)
+                    r_poly_tex(q, 4, COLOR(M_ROAD, 2, 0), -1, 0, PT_FLOOR, &ground);
+                else
+                    r_poly(q, 4, COLOR(M_ROAD, 2, 0), -1, 0);
+            }
+        } else if (tex_on && face->tile < TEX_IDS) {
+            color = tile_color(face->tile, light, color);
+            if (q[0].z < tex_wall_far || q[1].z < tex_wall_far) {
+                TexWall t;
+                tex_wall_setup(&t, origin, dir, v3(-ay.x, -ay.y, -ay.z));
+                const u8 *tile = tex_tile(face->tile);
+                for (int slot = 0; slot < 4; slot++)
+                    t.tile[slot] = tile;
+                t.lut = pb_shade[light];
+                r_poly_tex(q, 4, color, -1, 0, PT_WALL, &t);
+            } else {
+                r_poly(q, 4, color, -1, 0);
+            }
+        } else {
+            r_poly(q, 4, color, -1, 0);
+        }
+    }
+}
+#endif
+
 static void draw_ramp(const Ramp *r)
 {
     s32 x0 = r->x0 * CELL, z0 = r->z0 * CELL, w = (r->x1 - r->x0) * CELL, d = (r->z1 - r->z0) * CELL;
@@ -370,6 +426,12 @@ static void draw_ramp(const Ramp *r)
     } else
 #endif
     r_poly(top, 4, COLOR(m, 3, f), -2, 0);
+#ifdef MERGE
+    if (m == M_GLASS && lo == hi && lo < 0 && !y0 && world.bank_offsets) {
+        draw_shore(r, p, f);
+        return;
+    }
+#endif
     s32 cx = cam.pos.x, cz = cam.pos.z;
     if (hi > 0 || lo >= 0 || y0) {
         if (cx > x0 + w && (h10 != y0 || h11 != y0))
