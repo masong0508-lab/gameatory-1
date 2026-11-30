@@ -24,7 +24,7 @@ class SegmentGeometry(unittest.TestCase):
             probe = pathlib.Path(td) / 'flight_hits'
             subprocess.run(['cc', '-std=c99', '-DMERGE', '-O2', '-ffunction-sections', '-fdata-sections',
                             '-Wno-int-to-pointer-cast', '-Wno-pointer-to-int-cast', '-I', str(src),
-                            str(here / 'flight_hits.c'), str(src / 'fx.c'),
+                            str(here / 'flight_hits.c'), str(src / 'fx.c'), str(src / 'world.c'),
                             '-Wl,--gc-sections', '-o', str(probe)], check=True)
             run = subprocess.run([str(probe)], capture_output=True, text=True)
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)

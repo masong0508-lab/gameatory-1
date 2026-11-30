@@ -1251,7 +1251,7 @@ static int hit_axis(s32 a, s32 b, s32 radius, int open, ShotTime *enter, ShotTim
     return 1;
 }
 
-static int flight_box(V3 a, V3 b, V3 radius, int open, ShotTime end)
+static int flight_box(V3 a, V3 b, V3 radius, int open, ShotTime end, ShotTime *at)
 {
     ShotTime enter = {0, 1};
     if (!hit_axis(a.x, b.x, radius.x, open, &enter, &end) ||
@@ -1259,14 +1259,25 @@ static int flight_box(V3 a, V3 b, V3 radius, int open, ShotTime end)
         !hit_axis(a.y, b.y, radius.y, open, &enter, &end))
         return 0;
     int order = time_compare(enter, end);
-    return open ? order < 0 : order <= 0;
+    if (open ? order >= 0 : order > 0)
+        return 0;
+    *at = enter;
+    return 1;
 }
 
 static const ShotTime full_step = {1, 1};
 
-static int hits_arwing(V3 a, V3 b, V3 me)
+static int hits_arwing(V3 a, V3 b, V3 me, int blocked, V3 *impact)
 {
-    return flight_box(vsub(a, me), vsub(b, me), v3(330, 200, 330), 1, full_step);
+    ShotTime at;
+    if (!flight_box(vsub(a, me), vsub(b, me), v3(330, 200, 330), 1, full_step, &at))
+        return 0;
+    if (blocked) {
+        V3 p = world_segment_point(a, b, at.n, at.d);
+        if (shot_blocked(a, p)) return 0;
+        *impact = p;
+    }
+    return 1;
 }
 
 /* a mission's foes' shots (they carry their harm in pad): every other tick, two ticks' worth in one step, the city looked at
@@ -1280,23 +1291,16 @@ static void enemy_step(Ship *s, Shot *sh, int idx, V3 me)
         return;
     V3 v = v3(sh->vx, sh->vy, sh->vz), was = sh->p, mid = vadd(was, v);
     sh->p = vadd(mid, v);
-    if (shot_blocked(was, sh->p)) {
+    int blocked = shot_blocked(was, sh->p);
+    if (sg_state == SG_FLY && hits_arwing(was, sh->p, me, blocked, &sh->p)) {
+        sh->life = 0;
+        if (sgx_shed < 2)
+            boom(sh->p, SPARK);
+        hurt(s, sh->pad);
+    } else if (blocked) {
         if (near_cam(sh->p, 16000))
             boom(sh->p, SPARK);
         sh->life = 0;
-        return;
-    }
-    if (sg_state != SG_FLY)
-        return;
-    for (int k = 0; k < 2; k++) {
-        V3 at = k ? sh->p : mid;
-        if (hits_arwing(k ? mid : was, at, me)) {
-            sh->life = 0;
-            if (sgx_shed < 2)
-                boom(at, SPARK);                 /* (a short one: it is a boom a frame draws for every hit) */
-            hurt(s, sh->pad);
-            return;
-        }
     }
 }
 
@@ -1360,22 +1364,15 @@ static void shots_tick(Ship *s, const V3 *foe_start, unsigned old_slots)
             V3 was = sh->p;
             sh->p = vadd(sh->p, half);
             int prop = met != 0x7fffffff && (step || met <= hh);   /* (met in this half) */
-            if (shot_blocked(was, sh->p) && !(prop && !shot_blocked(was, q))) {
-                /* the street, a roof, a deck or a railing (unless a street object met in this
-                   half stands before it): a laser's spark marks where it landed, a missile bursts
-                   and hurts whoever is near (from where it was last in the open: the step ends
-                   inside what it hit) */
-                boom(sh->p, sh->who == S_MISSILE ? 1 : SPARK);
-                if (sh->who == S_MISSILE && sg_state == SG_FLY)
-                    city_blast(was, 100, 450, -1);
-                sh->life = 0;
-                break;
-            }
+            int blocked = shot_blocked(was, sh->p) && !(prop && !shot_blocked(was, q));
             if (sh->who == S_ENEMY) {
-                if (sg_state == SG_FLY && hits_arwing(was, prop ? q : sh->p, me)) {
+                if (sg_state == SG_FLY && hits_arwing(was, prop ? q : sh->p, me, blocked, &sh->p)) {
                     sh->life = 0;
                     boom(sh->p, 0);
                     hurt(s, sh->pad ? sh->pad : 6 + 2 * job_lv);
+                } else if (blocked) {
+                    sh->life = 0;
+                    boom(sh->p, SPARK);
                 } else if (prop) {
                     sh->p = q;           /* (the street objects are cover) */
                     sh->life = 0;
@@ -1384,7 +1381,7 @@ static void shots_tick(Ship *s, const V3 *foe_start, unsigned old_slots)
                 continue;
             }
             int hit = 0;
-            if (!prop && sg_state == SG_FLY && (near[0] | near[1]) && (hit = city_hit(sh->p, sh->who == S_MISSILE ? 100 : 25, near))) {
+            if (!blocked && !prop && sg_state == SG_FLY && (near[0] | near[1]) && (hit = city_hit(sh->p, sh->who == S_MISSILE ? 100 : 25, near))) {
                 sh->life = 0;            /* a person or a car hit in the city */
                 boom(sh->p, sh->who == S_MISSILE);
                 if (sh->who == S_MISSILE)
@@ -1397,6 +1394,7 @@ static void shots_tick(Ship *s, const V3 *foe_start, unsigned old_slots)
                 if (remaining < hh)
                     end = (ShotTime){remaining > 0 ? (u32)remaining : 0, (u32)hh};
             }
+            int first = -1;
             for (int k = 0; nfoe && k < NFOE; k++) {
                 Foe *f = &foes[k];
                 if (!f->kind)
@@ -1405,20 +1403,44 @@ static void shots_tick(Ship *s, const V3 *foe_start, unsigned old_slots)
                 V3 middle = vadd(start, vshr(vsub(f->p, start), 1));
                 V3 a = vsub(was, step ? middle : start), b = vsub(sh->p, step ? f->p : middle);
                 s32 r = sgx_radius(f);
-                if (!flight_box(a, b, v3(r, r, r), 0, end))
+                ShotTime at;
+                if (!flight_box(a, b, v3(r, r, r), 0, end, &at))
                     continue;
                 if (f->tag && sgx_shielded(k))
                     continue;            /* (a shield: the shot goes through to the guns inside it) */
+                if (first < 0 || time_compare(at, end) < 0) {
+                    first = k;
+                    end = at;
+                }
+            }
+            /* When geometry and a hull share this step, test just the prefix to the first
+               contact. Shots in the open keep the single city query above. */
+            if (first >= 0 && blocked) {
+                V3 at = world_segment_point(was, sh->p, end.n, end.d);
+                if (shot_blocked(was, at))
+                    first = -1;
+                else
+                    sh->p = at;
+            }
+            if (first >= 0) {
+                Foe *f = &foes[first];
                 sh->life = 0;
                 int dm = sh->who == S_MISSILE ? 12 : laser_lv == 2 ? 3 : 2, dead;
                 if (f->tag || f->kind > F_CARRIER)
-                    dead = sgx_damage(k, dm);    /* (a mission's, or a part, or a boss still shielded: -1) */
+                    dead = sgx_damage(first, dm);    /* (a mission's, or a part, or a boss still shielded: -1) */
                 else
                     dead = (f->hp -= dm) <= 0;
                 if (dead > 0)
-                    foe_killed(k);
+                    foe_killed(first);
                 else
                     boom(sh->p, dead < 0 ? SPARK : 0);
+                break;
+            }
+            if (blocked) {
+                boom(sh->p, sh->who == S_MISSILE ? 1 : SPARK);
+                if (sh->who == S_MISSILE && sg_state == SG_FLY)
+                    city_blast(was, 100, 450, -1);
+                sh->life = 0;
                 break;
             }
             if (prop && sh->life) {

@@ -1,13 +1,15 @@
 /* Drive the same shot update as the game, with a small city and two opposing targets. */
 #include <stdio.h>
 #include <string.h>
+#define shot_blocked flight_fixture_blocked
 #include "../../src/spacegame.c"
+#undef shot_blocked
 
 u32 frame_count;
 Camera cam;
 u8 sgx_shed, sgx_par;
-static int wall, prop_stop, shielded, failures;
-int shot_blocked(V3 a, V3 b) { (void)a; (void)b; return wall; }
+static int wall, wall_x, prop_stop, shielded, failures;
+int flight_fixture_blocked(V3 a, V3 b) { (void)a; return wall || (wall_x && b.x >= wall_x); }
 int prop_hit(V3 *p, V3 step) {
     if (!prop_stop) return 0;
     *p = vadd(vsub(*p, step), vshr(step, prop_stop));
@@ -26,7 +28,7 @@ static void setup(V3 from, V3 vel, int owner) {
     memset(shots,0,sizeof shots);
     memset(foes,0,sizeof foes);
     memset(&ship,0,sizeof ship);
-    wall = prop_stop = shielded = 0;
+    wall = wall_x = prop_stop = shielded = 0;
     sg_state=SG_FLY;
     V3 c=center();
     ship.b.pos=v3(c.x << FX,c.y << FX,c.z << FX);
@@ -70,6 +72,22 @@ int main(void) {
     setup(v3(-450,0,0),v3(0,0,0),S_LASER);
     shots_tick(&ship,prior,0);
     expect("newly spawned slot has no old path",foes[0].hp,10);
+    setup(grazing,vel,S_LASER); wall_x=3650; advance();
+    expect("raider before wall in same half",foes[0].hp,8);
+    setup(grazing,vel,S_LASER); wall_x=3590; advance();
+    expect("wall before raider in same half",foes[0].hp,10);
+    setup(v3(-400,0,250),v3(160,0,150),S_ENEMY); shots[0].pad=11; wall_x=3685; advance();
+    expect("Arwing before wall during batched shot",shield,89);
+    setup(v3(-400,0,250),v3(160,0,150),S_ENEMY); shots[0].pad=11; wall_x=3650; advance();
+    expect("Arwing behind wall during batched shot",shield,100);
+    setup(v3(-380,0,270),v3(180,0,180),S_ENEMY); wall_x=3675; advance();
+    expect("Arwing before wall in same half",shield,94);
+    setup(v3(-380,0,270),v3(180,0,180),S_ENEMY); wall_x=3650; advance();
+    expect("Arwing behind wall in same half",shield,100);
+    setup(v3(-600,0,0),v3(600,0,0),S_LASER);
+    foes[1]=foes[0]; foes[1].p.x-=80; advance();
+    expect("farther slot skipped",foes[0].hp,10);
+    expect("first hull on ray damaged",foes[1].hp,8);
     return !!failures;
 }
 

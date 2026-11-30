@@ -202,6 +202,13 @@ static s32 interpolated(s32 a, s32 b, u32 n, u32 d)
                  : a - (s32)scaled_step((u32)a-(u32)b,n,d);
 }
 
+V3 world_segment_point(V3 a, V3 b, u32 n, u32 d)
+{
+    if (!n) return a;
+    if (n == d) return b;
+    return v3(interpolated(a.x, b.x, n, d), interpolated(a.y, b.y, n, d), interpolated(a.z, b.z, n, d));
+}
+
 static int city_segment(V3 a, V3 b, s32 clearance, int shot)
 {
     int x = bound_cell(a.x), z = bound_cell(a.z);
