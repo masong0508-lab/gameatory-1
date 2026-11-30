@@ -400,7 +400,7 @@ int main(void)
 
         int ticks = frame_count - last;
         last = frame_count;
-        if (ticks > 4) ticks = 4;
+        if (ticks > 60) ticks = 60;  /* resume after a long stall with at most a second of physics */
         u32 tp = cycles();
         for (int t = 0; t < ticks; t++) {
             if (vehicle == V_CAR) {
@@ -414,10 +414,10 @@ int main(void)
                     car_update(&car, 0);
                 }
             }
-            space_tick();
             if (msg_t) msg_t--;
             if (hint_t) hint_t--;
         }
+        space_tick(ticks);
         prof[5] += cycles() - tp;
         prof[6] += ticks;
         if (++intro == 200 && vehicle == V_CAR)

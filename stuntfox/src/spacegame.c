@@ -134,7 +134,7 @@ typedef struct { V3 p; u8 t, big, pad[2]; } Boom;   /* big: 0-3 fireballs (2: th
 #define NBOOM 8
 #define SPARK 6                    /* a boom's kind (big): a laser's mark where it landed */
 static Boom booms[NBOOM];
-static void booms_tick(void);
+static void booms_tick(int ticks);
 
 static void boom(V3 p, int big)
 {
@@ -1431,14 +1431,19 @@ static void shots_tick(Ship *s)
             }
         }
     }
-    booms_tick();
+    booms_tick(1);
 }
 
-static void booms_tick(void)
+static void booms_tick(int ticks)
 {
-    for (int i = 0; i < NBOOM; i++)
-        if (booms[i].t && ++booms[i].t > (booms[i].big == SPARK ? 12 : booms[i].big == 2 || booms[i].big >= 4 ? 48 : 24))
-            booms[i].t = 0;
+    for (int i = 0; i < NBOOM; i++) {
+        Boom *b = &booms[i];
+        if (b->t) {
+            int end = b->big == SPARK ? 12 : b->big == 2 || b->big >= 4 ? 48 : 24;
+            int age = b->t + ticks;
+            b->t = age <= end ? age : 0;
+        }
+    }
 }
 
 /* the empty Arwing (bailed out of, merge.c) comes down at p: the same fire, pieces and smoke as
@@ -1451,15 +1456,19 @@ void sg_crash(V3 p)
 
 /* while the Arwing is not out sg_tick does not run: the fire and smoke of a crash still go on,
    and shots in the air fly on and out */
-void sg_fx_tick(void)
+void sg_fx_tick(int ticks)
 {
-    booms_tick();
+    booms_tick(ticks);
     for (int i = 0; i < NSHOT; i++) {
         Shot *sh = &shots[i];
-        if (sh->life && !--sh->life)
-            continue;
-        if (sh->life)
-            sh->p = vadd(sh->p, v3(sh->vx, sh->vy, sh->vz));
+        if (!sh->life) continue;
+        /* Off-ship shots coast at constant velocity. Their last tick expires
+           them before moving, including when several ticks fit in one frame. */
+        int moves = ticks < sh->life ? ticks : sh->life - 1;
+        sh->life = ticks < sh->life ? sh->life - ticks : 0;
+        sh->p.x += sh->vx * moves;
+        sh->p.y += sh->vy * moves;
+        sh->p.z += sh->vz * moves;
     }
 }
 

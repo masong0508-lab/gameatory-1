@@ -31,7 +31,7 @@ HOST_VISIBLE u16 rock_yaw[NROCK];
 #endif
 static M3 rock_m[NROCK] EWRAM_BSS;
 static M3 ring_m;
-static s32 ring_a;
+static u16 ring_a;
 static int sky_step = -1, sky_pending = -1;
 
 #ifndef CONST_TABLES
@@ -102,9 +102,10 @@ void space_init(void)
     myaw(&ring_m, 0);
 }
 
-void space_tick(void)
+void space_tick(int ticks)
 {
-    ring_a += 24;
+    if (!ticks) return;
+    ring_a += 24 * ticks;
     myaw(&ring_m, ring_a);
 }
 
