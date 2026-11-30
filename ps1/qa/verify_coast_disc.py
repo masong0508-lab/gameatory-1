@@ -27,6 +27,21 @@ def check_files(iso, rom, worlds, exe):
     return files
 
 
+def check_raw_iso(raw, iso):
+    """Verify the payload of each Mode 2/Form 1 sector after the license/system area."""
+    sectors, remainder = divmod(iso.stat().st_size, 2048)
+    if remainder or sectors < 17:
+        raise ValueError("Expected a complete, sector-aligned ISO")
+    with raw.open("rb") as disc, iso.open("rb") as cooked:
+        disc.seek(16 * 2352)
+        cooked.seek(16 * 2048)
+        for lba in range(16, sectors):
+            sector = disc.read(2352)
+            if len(sector) != 2352 or sector[15] != 2 or sector[24:2072] != cooked.read(2048):
+                raise ValueError(f"Raw disc differs from the verified ISO at sector {lba}")
+    return sectors - 16
+
+
 def check_audio(cue, raw, radio):
     def lba(minute, second, frame):
         return (60 * int(minute) + int(second)) * 75 + int(frame)
@@ -67,9 +82,10 @@ def main():
         raise ValueError("Expected a raw BIN in the supplied CUE")
     raw = args.cue.parent / match[1]
     files = check_files(args.iso, args.rom, args.worlds, args.exe)
+    sectors = check_raw_iso(raw, args.iso)
     tracks = check_audio(cue, raw, args.radio)
     report = {"iso_members": files, "audio_tracks": tracks, "cue_sha256": digest(args.cue),
-              "bin_sha256": digest(raw), "raw_bytes": raw.stat().st_size}
+              "verified_raw_iso_sectors": sectors, "bin_sha256": digest(raw), "raw_bytes": raw.stat().st_size}
     args.output.write_text(json.dumps(report, indent=2) + "\n")
     print("All three ISO members, four PCM tracks, pregaps and padding match.")
 
