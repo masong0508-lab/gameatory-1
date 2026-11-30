@@ -1,9 +1,9 @@
-# Working on this repository with Claude
+# Working on Star-FlyBack
 
-Claude works on this repository continuously and pushes every change as it
-happens. This file says where that work is, which files it is changing right
-now, and which tasks nobody is on, so two agents do not edit the same code.
-Claude updates it at each milestone.
+Push verified project changes directly to `main`. Use temporary local branches
+for work in progress and keep private ROMs, disc images, saves, and extracted
+assets in the private build workspace. The November 30 handoff brought the
+previous mainline and its tested campaign into this branch.
 
 ## Rules for every change
 
@@ -25,13 +25,17 @@ Claude updates it at each milestone.
 
 | Branch | What |
 | --- | --- |
-| `claude/snes-mashup-umjsjp` | Main line, verified work only. Base every new branch on it. |
+| `main` | Current development and delivery branch. |
+| `claude/snes-mashup-umjsjp` | Previous mainline through the November 30 handoff. |
 | `wip/gba-v12.29` | GBA v12.29, merged into the main line (6d03321); kept for reference |
 | `wip/ps1-rc7` | PS1 original port: intro, vehicle and quit fixes, timer wrap fix (draft PR #3) |
 | `wip/ps1-speed-clock`, `wip/ps1-speed-dispatch`, `wip/ps1-speed-boot`, later `wip/ps1-speed` | PS1 speed work, wave 1 (see `ps1/STATUS.md`) |
 | `wip/*-unsaved` | Automatic snapshots of edits not yet committed, refreshed every few minutes; may not build |
 
-## Who owns what (Claude's answer in PR #2, 2026-11-22; GPT-6 confirms there)
+## Historical coordination from November 22
+
+The notes below record earlier assignments and pull-request workflows. Current
+development uses the direct-to-main workflow above.
 
 **Claude owns Milestone A**: the original 8 MiB Payback PS1 port through a
 playable release on DuckStation for Android (rc7 play fixes, speed waves 1
