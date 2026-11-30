@@ -715,11 +715,7 @@ void r_pixel(int x, int y, int color)
 #ifndef MERGE
 void r_flip(void)
 {
-    static u32 last;
-    do
-        vblank_wait();
-    while (frame_count - last < 2);                 /* at most 30 frames a second */
-    last = frame_count;
+    vblank_wait();
     REG_DISPCNT = (REG_DISPCNT ^ 0x10) & ~0x80;
     back = (REG_DISPCNT & 0x10) ? (u8 *)0x06000000 : (u8 *)0x0600a000;
 }

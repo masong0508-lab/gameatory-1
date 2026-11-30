@@ -168,10 +168,22 @@ MERGE_NO_POPUPS = (0x08011198, 0x0801163c,    # Splattered! / Obliterated!
                    0x0800053e, 0x0800082e)    # Copkiller bonus!
 MERGE_PHYS = (0x080193f4, 0x080174ec)         # its entity update's call to its physics (sf_phys)
 MERGE_PICK = ((0x0803cf6a, 0x0803cf74), 0x0807801c)   # the mission place chooser's two draws of its rand (sf_pick_rand)
-# Payback's frame limiter (0x0802471c) waits until a frame has lasted as long as the one before
-# it, then leaves that wait out of the game time it counts (dt): the wait was lost time. It now
-# waits only for its 2-vblank minimum (dt is clamped to 4..19 ticks of 1/120 s either way).
-MERGE_PACE = (0x0802472c, 0x6826, 0x2604)     # ldr r6, [r4] (the last dt) -> movs r6, #4
+# One stock display refresh is two ticks of Payback's 120 Hz timer. Wait for
+# that interval, include the wait in the simulation delta, and distribute the
+# game's 30 Hz ticks by the phase of the frame start instead of rounding every
+# 60 Hz picture up to a full 30 Hz tick. Keep the existing long-frame clamp.
+MERGE_PACE = (
+    (0x08024722, 0x1ac4, 0x079d),  # lsls r5,r3,#30
+    (0x08024724, 0x46a2, 0x0fad),  # lsrs r5,r5,#30: start modulo four
+    (0x0802472c, 0x6826, 0x2602),  # movs r6,#2
+    (0x08024730, 0x19b9, 0x1bc1),  # subs r1,r0,r7: elapsed, including timer rollover
+    (0x08024732, 0x4288, 0x42b1),  # cmp r1,r6
+    (0x08024734, 0xdbf8, 0xd3f8),  # unsigned below: keep waiting
+    (0x08024736, 0x4656, 0x468a),  # mov r10,r1: final elapsed
+    (0x0802473a, 0x2e04, 0x4650),  # mov r0,r10
+    (0x0802473c, 0xdb00, 0xe001),  # jump to original 19-tick clamp
+    (0x0802474e, 0x3202, 0x1952),  # adds r2,r2,r5 before dividing by four
+)
 # Payback's effect records (sparks, debris, the puff of a pick-up: 0x02015bc4, slot n of the four kinds at 0x90 * n + 0x24 * kind)
 # are written by one emitter (0x08073bb0, from 15 places) up to slot 99, but our `scr` lies over slots 64..99 (src/merge.ld): a
 # burst that finds 64 of a kind alive (an explosion chain, a medal's pop-up) overwrote our polygon lists, and the frame never ended.
@@ -454,7 +466,9 @@ def build_merge(payback, out, bps_out=None, remixes=True, amiga=None, street_jun
         assert rom.d[site - GBA + 1] & 7 == r
         off = (sym['sf_eep_r%d' % r] & ~1) - (site + 4)
         struct.pack_into('<HH', rom.d, site - GBA, 0xf000 | ((off >> 12) & 0x7ff), 0xf800 | ((off >> 1) & 0x7ff))
-    for (site, old, new), what in ((MERGE_NO_REPORT, 'crime report'), (MERGE_PACE, 'frame limiter'), (MERGE_FX_CAP, 'effect cap')):
+    edits = [(MERGE_NO_REPORT, 'crime report'), (MERGE_FX_CAP, 'effect cap')]
+    edits.extend((patch, 'frame pacing') for patch in MERGE_PACE)
+    for (site, old, new), what in edits:
         assert struct.unpack_from('<H', rom.d, site - 0x08000000)[0] == old, '%s not at %x' % (what, site)
         mark(site, 2, what)
         struct.pack_into('<H', rom.d, site - 0x08000000, new)
