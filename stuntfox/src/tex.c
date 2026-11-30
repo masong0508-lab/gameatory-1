@@ -272,44 +272,6 @@ __attribute__((target("arm"), noinline)) void tex_flat_pairs(u8 *d, int n, int c
 {
     flat_pairs(d, n, color, row2);
 }
-#ifdef PS1
-/* Payback's 32x32 wave tile displaces horizontal reads from its 240-wide
-   reflection. Transfer consecutive image pixels like the GBA span loop. */
-void tex_water_row(u8 *d, int n, u32 uv, u32 duv, int row2)
-{
-    u32 offset = (u32)(d - r_target());
-    unsigned image = *(volatile u8 *)0x02002c4c;
-    const u8 *reflection = PB_REFLECTION + (image == 1 ? PB_REFLECTION_SIZE : 0) + offset;
-    const u8 *wave = PB_TEXTAB[PB_WAVE_TILE];
-    unsigned drift = (frame_count >> 4) & 63;
-    unsigned phase = drift < 32 ? drift : 63 - drift;
-    extern int sf_water_span(u8 *, int, u32, u32, int, const u8 *, const u8 *, unsigned);
-    if (sf_water_span(d, n, uv, duv, row2, reflection, wave, phase))
-        return;
-    while (n > 0) {
-        unsigned index = ((uv >> 6) & 0x3e0) | (uv >> 27);
-        unsigned shift = wave[(index + phase) & 1023];
-        /* Match the GBA's two-word bursts, single words and halfword ends. */
-        int width = n >= 2 && !((u32)d & 2) ? (n >= 4 ? 8 : 4) : 2;
-        if (width >= 4) {
-            shift &= ~3u;
-            if (shift == 112) shift = 116;   /* native displacement is 114..138 */
-            for (int x = 0; x < width; x += 4) {
-                *(u32 *)(d + x) = *(const u32 *)(reflection + x + shift);
-                if (row2) *(u32 *)(d + x + row2) = *(const u32 *)(reflection + x + row2 + shift);
-            }
-        } else {
-            shift &= ~1u;
-            *(u16 *)d = *(const u16 *)(reflection + shift);
-            if (row2) *(u16 *)(d + row2) = *(const u16 *)(reflection + row2 + shift);
-        }
-        d += width;
-        reflection += width;
-        n -= width / 2;
-        uv += duv * (width / 2);
-    }
-}
-#endif
 
 /* (a deck's polygon spills a pair or two past its cells: there it leaves what is drawn under it, not a
    neighbour's flat colour, water's blue in a line along a bridge) */

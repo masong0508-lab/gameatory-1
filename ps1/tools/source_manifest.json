@@ -862,7 +862,7 @@
     {
       "source": "merged/sfport.c",
       "target": "merged/sfport.c",
-      "sha256": "d15bd3fb73046e36df59b14ee512555c4543b1a8e3ab443a7536b0fc77e1db57"
+      "sha256": "d406dd3f57f225c5a5b9cfa6265b1663cc915eea09ec302d6de0af7d0f0e4103"
     },
     {
       "source": "merged/include/gba.h",

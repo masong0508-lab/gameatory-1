@@ -6,6 +6,8 @@
    (natbuild.py), so its memory accesses take the guest memory model too (irmem.py).  The assembly hooks Payback calls (keyhook.s,
    guard.s, cart32.s, radiodec.s) are not here: they run in the interpreter from the ROM and call the native C they call on the GBA. */
 #include "gba.h"
+#include "render.h"
+#include "tex.h"
 
 /* fill.s: rows scanlines from row between the 16.16 edges xl, xr (stepping sl, sr a row); a pixel is set when its centre lies between */
 #ifdef SFNAT_FASTSPAN
@@ -185,18 +187,46 @@ void tex_flat_cell(u8 *d, int n, int i, int row2);
 static u32 packuv(s32 X, s32 Z) { return ((u32)X << 14 & 0xffff0000u) | (u32)Z << 14 >> 16; }
 static const u32 mlvs[4] = {0x1b0603e0, 0x1c0800f0, 0x1d0a0038, 0x1e0c000c};
 
-/* texrun.s tex_walk: n pairs of pixels of a floor from d, split at the city cells' edges, each piece one run of its cell's tile */
-extern void tex_water_row(u8 *d, int n, u32 uv, u32 duv, int row2);
-int sf_water_span(u8 *d, int n, u32 uv, u32 duv, int row2, const u8 *base, const u8 *wave, unsigned phase)
+/* Payback's 32x32 wave tile displaces horizontal reads from its 240-wide
+   reflection. Transfer consecutive image pixels like the GBA span loop. */
+static void tex_water_row(u8 *d, int n, u32 uv, u32 duv, int row2)
 {
+    u32 offset = (u32)(d - r_target());
+    unsigned image = *(volatile u8 *)0x02002c4c;
+    const u8 *reflection = PB_REFLECTION + (image == 1 ? PB_REFLECTION_SIZE : 0) + offset;
+    const u8 *wave = PB_TEXTAB[PB_WAVE_TILE];
+    unsigned drift = (frame_count >> 4) & 63;
+    unsigned phase = drift < 32 ? drift : 63 - drift;
 #ifdef SFNAT_FASTSPAN
     extern int sf_fast_water_span(u8 *, int, u32, u32, int, const u8 *, const u8 *, unsigned);
-    return sf_fast_water_span(d, n, uv, duv, row2, base, wave, phase);
-#else
-    return 0;
+    if (sf_fast_water_span(d, n, uv, duv, row2, reflection, wave, phase))
+        return;
 #endif
+    while (n > 0) {
+        unsigned index = ((uv >> 6) & 0x3e0) | (uv >> 27);
+        unsigned shift = wave[(index + phase) & 1023];
+        /* Match the GBA's two-word bursts, single words and halfword ends. */
+        int width = n >= 2 && !((u32)d & 2) ? (n >= 4 ? 8 : 4) : 2;
+        if (width >= 4) {
+            shift &= ~3u;
+            if (shift == 112) shift = 116;   /* native displacement is 114..138 */
+            for (int x = 0; x < width; x += 4) {
+                *(u32 *)(d + x) = *(const u32 *)(reflection + x + shift);
+                if (row2) *(u32 *)(d + x + row2) = *(const u32 *)(reflection + x + row2 + shift);
+            }
+        } else {
+            shift &= ~1u;
+            *(u16 *)d = *(const u16 *)(reflection + shift);
+            if (row2) *(u16 *)(d + row2) = *(const u16 *)(reflection + row2 + shift);
+        }
+        d += width;
+        reflection += width;
+        n -= width / 2;
+        uv += duv * (width / 2);
+    }
 }
 
+/* texrun.s tex_walk: n pairs of pixels of a floor from d, split at the city cells' edges, each piece one run of its cell's tile */
 void tex_walk(u8 *d, int n, s32 X, s32 Z, s32 dX, s32 dZ, u32 ix, u32 iz, int row2, int color)
 {
     u32 duv = ((u32)dX << 14 & 0xffff0000u) + (u32)((s32)((u32)dZ << 3) >> 5);
