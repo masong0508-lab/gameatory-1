@@ -65,3 +65,51 @@ sf_hook_traffic:
     subs r3, #8
     bx lr
     .pool
+
+@ Payback's native actor step is capped at 19/120 s. A slower rendered frame
+@ still advances the level's mission clock by the actual interval. Both
+@ clocks retain the same 30 Hz phase; only the active level increment consumes
+@ the difference. r10 holds full elapsed ticks, r7 is the 120 Hz frame start.
+    .section .text.sf_hook_step_time, "ax"
+    .global sf_hook_step_time
+    .thumb_func
+sf_hook_step_time:
+    asrs r0, r2, #2
+    str r0, [r5]
+    mov r2, r10
+    cmp r2, #0
+    bmi 1f                         @ native divided timer restarted
+    cmp r2, #19
+    bls 1f
+    lsls r1, r7, #30
+    lsrs r1, r1, #30
+    adds r2, r2, r1
+    lsrs r2, r2, #2
+    subs r2, r2, r0
+    b 2f
+1:  movs r2, #0
+2:  ldr r1, =sf_clock_extra30
+    str r2, [r1]
+    bx lr
+    .pool
+
+    .section .text.sf_hook_level_time, "ax"
+    .global sf_hook_level_time
+    .thumb_func
+sf_hook_level_time:
+    ldr r0, [r5]                   @ current level clock
+    ldr r3, [r1]                   @ bounded actor step
+    cmp r0, #0
+    beq 1f                         @ first update of a level has no prior interval
+    push {r2}
+    ldr r2, =sf_clock_extra30
+    ldr r2, [r2]
+    adds r3, r3, r2
+    pop {r2}
+1:  bx lr
+    .pool
+
+    .section .bss.sf_clock_extra30, "aw", %nobits
+    .align 2
+sf_clock_extra30:
+    .space 4
