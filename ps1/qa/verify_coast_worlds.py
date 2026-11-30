@@ -121,7 +121,25 @@ def verify_shores(world, starts, cells):
     offsets = struct.unpack_from(f"<{nramp + 1}H", world, first)
     faces = first + 2 * (nramp + 1)
     last = faces + 8 * offsets[-1]
-    assert offsets[0] == 0 and 0 <= end - last < 4 and not any(world[last:end])
+    assert offsets[0] == 0 and last <= end
+    layers = {}
+    if end - last >= 8:
+        magic, first_deck, first_upper, separate = struct.unpack_from("<4H", world, last)
+        assert magic == 0x5544 and first_deck <= first_upper <= nbox and separate <= 1
+        last += 8
+        different = 0
+        if separate:
+            lower = struct.unpack_from(f"<{COUNT}H", world, last)
+            upper = struct.unpack_from(f"<{COUNT}H", world, starts[15])
+            for cell, (low, high) in enumerate(zip(lower, upper)):
+                if low != high:
+                    assert world[starts[14] + 4 * cell + 3], "Distinct lower texture without an upper deck"
+                    different += 1
+            assert different
+            last += 2 * COUNT
+        layers = {"first_deck_box": first_deck, "first_upper_box": first_upper,
+                  "distinct_lower_texture_cells": different}
+    assert 0 <= end - last < 4 and not any(world[last:end])
     assert all(a <= b for a, b in zip(offsets, offsets[1:]))
     dry_edges = 0
     for i in range(nramp):
@@ -149,7 +167,7 @@ def verify_shores(world, starts, cells):
                 assert wants.pop((tag & 3, k), None) == (h0, h1), f"Invalid shore face on ramp {i}"
                 dry_edges += 1
         assert not wants, f"Missing exposed shore on ramp {i}"
-    return {"packed_runs": offsets[-1], "verified_unit_edges": dry_edges}
+    return {"packed_runs": offsets[-1], "verified_unit_edges": dry_edges, **layers}
 
 
 def verify_quay(grid, cells, source):
