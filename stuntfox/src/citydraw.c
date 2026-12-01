@@ -14,6 +14,7 @@
 #include "tex.h"
 #include "planet.h"
 #include "settings.h"
+extern const u8 pl_island[NWORLD];               /* fixed per-map distant ground haze, mkplanet.py */
 static TexFloor ground = {65536, 65536, 0};      /* (the tiles: this map's, world_draw) */
 /* Payback's own colour for a tile seen from afar (light 0..3), as a raw palette index */
 static int tile_color(int id, int l, int fallback)
@@ -884,7 +885,10 @@ void world_draw(void)
                    r_cam_far(v3(0, 0, e), 3)};
 #ifdef MERGE
         if (tex_on)
-            r_poly_tex(q, 4, COLOR(M_ROAD, 2, vg_dark), 0, 1, PT_FLOOR, &ground);
+            /* The textured island's flat fallback is visible beyond the tile reach.
+               Match the actual map's surfaces instead of a nearly black road band.
+               Detailed ground, walls, and sector geometry are not changed. */
+            r_poly_tex(q, 4, 0x100 | pl_island[world_grid], 0, 1, PT_FLOOR, &ground);
         else
 #endif
         r_poly(q, 4, COLOR(M_ROAD, 2, vg_dark), 0, 1);

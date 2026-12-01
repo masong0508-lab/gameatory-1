@@ -12,6 +12,8 @@ SRC = STUNTFOX / 'src'
 sys.path.insert(0, str(STUNTFOX / 'tools'))
 import mkfar  # noqa: E402
 import mkpal  # noqa: E402
+import mkplanet  # noqa: E402
+import numpy as np  # noqa: E402
 import mkworld  # noqa: E402
 
 
@@ -29,6 +31,17 @@ def surface_data(colors, tiles):
             at = mkpal.TILE_BANK + tile * 1024
             rom[at:at + 1024] = pixels
     return rom
+
+
+class IslandColourTests(unittest.TestCase):
+    def test_map_haze_uses_weighted_rgb_not_palette_index_average(self):
+        pal = [(31, 0, 31)] * 256
+        pal[0] = (13, 16, 19)  # perfect match but reserved
+        pal[30] = (13, 16, 19)
+        pal[31] = (13, 16, 19)  # first tie wins
+        img = np.array([[[6, 10, 14], [14, 16, 18]]], dtype=float)
+        # Mean 10,13,16; 25% haze gives 13,16.25,19.5.
+        self.assertEqual(mkplanet.island_colour(img, pal), 30)
 
 
 class SurfaceColorTests(unittest.TestCase):
@@ -147,6 +160,7 @@ const s16 sin_table[4096];
 #include "tex.h"
 const u32 rtab[2048];
 const u8 pb_avg[TEX_IDS];
+const u8 pl_island[NWORLD] = {88, 71, 93, 84, 102, 99, 95, 90, 87, 92, 96};
 const u32 pb_mesh[(TEX_IDS + 31) / 32];
 u8 pb_shade[3][256];
 u8 pl_cover;
@@ -156,7 +170,14 @@ s32 tex_wall_far;
 void tex_floor(TexFloor *fl, s32 h) { abort(); }
 const u8 *tex_tile(int id) { abort(); }
 void tex_wall_setup(TexWall *t, V3 o, V3 along, V3 down) { abort(); }
-void __wrap_r_poly_tex(const V3 *v, int n, int color, int key, int bg, int type, const void *info) { abort(); }
+void __wrap_r_poly_tex(const V3 *v, int n, int color, int key, int bg, int type, const void *info)
+{
+    const TexFloor *fl = info;
+    if (n != 4 || key || !bg || type != PT_FLOOR || fl->tab != world.ctex || fl->k != 65536) abort();
+    printf("island %d %d %d %d", n, color, key, bg);
+    for (int i = 0; i < n; i++) printf(" %d %d %d", v[i].x, v[i].y, v[i].z);
+    puts("");
+}
 #else
 u16 prop_k;
 #endif
@@ -173,7 +194,15 @@ int main(int argc, char **argv)
     static const Cell cells[CITY * CITY];
     static const u16 sectors[512], items[1];
     static u16 far[512];
-    if (argc != 3) return 2;
+    if (argc < 3 || argc > 4) return 2;
+#ifdef MERGE
+    static const u16 ctex[CITY * CITY];
+    world.ctex = ctex;
+    if (argc == 4) {
+        tex_on = 1;
+        world_grid = atoi(argv[3]);
+    }
+#endif
     world.cell = cells;
     world.sector = sectors;
     world.item = items;
@@ -220,6 +249,16 @@ class FarDrawingTests(unittest.TestCase):
             '4 24 0 1 -4608 -512 -4608 11776 -512 -4608 11776 -512 11776 -4608 -512 11776',
             f'4 {expected} -1 1 -1024 -1024 5120 1024 -1024 5120 1024 -1024 7168 -1024 -1024 7168',
         ])
+
+    def test_textured_island_uses_fixed_map_color_with_identical_geometry(self):
+        for map_id, color in ((0, 88), (6, 95), (10, 96)):
+            with self.subTest(map=map_id):
+                result = subprocess.run([self.binaries['merge'], '201', '0', str(map_id)],
+                                        check=True, capture_output=True, text=True, timeout=5)
+                self.assertEqual(result.stdout.splitlines(), [
+                    f'island 4 {0x100 | color} 0 1 -4608 -512 -4608 11776 -512 -4608 11776 -512 11776 -4608 -512 11776',
+                    '4 457 -1 1 -1024 -1024 5120 1024 -1024 5120 1024 -1024 7168 -1024 -1024 7168',
+                ])
 
     def test_merge_uses_raw_palette_index_without_changing_submission(self):
         self.assert_draw('merge', 201, 0x100 | 201)
