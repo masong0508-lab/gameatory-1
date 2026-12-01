@@ -36,6 +36,18 @@ class InterpreterProvenanceTests(unittest.TestCase):
                             "-o", str(binary)], check=True)
             subprocess.run([binary, "dispatch"], check=True, timeout=15)
 
+    def test_fused_stock_interpreter(self):
+        # Exercise the exact production run-loop inlining option, including
+        # nested SWIs and cached ROM dispatch, not only the external step API.
+        with tempfile.TemporaryDirectory() as folder:
+            binary = Path(folder) / "fused-interpreter"
+            subprocess.run(["cc", "-std=c99", "-O2", "-DB3_IP_CACHE", "-DB3_IP_LOOP",
+                            "-I", str(INTERP), str(TESTS / "interp_provenance.c"),
+                            "-o", str(binary)], check=True)
+            for case in ("masks", "conditions", "writes", "nested", "dispatch"):
+                with self.subTest(case=case):
+                    subprocess.run([binary, case], check=True, timeout=15)
+
     def test_all_32768_live_masks_in_arm_and_thumb(self):
         self.run_case("masks")
 

@@ -200,6 +200,7 @@ PY
     fi
     if [ -z "$NO_INTERP" ]; then
         case " $CFL " in *" -DB3_IP_CACHE "*) ip_cache=-DB3_IP_CACHE ;; *) ip_cache= ;; esac
+        case " $CFL " in *" -DB3_IP_LOOP "*) ip_cache="$ip_cache -DB3_IP_LOOP" ;; esac
         if [ "$IW_BLOCK" = 1 ]; then
             if [ "$PASS" = 1 ]; then
                 run iw-block python3 ../merged/iwblock.py ../out/iw.bin "$WORK/guestblock.h"

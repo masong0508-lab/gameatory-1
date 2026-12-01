@@ -57,12 +57,12 @@
     {
       "source": "stage19/interp/interp.c",
       "target": "interp/interp.c",
-      "sha256": "92ba2ab89481b22c80c2acaf678c10bd36bb9387a04efb4bd897c143da2a2d50"
+      "sha256": "738220a2fb3e68de54fed5061c0c778d7f761d681199902a07246441abca58ac"
     },
     {
       "source": "stage19/interp/interp.h",
       "target": "interp/interp.h",
-      "sha256": "0bac572d0541cf7a5f74bf57b2683a1b59c9f6598f4f72001e1551d8cf060634"
+      "sha256": "3066139e033b3c50be1fad9e5388cabd7ee926b0e563397bf5f1f0128d6eba67"
     },
     {
       "source": "stage19/interp/interp_asm.s",
@@ -147,7 +147,7 @@
     {
       "source": "stage19/ps1rt/build.sh",
       "target": "ps1rt/build.sh",
-      "sha256": "1525d73dedf4c1cf55665046929c5cc08fc817fbb65e9e752975ca78c9cd40a1"
+      "sha256": "7b6751d99d9d4e10e54e0a336460c7c4256ea7fee32daf84d8e438e9c51fdbb4"
     },
     {
       "source": "stage19/ps1rt/clk.h",
@@ -797,7 +797,7 @@
     {
       "source": "stage19/tools12/build_msb.sh",
       "target": "tools12/build_msb.sh",
-      "sha256": "669ccd1d769d6c8e6e62347d90a0d1abcabc80cf27ee5f10ee58d9cdbe5010e6"
+      "sha256": "37069bd8697dbf3f68bc84923790b84fdb93a194ef585e40c8d6f2fd640dec66"
     },
     {
       "source": "stage19/tools12/translate_msb.sh",

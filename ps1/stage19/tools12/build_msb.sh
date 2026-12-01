@@ -21,7 +21,7 @@ flags=" -DMERGED ${2:-} "
 # The native CPU renderer leaves its texture atlas available for ROM backing.
 # Keep historical hardware experiments selectable for exact A/B comparisons.
 if [ "${B3_STOCK:-1}" = 1 ] && [[ $flags == *" -DMERGED_NATIVE "* && $flags == *" -DB3_SPU_CDDA_ONLY "* && $flags == *" -DB3_SPU_CACHE "* && $flags != *" -DB3_GPU_FRAME "* ]]; then
-    flags+=" -DB3_VRAM_CACHE -DB3_VRAM_FIRST -DB3_NATIVE_VBLANK -DB3_IP_CACHE"
+    flags+=" -DB3_VRAM_CACHE -DB3_VRAM_FIRST -DB3_NATIVE_VBLANK -DB3_IP_CACHE -DB3_IP_LOOP"
     if [ -n "${SFNAT:-}" ] && grep -Eq '^#define SF_NAT_SCALAR_SETS [1-9][0-9]*u$' "$SFNAT/sfnat_place.h"; then
         flags+=" -DB3_SCALAR_LINES"
     fi

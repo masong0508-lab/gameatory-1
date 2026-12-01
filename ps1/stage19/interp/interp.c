@@ -304,7 +304,14 @@ static u32 arm_step(IS*s){
   default: return 1;                      /* coprocessor / undefined */
   }
 }
-u32 interp_step(IS*s){ s->ev=0; ip_stat_steps++; ip_knew=0;
+/* Stock PS1: keep the instruction dispatcher inside the run loop, avoiding
+   a complete MIPS callee-save frame for each interpreted instruction. */
+#ifdef B3_IP_LOOP
+static inline __attribute__((always_inline)) u32 interp_step(IS*s){
+#else
+u32 interp_step(IS*s){
+#endif
+  s->ev=0; ip_stat_steps++; ip_knew=0;
   u32 u=(s->pc&1)?thumb_step(s):arm_step(s);
   if(ip_km|ip_knew){
     u32 active=ip_km, keep=active;

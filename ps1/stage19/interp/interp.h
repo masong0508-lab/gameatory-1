@@ -26,7 +26,9 @@ extern void ip_swi(IS*s,u32 num);
 extern u32 ip_is_host_iw(u32 a);                /* if a is a host address inside the IWRAM window: the guest 0x03xxxxxx address, else 0 */
 extern u32 ip_arm_code(u32 a);                  /* 1 if the (even) guest address starts ARM-state code */
 extern u32 ip_hle(IS*s,u32 target);            /* 1 if the embedding performed the guest routine at target natively (s->pc = return address) */
+#ifndef B3_IP_LOOP
 u32 interp_step(IS*s);
+#endif
 u32 interp_run(IS*s);                           /* runs from s->pc until control leaves to a host address (returned) */
 extern unsigned int ip_stat_steps, ip_stat_calls, ip_stat_undef;
 #endif
