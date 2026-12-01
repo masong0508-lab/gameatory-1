@@ -39,6 +39,9 @@ class InterpreterProvenanceTests(unittest.TestCase):
     def test_all_32768_live_masks_in_arm_and_thumb(self):
         self.run_case("masks")
 
+    def test_all_conditions_and_register_lists(self):
+        self.run_case("conditions")
+
     def test_region_folding_after_register_writes(self):
         self.run_case("writes")
 

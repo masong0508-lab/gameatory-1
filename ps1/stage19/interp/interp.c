@@ -68,14 +68,23 @@ static u32 ld8(u32 ea){ return ip_rd(ea,1); }
 static void st32(u32 ea,u32 v){ UNAL(ea,3); ip_wr(ea&~3u,4,v); }
 static void st16(u32 ea,u32 v){ UNAL(ea,1); ip_wr(ea&~1u,2,v&0xffff); }
 static void st8(u32 ea,u32 v){ ip_wr(ea,1,v&0xff); }
-static u32 cond_ok(u32 cc,u32 f){
-  u32 n=(f>>31)&1,z=(f>>30)&1,c=(f>>29)&1,v=(f>>28)&1;
-  switch(cc){
-  case 0: return z; case 1: return !z; case 2: return c; case 3: return !c; case 4: return n; case 5: return !n; case 6: return v; case 7: return !v;
-  case 8: return c&&!z; case 9: return !c||z; case 10: return n==v; case 11: return n!=v; case 12: return !z&&n==v; case 13: return z||n!=v; case 14: return 1; default: return 0;
-  }
+/* A bit for each possible NZCV nibble, indexed by the encoded condition.
+   The condition fields in ARM and Thumb instructions are always 0..15.
+   A short, constant-time lookup avoids the indirect switch and flag unpacking
+   on the R3000A. AL is handled by the ARM caller without a table access. */
+static inline u32 cond_ok(u32 cc,u32 f){
+  static const u16 pass[16]={0xf0f0,0x0f0f,0xcccc,0x3333,0xff00,0x00ff,0xaaaa,0x5555,
+                             0x0c0c,0xf3f3,0xaa55,0x55aa,0x0a05,0xf5fa,0xffff,0};
+  return (pass[cc]>>(f>>28))&1u;
 }
-static u32 popcnt16(u32 x){ u32 n=0; while(x){ n+=x&1; x>>=1; } return n; }
+/* Register lists are 8 or 16 bits. Count all bits in fixed steps rather
+   than shifting through the list one bit at a time. */
+static inline u32 popcnt16(u32 x){
+  x-= (x>>1)&0x5555u;
+  x=(x&0x3333u)+((x>>2)&0x3333u);
+  x=(x+(x>>4))&0x0f0fu;
+  return (x+(x>>8))&31u;
+}
 /* a branch-exchange / pc write: set state from bit 0 */
 static void bx(IS*s,u32 t){ s->pc=t; s->ev=3; }
 /* Region-constant folding at the producer (stage 8).  The translator rewrites literals and mov/lsl-built bases of the GBA RAM/IO/PAL/VRAM/OAM windows to host addresses at translation time (const-prop);
@@ -217,7 +226,7 @@ static u32 thumb_step(IS*s){
 /* ---------------------------------------------------------------- ARM */
 static u32 arm_step(IS*s){
   u32 pc=s->pc&~3u; u32 in=ip_opcode(pc,4); u32 *r=s->r; s->pc=pc+4;
-  if(!cond_ok(in>>28,s->f)) return 0;
+  if((in>>28)!=14 && !cond_ok(in>>28,s->f)) return 0;
 #define RV(i) ((i)==15?(pc+8):r[i])
   u32 c=(s->f&IF_C)?1:0;
   switch((in>>25)&7){
@@ -319,9 +328,13 @@ static u32 interp_run1(IS*s);
 /* A run nested in another one (SWI 5 in interpreted code -> h_vbl and the translated IRQ handler -> a miss into the interpreter) starts with no immediates
    and must not drop or replace the ones of the run it interrupts: the outer run's ip_km/ip_kv are kept across it. */
 u32 interp_run(IS*s){
-  u32 km=ip_km, kv[15], i; for(i=0;i<15;i++) kv[i]=ip_kv[i];
+  u32 km=ip_km, kv[15], i;
+  /* When no provenance is live, the saved values cannot be observed.
+     This is the ordinary top-level entry (and an empty nested entry). */
+  if(km) for(i=0;i<15;i++) kv[i]=ip_kv[i];
   ip_km=0; u32 h=interp_run1(s);
-  ip_km=km; for(i=0;i<15;i++) ip_kv[i]=kv[i];
+  ip_km=km;
+  if(km) for(i=0;i<15;i++) ip_kv[i]=kv[i];
   return h;
 }
 static u32 interp_run1(IS*s){

@@ -145,6 +145,43 @@ static void test_all_masks(void)
     }
 }
 
+/* Independent ARM condition definitions, all flag and condition values. */
+static u32 reference_cond(u32 cc, u32 f)
+{
+    int n=!!(f&IF_N), z=!!(f&IF_Z), c=!!(f&IF_C), v=!!(f&IF_V);
+    const int truth[] = {z,!z,c,!c,n,!n,v,!v,c&&!z,!c||z,n==v,n!=v,!z&&n==v,z||n!=v,1,0};
+    return truth[cc];
+}
+
+static void test_conditions_and_lists(void)
+{
+    for (u32 cc=0; cc<16; ++cc) for (u32 nibble=0; nibble<16; ++nibble) {
+        u32 flags=nibble<<28, answer=reference_cond(cc,flags);
+        /* Keep low flag bits irrelevant; exercise production ARM MOV. */
+        expect("condition result",cond_ok(cc,flags|0x1234),answer);
+        u32 op=(cc<<28)|0x03a00042u;
+        programs[0]=(Program){OUTER_PC,4,&op,1};
+        IS s={.pc=OUTER_PC,.f=flags,.r={[0]=0x99}};
+        ip_km=0;
+        expect("ARM condition defined",interp_step(&s),0);
+        expect("conditional ARM MOV",s.r[0],answer?0x42:0x99);
+        expect("ARM flags unchanged",s.f,flags);
+        if(cc<14) {
+            op=0xd002u|(cc<<8); /* conditional Thumb branch, +4 */
+            programs[0]=(Program){OUTER_PC,2,&op,1};
+            s.pc=OUTER_PC|1u; s.f=flags; ip_km=0;
+            expect("Thumb branch defined",interp_step(&s),0);
+            expect("conditional Thumb branch",s.pc,OUTER_PC+(answer?9:3));
+            expect("Thumb branch event",s.ev,answer?3:0);
+        }
+    }
+    for (u32 list=0; list<=0xffffu; ++list) {
+        u32 count=0;
+        for(u32 bit=0;bit<16;++bit) count+=(list>>bit)&1u;
+        expect("register list popcount",popcnt16(list),count);
+    }
+}
+
 static void test_guest_writes(void)
 {
     static const u32 thumb[] = {
@@ -222,6 +259,17 @@ static void test_nested_run(void)
     expect("outer saved value restored across steps", state.r[2], 0x801f0000u);
     expect("nested provenance stays local", state.r[6], 0x02000000u);
     expect("unrelated outer register still folds", state.r[5], 0x801b0000u);
+
+    /* A nested call starting with an empty mask may create its own
+       provenance; neither it nor a top-level return may leak that mask. */
+    static const u32 empty_outer[] = {0xdf05, 0x0601, 0x4770};
+    programs[0]=(Program){OUTER_PC,2,empty_outer,3};
+    state=(IS){.pc=OUTER_PC|1,.r={[0]=2,[14]=HOST_RETURN}};
+    ip_km=0;
+    expect("empty outer run return",interp_run(&state),HOST_RETURN);
+    expect("empty outer run has no folded immediate",state.r[1],0x02000000u);
+    expect("empty top-level mask restored",ip_km,0);
+    expect("second nested execution",swi_count,2);
 }
 
 #ifdef B3_IP_CACHE
@@ -261,6 +309,8 @@ int main(int argc, char **argv)
         return 2;
     if (strcmp(argv[1], "masks") == 0)
         test_all_masks();
+    else if (strcmp(argv[1], "conditions") == 0)
+        test_conditions_and_lists();
     else if (strcmp(argv[1], "writes") == 0)
         test_guest_writes();
     else if (strcmp(argv[1], "nested") == 0)
