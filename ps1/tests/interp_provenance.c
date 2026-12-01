@@ -219,6 +219,28 @@ static void test_guest_writes(void)
     }
 }
 
+/* Immediate writes to PC must not index the 15-register provenance array;
+   mapped values and condition-failed MOVs do not introduce new provenance. */
+static void test_immediate_edges(void)
+{
+    const u32 ops[]={0xe3a0f004u,0xe3a00402u,0x03a01003u};
+    IS s={.pc=OUTER_PC,.r={[0]=0x99,[1]=0x44,[15]=0x12345678}};
+    ip_km=1u<<1; ip_kv[1]=0x44;
+    programs[0]=(Program){OUTER_PC,4,ops,3};
+    expect("MOV PC defined",interp_step(&s),0);
+    expect("MOV PC target",s.pc,4);
+    expect("MOV PC branch",s.ev,3);
+    expect("MOV PC no provenance",ip_km,1u<<1);
+    s.pc=OUTER_PC+4;
+    expect("mapped MOV defined",interp_step(&s),0);
+    expect("mapped MOV value",s.r[0],0x801b0000u);
+    expect("mapped MOV no new provenance",ip_km,1u<<1);
+    s.pc=OUTER_PC+8; s.f=0;
+    expect("predicated MOV defined",interp_step(&s),0);
+    expect("predicated MOV value unchanged",s.r[1],0x44);
+    expect("predicated MOV keeps old provenance",ip_km,1u<<1);
+}
+
 void ip_swi(IS *state, u32 number)
 {
     (void)state;
@@ -311,8 +333,10 @@ int main(int argc, char **argv)
         test_all_masks();
     else if (strcmp(argv[1], "conditions") == 0)
         test_conditions_and_lists();
-    else if (strcmp(argv[1], "writes") == 0)
+    else if (strcmp(argv[1], "writes") == 0) {
         test_guest_writes();
+        test_immediate_edges();
+    }
     else if (strcmp(argv[1], "nested") == 0)
         test_nested_run();
 #ifdef B3_IP_CACHE

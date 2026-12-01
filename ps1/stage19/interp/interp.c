@@ -91,10 +91,15 @@ static void bx(IS*s,u32 t){ s->pc=t; s->ev=3; }
    the interpreter does the same at the instruction that builds them: pc-relative literals (ip_map), ARM mov/mvn immediates, and lsl-by-immediate of a byte-sized value (movs r0,#3; lsls r0,r0,#24).
    Nothing folds a register on exit any more: stage 7 normalised r0-r12 on every exit, which rewrote data that merely looked like a region address (a bit accumulator 0x03404000 became 0x801f4000). */
 /* stage 20: only a value that an immediate move put into the source register (and nothing has changed since) is folded by a shift: ip_km has a bit per register
-   holding such an immediate, ip_kv its value (set from ip_knew after the step, cleared once the register holds another value).  A computed small value shifted left is data, not a region base:
+   holding such an immediate, ip_kv its value (recorded by the immediate producer, cleared once the register holds another value).  A computed small value shifted left is data, not a region base:
    the IWRAM span renderer (0x03002e14) builds its row counter as height<<23, and height 4 gave 0x02000000 = EWRAM, folded to 0x801b0000; the 255-row loop that
    followed wrote past the VRAM shadow into the 3D renderer's code (vehicle crash).  The translator folds translation-time constants only. */
-static u32 ip_km, ip_knew, ip_kv[15];
+static u32 ip_km, ip_kv[15];
+/* One instruction can establish at most one immediate. Record it when the
+   producer writes the value; the following value audit will retain it. */
+static inline void remember_imm(u32 rd,u32 value){
+  if(rd<15){ ip_kv[rd]=value; ip_km|=1u<<rd; }
+}
 static inline u32 fold_lsl(u32 rs,u32 src,u32 amt,u32 res){ return (amt>=16 && src<=0xffu && ((ip_km>>rs)&1))?ip_map(res):res; }
 /* ---------------------------------------------------------------- Thumb */
 #ifdef B3_IP_CACHE
@@ -128,7 +133,7 @@ static u32 thumb_step(IS*s){
   case 4: case 5: case 6: case 7: {     /* mov/cmp/add/sub imm8 */
     rd=(hw>>8)&7; imm=hw&0xff;
     switch((hw>>11)&3){
-    case 0: r[rd]=imm; setnz(s,imm); ip_knew|=1u<<rd; break;
+    case 0: r[rd]=imm; setnz(s,imm); remember_imm(rd,imm); break;
     case 1: subc(s,r[rd],imm,1,1); break;
     case 2: r[rd]=addc(s,r[rd],imm,0,1); break;
     default: r[rd]=subc(s,r[rd],imm,1,1); }
@@ -265,7 +270,7 @@ static u32 arm_step(IS*s){
       else { a=RV(rn); b=sh_imm(type,RV(rm),(in>>7)&31,&shc); }
     }
     u32 res=dp(s,op,a,b,shc,sf,&wr);
-    if(wr&&op==13){ if(((in>>25)&7)==1){ u32 m=ip_map(res); if(m==res) ip_knew|=1u<<rd; res=m; } else if(!(in&0x10)&&((in>>5)&3)==0) res=fold_lsl(in&15,RV(in&15),(in>>7)&31,res); }     /* mov rd,#imm / mov rd,rm,lsl #n of an immediate (ip_km) */
+    if(wr&&op==13){ if(((in>>25)&7)==1){ u32 m=ip_map(res); if(m==res) remember_imm(rd,res); res=m; } else if(!(in&0x10)&&((in>>5)&3)==0) res=fold_lsl(in&15,RV(in&15),(in>>7)&31,res); }     /* mov rd,#imm / mov rd,rm,lsl #n of an immediate (ip_km) */
     if(wr){ if(rd==15){ s->pc=res&~3u; s->ev=3; } else r[rd]=res; }
     return 0; }
   case 2: case 3: {                      /* single data transfer */
@@ -311,9 +316,9 @@ static inline __attribute__((always_inline)) u32 interp_step(IS*s){
 #else
 u32 interp_step(IS*s){
 #endif
-  s->ev=0; ip_stat_steps++; ip_knew=0;
+  s->ev=0; ip_stat_steps++;
   u32 u=(s->pc&1)?thumb_step(s):arm_step(s);
-  if(ip_km|ip_knew){
+  if(ip_km){
     u32 active=ip_km, keep=active;
     /* Start at r4 if the low group is empty. A one-hot bit greater than the
        live mask has passed its highest set bit. */
@@ -321,8 +326,6 @@ u32 interp_step(IS*s){
     for(u32 bit=1u<<i;bit<=active;bit<<=1,i++)
       if((active&bit) && s->r[i]!=ip_kv[i]) keep&=~bit;
     if(keep!=active) ip_km=keep;
-    u32 m=ip_knew&0x7fffu;
-    for(u32 i=0;m;i++,m>>=1) if(m&1){ ip_kv[i]=s->r[i]; ip_km|=1u<<i; }
   }
   return u; }
 /* ---------------------------------------------------------------- run loop */
