@@ -19,7 +19,7 @@ SOURCE = PACKAGE / "source" if BUNDLED else PACKAGE.parents[2]
 LEGACY_REV = "d02652abe643a8be4a38e5eda278b10ae12d0eb5"
 ROM_SHA256 = "c2705bbcc193dc872ac481ea9c98c8f96ebee0dbcbbe44322226f0eff60665f1"
 TOOLS = ("bash", "sh", "patch", "clang", "ld.lld", "llvm-objcopy", "llvm-nm",
-         "llvm-readelf", "llvm-link", "llvm-dis", "llvm-objdump", "opt", "genisoimage",
+         "llvm-readelf", "llvm-link", "llvm-dis", "llvm-objdump", "llvm-extract", "opt", "genisoimage",
          "isoinfo", "ffmpeg", "sha256sum")
 SEEDS = ("cov_L3.pkl", "rank_S0.pkl", "rank_B.pkl", "rank_S.pkl")
 PYTHON = sys.executable

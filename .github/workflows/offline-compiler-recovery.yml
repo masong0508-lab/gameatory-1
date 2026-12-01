@@ -46,7 +46,7 @@ jobs:
           set -euo pipefail
           root="$PWD/offline-tools"
           mkdir -p "$root/bin" "$root/lib" "$root/cores"
-          for name in clang ld.lld llvm-nm llvm-objcopy llvm-objdump llvm-readelf llvm-ar llvm-ranlib llvm-strip llvm-size llvm-link llvm-dis opt; do
+          for name in clang ld.lld llvm-nm llvm-objcopy llvm-objdump llvm-readelf llvm-ar llvm-ranlib llvm-strip llvm-size llvm-link llvm-dis llvm-extract opt; do
             cp -L "/usr/lib/llvm-19/bin/$name" "$root/bin/$name"
           done
           for name in genisoimage isoinfo chdman; do
@@ -71,6 +71,7 @@ jobs:
           "$root/bin/clang" --target=armv4t-none-eabi -x c -c -o "$RUNNER_TEMP/arm.o" - <<< 'int check(void){return 1;}'
           "$root/bin/clang" --target=mipsel-none-elf -x c -c -o "$RUNNER_TEMP/mips.o" - <<< 'int check(void){return 1;}'
           "$root/bin/llvm-nm" "$RUNNER_TEMP/arm.o"
+          "$root/bin/llvm-extract" --version
           tar -czf offline-tools.tar.gz offline-tools
           sha256sum offline-tools.tar.gz > offline-tools.sha256
       - uses: actions/upload-artifact@v4

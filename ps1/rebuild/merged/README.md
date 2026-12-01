@@ -1,6 +1,6 @@
 # Build Star-FlyBack for PlayStation
 
-From a full checkout, run the commands below on Linux with Python 3.12, LLVM 19 (including clang, lld and the LLVM tools), genisoimage, ffmpeg, patch, NumPy, Pillow and Unicorn 2.1.4. The build uses your original European Payback GBA cartridge dump and writes generated game data and a CUE/BIN disc to a new directory outside the checkout.
+From a full checkout, run the commands below on Linux with Python 3.12, LLVM 19 (including clang, lld, llvm-extract and the other LLVM tools), genisoimage, ffmpeg, patch, NumPy, Pillow and Unicorn 2.1.4. The build uses your original European Payback GBA cartridge dump and writes generated game data and a CUE/BIN disc to a new directory outside the checkout.
 
 ```sh
 export PATH="/usr/lib/llvm-19/bin:$PATH"
