@@ -1,8 +1,9 @@
 name: Offline compiler recovery
 on:
   push:
-    branches: [recovery/llvm19-offline-20261130]
+    branches: [main, recovery/llvm19-offline-20261130]
     paths: [.github/workflows/offline-compiler-recovery.yml]
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -17,6 +18,7 @@ jobs:
       - name: Export pinned simulator source
         run: |
           git archive --format=tar.gz --prefix=legacy/ -o legacy-simulator.tar.gz d02652abe643a8be4a38e5eda278b10ae12d0eb5 ps1
+          git rev-parse d02652abe643a8be4a38e5eda278b10ae12d0eb5 > legacy-commit.txt
           git rev-parse 'd02652abe643a8be4a38e5eda278b10ae12d0eb5^{tree}' > legacy-tree.txt
           sha256sum legacy-simulator.tar.gz > legacy-simulator.sha256
       - uses: actions/upload-artifact@v4
@@ -26,6 +28,7 @@ jobs:
             legacy-simulator.tar.gz
             legacy-simulator.sha256
             legacy-tree.txt
+            legacy-commit.txt
           retention-days: 7
   toolchain:
     runs-on: ubuntu-24.04

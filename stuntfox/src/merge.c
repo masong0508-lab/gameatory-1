@@ -3866,6 +3866,7 @@ typedef int (*Rand)(int);
 #define PICK_X 0x0803cf6e                             /* the chooser's return addresses: x, then y */
 #define PICK_Y 0x0803cf78
 static u32 filler_corner, filler_clock;
+static u8 filler_valid;
 static u8 filler_box[4] = {0, CITY - 1, 0, CITY - 1}; /* x0, x1, z0, z1 of the cells that are not filler */
 static void filler_find(void)
 {
@@ -3883,13 +3884,18 @@ static void filler_find(void)
     if (n <= CITY * CITY / 2) { x0 = z0 = 0; x1 = z1 = CITY - 1; }
     filler_box[0] = x0; filler_box[1] = x1; filler_box[2] = z0; filler_box[3] = z1;
     filler_corner = c;
-    filler_clock = PB_LEVEL_CLOCK + 1;                /* (a new level starts the clock again; one scan a tick at most: the chooser draws thousands) */
+    filler_valid = 1;
 }
 __attribute__((noinline)) int sf_pick_rand(int n)
 {
     u32 from = (u32)__builtin_return_address(0) & ~1u;
-    if (PB_GRID[0] != filler_corner || PB_LEVEL_CLOCK + 1 < filler_clock || !filler_clock)
+    u32 now = PB_LEVEL_CLOCK;
+    /* Zero and UINT32_MAX are valid clocks. Compare with the last observed
+       tick, not the last scan, so a restart after a long stable interval
+       still invalidates the cache without rescanning at a normal wrap. */
+    if (!filler_valid || PB_GRID[0] != filler_corner || sf_clock_backwards(filler_clock, now))
         filler_find();
+    filler_clock = now;
     if (from != PICK_X && from != PICK_Y)
         return PB_RAND(n);
     int lo = filler_box[from == PICK_X ? 0 : 2], hi = filler_box[from == PICK_X ? 1 : 3];
