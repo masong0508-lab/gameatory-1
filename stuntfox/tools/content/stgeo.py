@@ -976,7 +976,7 @@ def deck():
     r.scheme = c.name
     r.ceil_c, r.floor_c = (c.dark, 0), (c.floor, 2)
     r.window(-1140, 150, 1140, 1100)
-    r.sky = (100, 100)
+    r.sky = (130, 100)                                       # (the moon at the screen's x 170, clear of the credits on the top row)
     shell(r, c.wall, c.panel, c.dark, dado=150)
     window_frame(r, c.frame, t=24, mullions=(-570, 0, 570), top=False)
     front(r, c.dark, c.lamp)
@@ -1001,7 +1001,8 @@ def deck():
     r.person(W.ROOK, -330, ZC, cond=W.FF)
     r.look('deck_bench', -800, UZ, r=120, ly=260)
     r.look('deck_rail', 130, UZ, r=120, ly=420)
-    r.look('deck_light', 470, UZ, r=100, ly=560)
+    r.look('deck_light', 470, UZ, r=100, ly=0)               # (no mark: the light is in the sky, which stands still while
+                                                             # the camera follows; a mark in front of the glass would point wide)
     r.look('deck_scope', 860, UZ, r=120, ly=420)
     return r
 

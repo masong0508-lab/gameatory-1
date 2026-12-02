@@ -285,6 +285,7 @@ station:;
 
 #ifdef MERGE
 int sw_solid(V3 p, Hit *h);
+int sw_on(void);
 extern u8 sw_moon_near;            /* spacewalk.c: the camera is within reach of the moon's box (nothing out there else is asked) */
 #endif
 /* the station and the asteroids (far above the city: Thumb, in ROM) */
@@ -314,6 +315,13 @@ static COLD int space_hit(V3 p, Hit *h)
         h->dist = (best + 1) << FX;
         return 1;
     }
+#ifdef MERGE
+    /* what stands out of the hub (the tower, the mast, the solar wings, the keel) for the space walker. The Arwing's hull
+       meets them in spacegame.c's station_parts, after its own step (a wing is thinner than a tick's flight: it is met
+       on the face it came to), and during a walk the empty Arwing flies by itself and asks nothing here */
+    if (sw_on() && sg_station_hit(p, h))
+        return 1;
+#endif
     if ((dx > 29000 || dx < -29000 || dz > 29000 || dz < -29000 || dy > 12000 || dy < -12000))
         goto moon;                                          /* (the rocks all lie within that of the station) */
     for (int i = 0; i < nrocks; i++) {
