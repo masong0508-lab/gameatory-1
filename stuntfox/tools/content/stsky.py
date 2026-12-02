@@ -35,8 +35,8 @@ MAPS = {
 }
 CX, CY, R = 240, 700, 560           # the world: a disc whose top edge crosses the lower part of the picture
 SUN = (-0.9, 0.1, 0.42)             # from the left and a little toward us: day on the left, night on the right
-MOON_AT, MOON_R = (250, 40), 10
-GATE_AT = (110, 34)
+MOON_AT, MOON_R = (300, 118), 10    # (the moon and the gate hang low, near the world's edge: a window is at most
+GATE_AT = (150, 122)                # some 70 rows tall, and the deck's shows all three)
 
 
 class Rand:
@@ -56,8 +56,9 @@ def ground(x, y):
     lit = nx * SUN[0] + ny * SUN[1] + nz * SUN[2]
     land = math.sin(11 * nx + 0.8) * math.cos(8 * nz - 0.4) + 0.5 * math.sin(19 * nz + 5 * nx) + 0.35 * math.sin(23 * nx - 7 * nz + 1)
     cloud = math.sin(31 * nz + 5 * math.sin(4 * nx + 0.5)) + 0.6 * math.sin(13 * nx + 23 * nz + 2)
-    if lit < 0:                                             # night: the land is known only by its lights
-        if land > 0.5 and (x * 7 + y * 13 + (x * y) % 11) % 23 == 0:
+    if lit < 0:                                             # night: the land is known only by its lights, the traffic on its
+        u = x // 6                                          # roads in short streaks (a streak is one run: the hub's window
+        if land > 0.5 and (u * 7 + y * 13 + (u * y) % 11) % 23 == 0:    # shows a band of them, and every run costs)
             return WARM
         return NIGHT
     dusk = lit < 0.07
