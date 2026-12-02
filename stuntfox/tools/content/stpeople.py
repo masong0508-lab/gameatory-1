@@ -26,7 +26,8 @@ A pixel is filled when its centre is inside a polygon: at 45 pixels a unit is a 
 
 python3 tools/content/stpeople.py [out directory]    checks the figures and, with a directory, writes pictures of them as
 the game draws them (every side, 1x and 4x, on light and dark floors; STATION_PALETTE=<json> shows the screen's colours)
-python3 tools/content/stpeople.py sort               counts the pixels the bucket sort gets wrong, over sides and cameras
+python3 tools/content/stpeople.py sort [names]       counts the pixels the bucket sort gets wrong, over sides and cameras
+                                                     (sortall: every side for the crew too, not only those they are seen from)
 """
 import contextlib
 import math
@@ -46,6 +47,8 @@ MAX_V, MAX_PARTS, MAX_FACES = 56, 3, 70
 
 # slots every figure uses the same way (the rest are each figure's own; 0, 11 and 13 stay free)
 SHADOW, INK = 1, 2
+# every face of a box sorted by its farthest point (a limb beside a body: see Fig)
+FAR = {n: MF_BACK for n in ('x+', 'x-', 'y+', 'y-', 'z+', 'z-')}
 
 
 def _unit(v):
@@ -280,10 +283,14 @@ def rook():
     shadow(f, 58, 36)
     for sx in (-1, 1):
         leg(f, sx, 19, 62, TROUSER, BOOT, hw=13, hd=14, ankle=16)
-    coat = f.prism('coat', 'y', ((0, 62, 0), (43, 25)), ((0, 178, 0), (47, 23)), NAVY, L_BODY, ('y-', 'z-'), flag={'z+': MF_BACK, 'y+': MF_BACK})
+    coat = f.prism('coat', 'y', ((0, 62, 0), (43, 25)), ((0, 178, 0), (47, 23)), NAVY, L_BODY, ('y-', 'z-', 'z+'), flag=FAR)
+    # its front in two: the hem by its middle (so that it covers the tops of his legs), the rest by its farthest point (so
+    # that it stays under its buttons)
+    f.poly('coat hem', [(-43, 62, 25), (43, 62, 25), (44.5, 104, 24.3), (-44.5, 104, 24.3)], NAVY, L_BODY, out=(0, 0, 1))
+    f.poly('coat front', [(-44.5, 104, 24.3), (44.5, 104, 24.3), (47, 178, 23), (-47, 178, 23)], NAVY, L_BODY, MF_BACK, out=(0, 0, 1))
     for sx in (-1, 1):                 # (its back in two halves: the arm behind it then sorts against the half it lies on)
         f.poly('coat back', [(sx * 43, 62, -25), (0, 62, -25), (0, 178, -23), (sx * 47, 178, -23)], NAVY, L_BODY, out=(0, 0, -1))
-        for y in (156, 116):
+        for y in (156, 122):
             f.mark('button', coat['z+'], (sx * 9 - 5, sx * 9 + 5, y - 5, y + 5), GOLD, L_BADGE, MF_GLOW)
         f.mark('tab', coat['y+'], (sx * 37 - 9, sx * 37 + 9, -9, 9), GOLD, L_BADGE, MF_GLOW)
     head = f.prism('head', 'y', ((0, 178, 2), (30, 24)), ((0, 232, 0), (26, 22)), WHITE, L_HEAD, ('y-',), paint={'z-': GREY},
@@ -292,14 +299,14 @@ def rook():
         f.mark('eye', head['z+'], (sx * 15 - 4.5, sx * 15 + 4.5, 208, 216), IRIS, L_MARK, MF_GLOW, lift=2)
         f.mark('stripe', head['z+'], (sx * 15 - 9, sx * 15 + 9, 193, 232), STRIPE, L_MARK, MF_GLOW)
         f.mark('stripe', head['y+'], (sx * 15 - 8.5, sx * 15 + 8.5, -22, 22), STRIPE, L_CROWN, MF_GLOW)
-        f.box('ear', sx * 21 - 7, sx * 21 + 7, 232, 246, -12, -1, STRIPE, L_EAR, ('y-', 'x-' if sx > 0 else 'x+'), paint={'y+': WHITE})
+        f.box('ear', sx * 21 - 7, sx * 21 + 7, 232, 246, -14, -3, STRIPE, L_EAR, ('y-', 'x-' if sx > 0 else 'x+'), paint={'y+': WHITE})
     f.prism('muzzle', 'z', ((0, 196, 25), (12, 9)), ((0, 195, 43), (8, 6)), MUZZLE, L_SNOUT, ('z-', 'y-'), paint={'z+': INK})
     # the right arm brings a tin mug of tea to his chest
-    f.prism('arm', 'y', ((54, 126, 14), (7, 9)), ((55, 177, 0), (8, 10)), NAVY, L_ARM, ('y-', 'x-'))
-    f.prism('forearm', 'x', ((30, 138, 31), (6, 6)), ((61, 133, 30), (7, 7)), NAVY, L_HAND, ('x-', 'z-', 'y-'))
-    f.box('mug', 13, 30, 133, 154, 25, 40, TIN, L_PROP, ('y-', 'z-'), paint={'y+': TEA})
+    f.prism('arm r', 'y', ((54, 126, 14), (7, 9)), ((55, 177, 0), (8, 10)), NAVY, L_ARM, ('y-', 'x-'), flag=FAR)
+    f.prism('forearm', 'x', ((30, 138, 33), (6, 6)), ((61, 133, 32), (7, 7)), NAVY, L_HAND, ('x-', 'z-', 'y-'))
+    f.box('mug', 13, 30, 133, 154, 27, 42, TIN, L_PROP, ('y-', 'z-'), paint={'y+': TEA})
     # the left one is behind his back
-    f.prism('arm', 'y', ((-54, 126, -14), (7, 9)), ((-55, 177, 0), (8, 10)), NAVY, L_ARM, ('y-', 'x+'))
+    f.prism('arm l', 'y', ((-54, 126, -14), (7, 9)), ((-55, 177, 0), (8, 10)), NAVY, L_ARM, ('y-', 'x+'), flag=FAR)
     f.prism('forearm', 'x', ((-61, 124, -30), (7, 6)), ((-6, 120, -30), (6, 6)), NAVY, L_ARM, ('z+', 'y-'), paint={'x+': MUZZLE})
     return f, pal
 
@@ -322,15 +329,16 @@ def pip():
     shadow(f, 42, 27)
     for sx in (-1, 1):
         leg(f, sx, 14, 86, OVERALL, BOOT, hw=11, hd=12)
-    body = f.prism('overalls', 'y', ((0, 86, 0), (27, 16)), ((0, 166, 0), (29, 15)), OVERALL, L_BODY, ('y-',), paint={'y+': TEE}, flag={'z+': MF_BACK})
+    body = f.prism('overalls', 'y', ((0, 86, 0), (27, 16)), ((0, 166, 0), (29, 15)), OVERALL, L_BODY, ('y-',), paint={'y+': TEE},
+                   flag={'z+': MF_BACK, 'x+': MF_BACK, 'x-': MF_BACK})
     for sx in (-1, 1):                 # (the tee beside the overalls' bib)
-        f.mark('tee', body['z+'], [(sx * 15, 165.5), (sx * 28.5, 165.5), (sx * 28, 146), (sx * 15, 146)], TEE, L_BADGE)
+        f.mark('tee', body['z+'], [(sx * 15, 165), (sx * 27.5, 165), (sx * 27, 146), (sx * 15, 146)], TEE, L_BADGE)
     with f.turned((0, 90, 0), rz=-7):
         f.box('belt', -30, 30, 84, 96, -18, 18, BELT, L_BADGE, ('y-', 'y+'))
     # the right arm: a big spanner over his shoulder
     f.prism('arm', 'y', ((40, 124, -2), (6, 7)), ((36, 165, 0), (6, 8)), TEE, L_ARM, ('y-', 'x-'))
     f.prism('forearm', 'z', ((40, 130, 5), (6, 6)), ((40, 152, 27), (6, 6)), FUR, L_HAND, ('z-', 'x-'))
-    f.prism('spanner', 'y', ((40, 155, 28), (4, 4)), ((45, 218, -20), (9, 5)), TOOL, L_PROP, ('y-',))
+    f.prism('spanner', 'y', ((40, 155, 28), (4, 4)), ((52, 216, -18), (9, 5)), TOOL, L_PROP, ('y-',))
     # the left hand on his hip
     f.prism('arm', 'y', ((-50, 126, -2), (6, 7)), ((-36, 165, 0), (6, 8)), TEE, L_ARM, ('y-', 'x+'))
     f.prism('forearm', 'y', ((-33, 100, 6), (6, 7)), ((-50, 126, -2), (6, 7)), FUR, L_ARM, ('y-', 'y+', 'x+'))
@@ -457,19 +465,20 @@ def quill():
     for sx in (-1, 1):
         leg(f, sx, 15, 64, TROUSER, SHOE, hw=11, hd=12, ankle=12, toe=5)
     belly = f.prism('belly', 'y', ((0, 64, 2), (34, 26)), ((0, 112, 4), (42, 32)), VEST, L_HIP, ('y-', 'y+'), flag={'z+': MF_BACK})
-    body = f.prism('waistcoat', 'y', ((0, 112, 4), (42, 32)), ((0, 166, 0), (30, 22)), VEST, L_BODY, ('y-',), flag={'z+': MF_BACK, 'z-': MF_BACK})
+    body = f.prism('waistcoat', 'y', ((0, 112, 4), (42, 32)), ((0, 166, 0), (30, 22)), VEST, L_BODY, ('y-',),
+                   flag={'z+': MF_BACK, 'z-': MF_BACK, 'y+': MF_BACK})
+    f.box('ledger', -20, 20, 110, 152, 36, 46, BOOK, L_BADGE, ('y-', 'z-'), paint={'y+': PAGES})     # (before the marks it hides)
     f.mark('chain', belly['z+'], [(-24, 105), (-24, 98), (10, 88), (10, 95)], GOLD, L_BADGE, MF_GLOW)
-    f.mark('bow tie', body['z+'], (-10, 10, 153, 164), TIE, L_BADGE, MF_GLOW, lift=2)
+    f.mark('bow tie', body['z+'], (-10, 10, 154, 165), TIE, L_BADGE, MF_GLOW, lift=2)
     f.mark('shirt', body['z+'], [(-14, 165.5), (14, 165.5), (6, 146), (-6, 146)], SHIRT, L_BADGE)
     f.mark('spines', body['z-'], [(-26, 165.5), (26, 165.5), (32, 130), (0, 112), (-32, 130)], SPINE, L_BADGE)   # (they run down his back)
-    f.box('ledger', -20, 20, 114, 158, 36, 46, BOOK, L_BADGE, ('y-', 'z-'), paint={'y+': PAGES})
     for sx in (-1, 1):                 # (both arms round the ledger)
         inner = 'x-' if sx > 0 else 'x+'
-        f.prism('arm', 'y', ((sx * 45, 124, 37), (6, 8)), ((sx * 37, 165, 0), (7, 8)), SHIRT, L_ARM, ('y-', inner))
+        f.prism('arm', 'y', ((sx * 45, 124, 37), (6, 8)), ((sx * 37, 165, 0), (7, 8)), SHIRT, L_ARM, ('y-', inner), flag=FAR)
         f.prism('forearm', 'x', ((sx * 51, 126, 51), (6, 5)), ((sx * 6, 138, 51), (5, 5)), SHIRT, L_HAND, ('y-', 'z-', inner))
     # the head: a cream face in a big round mass of spines (the sides, the top and the back of the head), a pointed snout
-    head = f.prism('head', 'y', ((0, 164, 0), (26, 24)), ((0, 224, -2), (22, 22)), SPINE, L_HEAD, ('y-',), paint={'z+': FACE},
-                   flag={'z+': MF_BACK, 'x+': MF_BACK, 'x-': MF_BACK})
+    head = f.prism('head', 'y', ((0, 166, 0), (26, 24)), ((0, 224, -2), (22, 22)), SPINE, L_HEAD, ('y-',), paint={'z+': FACE},
+                   flag={'z+': MF_BACK})
     f.mark('fringe', head['z+'], [(-22.5, 223.5), (22.5, 223.5), (23, 213), (0, 207), (-23, 213)], SPINE, L_MARK)
     for sx in (-1, 1):
         f.mark('brow', head['z+'], [(sx * 4, 208), (sx * 17, 211), (sx * 18, 206), (sx * 5, 203.5)], PAGES, L_MARK, MF_GLOW, lift=2)
@@ -477,13 +486,13 @@ def quill():
     f.mark('spectacles', head['z+'], (-18, 18, 186, 191), GOLD, L_MARK, MF_GLOW)
     f.prism('snout', 'z', ((0, 178, 23), (10, 9)), ((0, 176, 46), (3, 3)), FACE, L_SNOUT, ('z-', 'y-'), paint={'z+': INK})
     # spikes: a ring round the head as seen from in front or behind, a crest along the top and down the back as seen from
-    # the side (flat, two-sided)
-    for x0, y0, x1, y1, xt, yt in ((-9, 223, 9, 223, 0, 250), (-23, 216, -8, 224, -22, 246), (8, 224, 23, 216, 22, 246),
-                                   (-25, 196, -24, 216, -46, 214), (24, 216, 25, 196, 46, 214)):
-        f.poly('spike', [(x0, y0, -6), (xt, yt, -10), (x1, y1, -6)], FIN, L_EAR, MF_TWO)
-    for y0, z0, yt, zt, y1, z1 in ((224, -2, 246, -24, 222, -22), (220, -22, 228, -46, 196, -24), (188, -25, 196, -48, 166, -26),
-                                   (160, -24, 158, -48, 134, -30)):
-        f.poly('crest', [(0, y0, z0), (0, yt, zt), (0, y1, z1)], FIN, L_EAR, MF_TWO)
+    # the side (flat, two-sided; each stands on the head's or the back's surface, so that no part of one is inside them)
+    for x0, y0, x1, y1, xt, yt in ((-7, 224, 7, 224, 0, 251), (-21, 224, -10, 224, -27, 246), (10, 224, 21, 224, 27, 246),
+                                   (-23.9, 196, -22.6, 214, -47, 213), (22.6, 214, 23.9, 196, 47, 213)):
+        f.poly('spike', [(x0, y0, -4), (xt, yt, -4), (x1, y1, -4)], FIN, L_EAR, MF_TWO)
+    for y0, z0, yt, zt, y1, z1 in ((224, -10, 245, -31, 224, -22), (218, -24, 222, -47, 198, -24), (192, -24, 188, -49, 170, -24),
+                                   (160, -22.7, 152, -48, 134, -25.6)):
+        f.poly('crest', [(0, y0, z0), (0, yt, zt), (0, y1, z1)], FIN, L_TAIL, MF_TWO)
     return f, pal
 
 
@@ -624,9 +633,11 @@ def fox(pose=0):
     tail. Pose 0 stands, 1 and 2 are the two halves of his stride."""
     FUR, WHITE, JACKET, JEANS, BOOT, EARB = 3, 4, 5, 6, 7, 8
     pal = dict(BASE)
-    pal.update({FUR: tone((164, 57, 0), (197, 82, 0), (222, 106, 16), (238, 123, 24)), WHITE: WHITE_FUR,
+    pal.update({FUR: tone((180, 74, 0), (213, 100, 8), (230, 115, 24), (246, 131, 32)),
+                WHITE: tone((213, 213, 213), (246, 246, 246), (255, 255, 255), (255, 255, 255)),
                 JACKET: tone((230, 115, 24), (255, 139, 32), (255, 156, 74), (255, 189, 139)),
-                JEANS: tone((0, 41, 139), (0, 57, 197), (41, 90, 222), (98, 131, 230)), BOOT: DARK, EARB: BLACK})
+                JEANS: tone((0, 41, 139), (0, 57, 197), (41, 90, 222), (98, 131, 230)),
+                BOOT: tone((32, 24, 8), (41, 32, 16), (65, 49, 24), (82, 57, 32)), EARB: BLACK})
     s = (0, 30, -30)[pose]             # the right foot's swing forward
     a = (0, 24, -24)[pose]             # the left hand's
     lean = 3 if pose else 0
@@ -913,9 +924,11 @@ def lineup(out, figs=None):
     return sheet
 
 
-def sort_check(figs=None, only=None, verbose=True):
-    """How far the buckets' order is from real depth: every figure from 16 sides, by four cameras, with the buckets' edges
-    at eight places; counts the pixels that show another colour than the nearest face's. -> {(who, pose): (worst, mean)}"""
+def sort_check(figs=None, only=None, verbose=True, sides=None):
+    """How far the buckets' order is from real depth: every figure from the sides it is seen from (the crew stand with the
+    pilot's walk in front of them, so they turn no further than to face along the room; the pilot is seen from every side;
+    sides='all' for all 16 for everybody), by six cameras, with the buckets' edges at eight places; counts the pixels that
+    show another colour than the nearest face's. -> {(who, pose): (worst, mean)}"""
     figs = figs or figures()
     views = [(CAM_ROOM, 0), (CAM_ROOM, -500), (CAM_ROOM, 500), (CAM_TALK, 0), (CAM_HIGH, 0), (CAM_LOW, 0)]
     w, h = 240, 160
@@ -924,11 +937,12 @@ def sort_check(figs=None, only=None, verbose=True):
         if only and who not in only:
             continue
         fg = figs[who]
+        yaws = range(0, 65536, 4096) if sides == 'all' or who == W.FOX else range(16384, 49153, 4096)
         for pose in range(len(fg['poses'])):
             tags = TAGS[who][pose]
             pairs, worst, total, n = {}, (0, None), 0, 0
             for vi, (cam, x) in enumerate(views):
-                for yaw in range(0, 65536, 4096):
+                for yaw in yaws:
                     faces = _faces(fg, pose, x, 0, yaw, cam)
                     spans = [list(_spans(f[2], w, h)) for f in faces]
                     truth = _truth(faces, spans, w, h, G.FOCAL)
@@ -966,8 +980,8 @@ if __name__ == '__main__':
             print('%-8s pose %d: scale %3d, %d parts, %3d vertices (%s), %2d faces; in the room %3d wide %3d high %3d deep' % (
                 W.NAMES[who], i, fg['scale'], len(pose), len(vs), '+'.join(str(len(p[0])) for p in pose), sum(len(p[1]) for p in pose),
                 k * (max(p[0] for p in vs) - min(p[0] for p in vs)), k * max(p[1] for p in vs), k * (max(p[2] for p in vs) - min(p[2] for p in vs))))
-    if len(sys.argv) > 1 and sys.argv[1] == 'sort':
-        sort_check(figs, [getattr(W, n.upper()) for n in sys.argv[2:]] or None)
+    if len(sys.argv) > 1 and sys.argv[1] in ('sort', 'sortall'):
+        sort_check(figs, [getattr(W, n.upper()) for n in sys.argv[2:]] or None, sides='all' if sys.argv[1] == 'sortall' else None)
     elif len(sys.argv) > 1:
         os.makedirs(sys.argv[1], exist_ok=True)
         lineup(sys.argv[1], figs)
