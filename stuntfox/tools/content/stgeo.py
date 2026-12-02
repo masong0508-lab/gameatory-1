@@ -698,10 +698,10 @@ def workshop():
     m = r.mesh
     console(m, -1350, -1130, c.dark, c.steel, c.amber)
     # Pip's bench and the board over it: an outline painted under every tool, and three of them empty
-    for (x, y, w, h, col) in ((-1060, 480, 40, 130, c.paper), (-995, 530, 100, 50, c.red), (-875, 480, 30, 120, c.paper)):
+    for (x, y, w, h, col) in ((-1060, 480, 40, 130, c.paper), (-995, 530, 100, 50, c.red)):
         m.wall_mark(x, x + w, y, y + h, FL + D - 24, col, G if col == c.paper else 0)
     m.box(-1090, -830, 0, 260, FL, FL + D - 20, top=c.steel, front=c.frame, side=c.frame)
-    m.box(-1090, -830, 260, 660, FL + D - 20, FL + D, top=c.board, front=c.board, side=c.board)
+    m.wall_mark(-1090, -830, 260, 660, FL + D - 20, c.board, 0, O_PROP)
     # the pillar with the pit pass on it (the photo of a much smaller Pip)
     m.wall_mark(-130, -10, 380, 550, FL - 4, c.paper, G)
     m.wall_mark(-110, -55, 450, 530, FL - 8, c.orange, 0, O_TOP)
@@ -710,9 +710,9 @@ def workshop():
     m.yprism(ngon(1040, FL + 85, 62), 0, 220, c.orange, None, c.dark)
     console(m, 1140, 1360, c.dark, c.steel, c.blue)
     # the service stand behind the line, its hazard stripes, the ship turned three quarters to the room
-    for i in range(5):
-        x = 90 + 180 * i
-        m.poly([(x, 0, -4), (x + 50, 60, -4), (x + 130, 60, -4), (x + 80, 0, -4)], c.black, FRONT, 0, O_MARK)
+    for i in range(3):
+        x = 150 + 280 * i
+        m.poly([(x, 0, -4), (x + 60, 60, -4), (x + 160, 60, -4), (x + 100, 0, -4)], c.black, FRONT, 0, O_MARK)
     m.box(60, 960, 0, 60, 0, hz - 40, top=c.board, front=c.yellow, side=c.yellow)
     r.ship = (520, 60 + 85 * 320 // 256, 390, 40768, 320)
     r.person(W.PIP, -500, ZC)
