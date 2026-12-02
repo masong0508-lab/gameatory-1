@@ -547,9 +547,10 @@ DOOR_C = {OPS: (189, 197, 246), WORKSHOP: (255, 131, 0), NAV: (41, 90, 222), LOU
 
 
 def hub():
-    """The hub, a tall concourse: seven doors in the bays between its piers, each in its room's colour, a band of windows
-    over them (the night side, and its lights), the hangar's door in the west end and the lift in the east end, and
-    Sable's bay in the middle: her console, her desk."""
+    """The hub, a tall concourse: seven doors in the bays between its piers, each in its room's colour, one long window
+    over them all (the night sky), the hangar's door in the west end and the lift in the east end, and Sable's bay in the
+    middle: her console, her desk. (The hub is the dearest room to draw: tall polygons cost the renderer by their rows. The
+    piers are flat and stop under the window, which runs on unbroken; the window shows the stars, whose rows have few runs.)"""
     c = Slots('hub', pier=(213, 213, 205), wall=(98, 107, 140), floor=(156, 156, 156), dark=(49, 49, 57), ops=DOOR_C[OPS],
               shop=DOOR_C[WORKSHOP], nav=DOOR_C[NAV], rest=DOOR_C[LOUNGE], hall=DOOR_C[TROPHY], comms=DOOR_C[COMMS],
               bunks=DOOR_C[QUARTERS], cream=(255, 255, 222), wood=(164, 115, 74), green=(41, 131, 49), screen=(98, 131, 230),
@@ -562,9 +563,10 @@ def hub():
     r.zmin, r.top, r.scheme = zf, top, c.name
     r.ceil_c, r.floor_c = (c.wall, 0), (c.floor, 3)
     r.window(-2260, 700, 2260, top)
-    r.sky = (240, 200)
+    r.sky = (180, 2)
     m = r.mesh
     m.back_wall(hx, hz, [(0, 700, c.wall)], r.windows)
+    m.on_wall(-hx, hx, 690, 716, c.steel)                 # (the window's sill: it covers the sky box's two rows of slack)
     m.side_walls(hx, SIDE_Z0, hz, [(0, top, c.pier)])
     # three cameras that go along with him: the middle one and one for each end, which lead a little more
     r.cam(0, py, pz, ty, 0, -800, 800, -2000, hz, 208)
@@ -575,9 +577,9 @@ def hub():
     # the lockers, the fern, a bench under the windows
     console(m, -120, 100, c.dark, c.steel, c.screen, z0=-60, d=110)     # (shallow: its screen's far edge sorts before the pier)
     m.box(520, 700, 0, 250, -60, 10, top=c.wood, front=c.dark, side=c.dark)
-    m.box(545, 580, 250, 290, -40, -5, top=c.hall, front=c.hall, side=c.hall)
-    m.box(600, 630, 250, 262, -45, -15, top=c.cream, front=c.cream, side=c.cream)
-    m.box(650, 680, 250, 300, -40, -10, top=c.bunks, front=c.bunks, side=c.bunks)
+    m.wall_mark(545, 580, 250, 290, -40, c.hall)
+    m.wall_mark(600, 630, 250, 266, -45, c.cream)
+    m.wall_mark(650, 680, 250, 300, -40, c.bunks)
     for x in (-1834, -1766):
         m.wall_mark(x - 5, x + 5, 20, 510, -64, c.dark)
     m.box(-1900, -1700, 0, 520, -60, pier, top=c.steel, front=c.steel, side=c.steel)
@@ -586,18 +588,16 @@ def hub():
         m.poly([(-1240 - dz * 0.3, 105, -20 - dx * 0.2), (-1240 + dz * 0.3, 105, -20 + dx * 0.2), (-1240 + dx, 105 + dy, -20 + dz)],
                c.green, None, MF_TWO)
     m.box(1720, 1880, 0, 120, -60, pier, top=c.wood, front=c.dark, side=c.dark)
-    # the piers (their flanks stand before the doors on the wall behind them: sorted by their middles)
-    flank = (c.pier, MEAN)
+    # the piers: flat, up to the window's sill
     for (x0, x1) in ((-2460, -2260), (-1900, -1700), (-1340, -1140), (-780, -580), (-220, -140), (700, 780), (1140, 1340),
                      (1700, 1900), (2260, 2460)):
-        m.box(x0, x1, 0, top, pier, hz, front=c.pier, left=flank if x0 > -hx else None, right=flank if x1 < hx else None)
+        m.wall_mark(x0, x1, 0, 700, pier, c.pier, 0, O_PROP)
     # the doors: a dark leaf, a lit frame and a mat in the room's colour
     doors = ((-2080, OPS, c.ops, 'OPS'), (-1520, WORKSHOP, c.shop, 'SHOP'), (-960, NAV, c.nav, 'NAV'), (-400, LOUNGE, c.rest, 'REST'),
              (960, TROPHY, c.hall, 'HALL'), (1520, COMMS, c.comms, 'COMMS'), (2080, QUARTERS, c.bunks, 'BUNKS'))
     for (x, to, col, label) in doors:           # (the lit frame is one panel, the leaf drawn over it: two polygons, not four)
         m.wall_mark(x - 150, x + 150, 0, 570, hz - LAYER, col, G)
         m.wall_mark(x - 120, x + 120, 0, 540, hz - 2 * LAYER, c.dark, 0, O_TOP)
-        m.floor_mark(x - 120, x + 120, zb - 40, hz, col)
         r.use(U_DOOR, to, x, zb + 60 + 52, 52, label=label, ly=620, sx=x, sz=-230)
     # the ends: the hangar's door (west) and the lift (east), each with its mat
     for (sx, to, col, label) in ((-1, HANGAR, c.hall, 'HANGAR'), (1, DECK, c.ops, 'DECK')):
@@ -623,8 +623,8 @@ def hub():
         m.wall_mark(-740, -620, 590 - 38 * i, 612 - 38 * i, pier - 8, col, G, O_TOP)
     r.look('hub_sign', -680, -90, r=100, ly=700)
     m.wall_mark(1170, 1310, 300, 580, pier - 4, c.cream, G)
-    for i in range(5):
-        m.wall_mark(1190, 1290 - 20 * (i % 2), 530 - 44 * i, 540 - 44 * i, pier - 8, c.dark, 0, O_TOP)
+    for i in range(3):
+        m.wall_mark(1190, 1290 - 20 * (i % 2), 520 - 70 * i, 532 - 70 * i, pier - 8, c.dark, 0, O_TOP)
     r.look('hub_roster', 1240, -90, r=100, ly=640)
     r.look('hub_window', 1800, -170, r=100, ly=760)
     # where he cannot go: the piers, each with what stands before it
