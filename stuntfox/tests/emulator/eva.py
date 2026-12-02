@@ -113,7 +113,20 @@ class Eva(Campaign):
         self.move("x", door["x"])
         self.move("z", door["z"], room=3)
         console = next(u for u in self.uses(3) if u["kind"] == 3 and u["arg"] == 4)
+        # as a player walks it: the room's crew stand between the door and the consoles along the back, so along the
+        # lane in front of them first (well outside a console's reach, which is a square of r4 * 4 round it), then
+        # up to the console until it is in reach (or the furniture in front of it stops him)
+        reach = console["r4"] * 4
+        self.move("z", console["z"] - reach - 70)
         self.move("x", console["x"])
+        for _ in range(40):
+            state = self.station()
+            if abs(state["x"] - console["x"]) < reach - 10 and abs(state["z"] - console["z"]) < reach - 10:
+                break
+            self.e.run(3, ["UP" if state["z"] < console["z"] else "DOWN"])
+            if self.station()["z"] == state["z"]:
+                break
+        self.e.run(10)
         self.tap("A")
         self.require("walk to workshop opens upgrades", self.station()["term"] == 4)
         for _ in range(5):

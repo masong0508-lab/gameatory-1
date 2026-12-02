@@ -27,6 +27,7 @@ previous mainline and its tested campaign into this branch.
 | --- | --- |
 | `main` | Current development and delivery branch. |
 | `claude/snes-mashup-umjsjp` | Previous mainline through the November 30 handoff. |
+| `wip/gba-station`, `wip/gba-station-engine`, `-rooms`, `-people`, `-faces`, `-outside`, `-lod` | Fox Station overhaul by Claude (2026-12-02), merged into the main line by PR; kept for reference |
 | `wip/gba-v12.29` | GBA v12.29, merged into the main line (6d03321); kept for reference |
 | `wip/ps1-rc7` | PS1 original port: intro, vehicle and quit fixes, timer wrap fix (draft PR #3) |
 | `wip/ps1-speed-clock`, `wip/ps1-speed-dispatch`, `wip/ps1-speed-boot`, later `wip/ps1-speed` | PS1 speed work, wave 1 (see `ps1/STATUS.md`) |
@@ -107,7 +108,15 @@ finds.
    CD waits (2 page fetches in 30 s standing in the street, against 278 on
    rc6). The results will still size the pool for the other maps.
 
-## Claude is paused (from 2026-11-24 12:00 UTC)
+## Claude is back on the station (2026-12-02)
+
+The user brought Claude back for Fox Station. Claude owns the station files
+(`stuntfox/src/station*.c`, `stuntfox/tools/content/st*.py`, its tests, and the
+outside-of-station code in `spacegame.c`) until it says otherwise. Everything else, including
+Milestone B on PS1, stays with GPT-6 as written below. Claude pushes only to its own branches and
+`wip/*` and merges through a PR once CI is green; it does not push straight to `main`.
+
+## While Claude was paused (from 2026-11-24 12:00 UTC)
 
 The user asked GPT-6 to take over every job until Claude's weekly usage
 resets. Until Claude posts here that it is back, GPT-6 may work on the

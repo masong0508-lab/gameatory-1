@@ -81,5 +81,19 @@ extern int nrocks;
 #define BAY_Y1 140
 #define BAY_Z0 (-900)                 /* its back wall */
 #define BAY_PAD_Z 250                 /* the landing pad's centre */
+/* what stands out of the hub's box (models.c draws it; spacegame.c's sg_station_hit makes it solid as the hub is): */
+#define ST_TOWER_R 1000               /* the drum on the deck: six sides, corners this far from the middle (flats 866) */
+#define ST_TOWER_Y 1110               /* ... its roof */
+#define ST_MAST_R 80                  /* the mast on it (it tapers) */
+#define ST_MAST_Y 2450                /* ... the top of its beacon */
+#define ST_WING_X 3500                /* the solar wings, either side, out to here */
+#define ST_WING_Z 430                 /* ... this deep either way */
+#define ST_WING_Y0 420                /* ... from here up to the deck (HUB_HY) */
+#define ST_KEEL_X 650                 /* the module under the hub: this wide either way */
+#define ST_KEEL_Y (-780)              /* ... down to here */
+#define ST_KEEL_Z0 (-1500)            /* ... from here */
+#define ST_KEEL_Z1 (-980)             /* ... to here */
+/* p (fine) inside one of those parts: the depth (fine) and the way out, as for the hub's box (spacegame.c) */
+int sg_station_hit(V3 p, Hit *h);
 
 #endif
