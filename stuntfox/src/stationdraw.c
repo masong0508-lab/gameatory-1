@@ -168,8 +168,9 @@ void st_draw_labels(void)
     int near = stw.near >> 5 == U_TERM || stw.near >> 5 == U_LOOK ? (stw.near & 31) - 1 : -1;
     for (int i = 0; i < rm->nuse; i++) {
         if (u[i].kind == U_LOOK) {                       /* something to look at: a small mark, bright when it is in reach */
-            if (u[i].ly > 0)
-                tag(v3(u[i].x, u[i].ly, u[i].z), "?", i == near ? COLOR(M_ACCENT, 3, 0) : COLOR(M_STEEL, 2, 0));
+            if (u[i].ly > 0)                             /* (in reach the pilot stands at it: a mark below his ears goes up over them) */
+                tag(v3(u[i].x, i == near && u[i].ly < 420 ? 420 : u[i].ly, u[i].z), "?",
+                    i == near ? COLOR(M_ACCENT, 3, 0) : COLOR(M_STEEL, 2, 0));
         } else if (u[i].ly >= 300)
             tag(v3(u[i].x, u[i].ly, u[i].z), st_text(u[i].label), i == near ? COLOR(M_ACCENT, 3, 0) : COLOR(M_CREAM, 3, 0));
     }

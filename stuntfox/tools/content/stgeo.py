@@ -1360,8 +1360,8 @@ def render(room, cam_i=None, walker=None, now=(), panel=False, sky_map=None, sho
         for i, u in enumerate(room.uses):
             on = sel == ('use', i)
             if u[0] == U_LOOK:
-                if u[8] > 0:
-                    _tag(img, fr, (u[2], u[8], u[3]), '?', shown(*(HI if on else DIM)))
+                if u[8] > 0:            # (in reach a mark below the pilot's ears goes up over them, as stationdraw.c draws it)
+                    _tag(img, fr, (u[2], max(u[8], 420) if on else u[8], u[3]), '?', shown(*(HI if on else DIM)))
             elif u[8] >= 300:
                 _tag(img, fr, (u[2], u[8], u[3]), u[7], shown(*(HI if on else INK)))
         for i, (c, x, z, yaw, cond) in enumerate(room.crew):
