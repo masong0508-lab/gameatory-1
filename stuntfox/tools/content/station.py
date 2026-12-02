@@ -1,22 +1,52 @@
-"""Fox Station's blob (stage 2, S): the rooms (tools/content/stgeo.py), the crew's talk and the messages, as station.c reads
-them straight from the ROM. s2build.py links it as st_blob; with no builder it is 8 zero bytes and the station is off.
+"""Fox Station's blob (stage 2, S), as station.c reads it straight from the ROM: the rooms (tools/content/stgeo.py), what
+the crew say, the messages, the things to look at and the crew files (stwords.py), the people aboard as models
+(stpeople.py), their portraits (stfaces.py) and the sky in the windows (stsky.py). s2build.py links it as st_blob; with
+no builder it is 8 zero bytes and the station is off.
 
-    python3 tools/content/station.py [--list] [--out file]      the talk's numbers, and the blob's size
+    python3 tools/content/station.py [--list] [--out file]      the blob's numbers (and every talk's first line)
 
-Layout (little-endian, every table 4-aligned, offsets from the blob's start, no pointers):
-    StHead  40 bytes: magic 'STN1', ver, nroom, nnode, nent, ntext, pad, off_room, off_node, off_ent, off_text, size, crc32
-    StRoom  48 bytes each, nroom of them (room 0, the hangar, is all zeros: it is the old docked view)
-    ... each room's parts (StPart 16 bytes: nv, nf, off_v, off_f, off_n), vertices, faces, normals, boxes, cameras,
-        uses, crew
-    StNode   8 bytes: {u8 speaker, flags; u16 text; u16 next; u8 cond, act}
-    StEnt    8 bytes: {u8 crew, cond, flags, pad; u16 node, id}   (id is what the mission engine's `talk CREW ID` waits for)
-    text: u16 offsets (ntext of them) from the table's start, then NUL-terminated ASCII in the Stunt Fox font (id 0 is "")
+Colours: every colour asked for (a room's scheme, a figure's coat, a portrait, the sky) becomes the nearest index of the
+palette on the screen (stpal.Nearest). build() takes that palette from the player's ROM; pack() with no palette uses
+stpal.standin(), so the checks run with no ROM (the numbers then mean nothing, the layout is the same).
 
-A conversation is an entry (a crew member, a condition, and its first node); its nodes chain by `next` (0 ends it) and the
-end raises s2_ev(EV_TALK, crew, id). The crew's first unheard entry whose condition holds is the one they say; when all
-are heard they chatter (the REPEAT entries, in turn). Conditions (cond): 0 always; 0x10 + k chapter k open; 0x30 + k chapter k's
-acts all done; 0x50 + f campaign flag f; 0x58 + u unlock u; 0x60 Ace mode; bit 7 the opposite. Acts (act): low 3 bits the
-operation (1 unlock, 2 set flag, 3 start contract, 4 open a terminal), the rest its argument.
+Layout, version 2 (little-endian, every table 4-aligned, offsets from the blob's start, no pointers; station.h has the
+same records and must agree):
+    StHead  60 bytes  magic 'STN1', ver, nroom, nnode, nent, ntext, nfig, nfile, look0 (the first look's entry), then the
+                      offsets of the rooms, nodes, entries, texts, figures, faces, files and the sky, size, crc32 of all
+                      that follows the header
+    StRoom  60 bytes  each, nroom of them (room 0, the hangar, is all zeros: it is the old docked view): counts, the
+                      clear's two colours (palette indices), the walls, the title, the offsets of its parts, boxes,
+                      cameras, uses, crew, windows and its 256-byte colour map (shared by the rooms of one scheme),
+                      the part of the sky its windows show, where the pilot's ship stands (scale 0: nowhere)
+    ... a room's data: StPart 16 bytes {nv, nf, off_v, off_f, off_n}, vertices 3 x s16, faces 9 bytes {n, slot, flags,
+        6 indices}, normals 3 x s16 (1.14), boxes 4 x s16, StCam 20 bytes (10 x s16: the tenth is follow), StUse 16
+        bytes {x, z, sx, sz; r / 4, kind, arg, flags; ly; label}, StCrew 8 bytes {x, z, yaw; crew, cond}, windows
+        4 x s16 (x0, y0, x1, y1 on the back wall)
+    StNode   8 bytes  {u8 speaker, flags (bits 0..1 the mood: 0 calm, 1 glad, 2 grave); u16 text, next; u8 cond, act}
+    StEnt    8 bytes  {u8 crew, cond, flags, pad; u16 node, id}
+    text              u32 offsets (ntext of them) from the table's start, then NUL-terminated ASCII in the Stunt Fox
+                      font, lines parted by '\\n' (id 0 is "")
+    StFig   16 bytes  each, by crew number 0..nfig-1 (0: nobody): scale, radius, the poses (1, or the pilot's 3), parts
+                      a pose, off_parts (StPart records, pose after pose), off_pmap (its own 256-byte colour map)
+    StFace  16 bytes  each, by crew number 0..10: the offsets of the three dialogue portraits (48 x 48 bytes, palette
+                      indices; calm, glad, grave) and of the file portrait (64 x 64); 0 none
+    StFile  36 bytes  each, nfile of them: who, cond, the text ids of what a sealed file says, name, role, kind, home,
+                      then three pages {u16 title; u8 cond, flags (1: the pilot's record, written by the game); u16 text,
+                      lock}
+    StSky   20 bytes  w, h, base (the slot of empty space), ntab, the offsets of the row starts (u16, h + 1 of them),
+                      the runs (u16 x0; u16 length | slot << 12) and the colour tables (ntab x 16 palette indices:
+                      table m for the map m the station hangs over, the last one for any other)
+
+Entries, in this order: the story talks (id = the talk's number in stwords.py: the campaign's saves keep a bit for each,
+and the mission engine's `talk CREW ID` waits for it), then chatter (E_REPEAT), messages (E_MSG), Kestrel's log (E_LOG)
+and the looks (E_LOOK; a U_LOOK place's arg is the look's number, its entry is look0 + arg); those have ids from 128 up
+and nothing is kept of them. A conversation is an entry and its nodes chained by `next` (0 ends it); its end raises
+s2_ev(EV_TALK, crew, id). The crew's first unheard story talk whose condition holds is the one they say; when all are
+heard they chatter in turn. A talk's line flows over as many nodes as it needs (3 rows of 29 letters beside the
+portrait, broken at the ends of sentences where that fits), a look's over nodes of 3 rows of 36; the line's act rides on
+its last node. Conditions (cond): 0 always; 0x10 + k chapter k open; 0x20 + k the station hangs over chapter k's city;
+0x30 + k chapter k's acts all done; 0x50 + f campaign flag f; 0x58 + u unlock u; 0x60 Ace mode; bit 7 the opposite.
+Acts (act): low 3 bits the operation (1 unlock, 2 set flag, 3 start contract, 4 open a terminal), the rest its argument.
 """
 import os
 import re
@@ -26,185 +56,80 @@ import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.dirname(HERE))
 import stgeo as G                                   # noqa: E402
+import stwords as W                                 # noqa: E402
+import stpal                                        # noqa: E402
 
 MAGIC = 0x314e5453                                  # 'STN1'
-VER = 1
-LINE_MAX, LINES_MAX = 36, 2                         # letters a line, lines a node (the dialogue panel)
-E_REPEAT, E_MSG, E_LOG = 1, 2, 4
-A_UNLOCK, A_SET, A_START, A_OPEN = 1, 2, 3, 4
-
-CH = lambda k: 0x10 + k                             # chapter k is open
-DONE = lambda k: 0x30 + k                           # chapter k is done
-FLAG = lambda f: 0x50 + f                           # campaign flag f (campaign.h CP_FLAG_*)
-UNLOCK = lambda u: 0x58 + u                         # unlock u (CP_UNLOCK_*)
-ACE = 0x60
-NOT = lambda c: 0x80 | c
-SET = lambda f: A_SET | f << 3                       # an act: campaign flag f
-KESTREL_FLAG, FINALE_FLAG = 1, 2                    # content/campaign.sfc's FLAG_*
-
-R, P, N, D, Q, J, K, S = (G.CREW[n] for n in ('ROOK', 'PIP', 'NOVA', 'DUSTY', 'QUILL', 'JUNO', 'KESTREL', 'SABLE'))
-OPEN = lambda t: A_OPEN | t << 3
-
-# (crew, cond, flags, [lines of a node ... , or (line, act)]). Entry numbers are the order here, from 1: entry 1 is the one the first
-# act's `talk rook 1` waits for.
-TALK = [
-    (R, 0, 0, ["VEX GRABBED A CORE AND RAN.\nGET TO THE ARWING. KEEP IT LOW.",
-               "EVERY GATE ON THE MAP RUNS ON CORES.\nVEX WANTS ALL OF THEM.",
-               "LOOK AROUND THE STATION FIRST.\nPIP HAS UPGRADES, NOVA HAS THE MAP."]),
-    (P, 0, 0, ["HI FOX! I AM PIP. I KEEP THE ARWING\nIN ONE PIECE. MOSTLY ONE PIECE.",
-               ("THE BENCH IS ON THE LEFT, THE PAINT\nRACK ON THE RIGHT. GO NUTS.", OPEN(G.T_SHOP))]),
-    (N, 0, 0, ["I AM NOVA. THE TABLE SHOWS EVERY CITY\nWE HAVE OPENED.",
-               ("STEP UP TO IT AND PICK ONE. THE\nSTATION FOLLOWS YOUR COURSE.", OPEN(G.T_MAP))]),
-    (D, 0, 0, ["DUSTY. I DRIVE THINGS. FAST. WITH\nOPINIONS.",
-               "TIP: FLIP A CAR OFF A RAMP AND THE\nPAY GOES UP. TRY IT."]),
-    (Q, 0, 0, ["QUILL. I KEEP THE MEDALS. THERE ARE\nSEVENTY-TWO. ALL ARE EMPTY.",
-               ("THAT WAS A JOKE. THE HALL FILLS AS\nYOU FLY. STEP UP TO SEE HOW FULL.", OPEN(G.T_TROPHY))]),
-    (J, 0, 0, ["JUNO, COMMS. I SEND THE MESSAGES AND\nKEEP YOUR PROGRESS SAFE.",
-               ("SAVE AT MY TERMINAL BEFORE A BIG\nFLIGHT. I WILL WAIT.", OPEN(G.T_COMMS))]),
-    (R, CH(1), 0, ["VEX LEFT HER TEST GROUND OPEN. I TURNED\nIT INTO A TRAINING DISTRICT.",
-                   "GO PRACTISE. EVERYTHING THERE IS\nFAIR GAME AND NOTHING IS REAL."]),
-    (P, CH(1), 0, ["THE TRAINING DISTRICT IS HARD ON\nWINGS. I PATCHED YOURS TWICE."]),
-    (N, CH(1), 0, ["KILLING ZONE IS ON THE TABLE NOW.\nIT IS SMALL. IT IS ANGRY."]),
-    (R, CH(2), 0, ["THE PIRATES PAY IN GOLD. WE PAY IN\nBROKEN CARS AND BRUISED ROOFTOPS.",
-                   "KEEP THE CIVILIANS CLEAR. I MEAN IT."]),
-    (D, CH(2), 0, ["HOLD SELECT FOR HALF A SECOND AND THE\nARWING COMES TO YOU. ANYWHERE."]),
-    (P, CH(2), 0, ["LOS FRANCOS FOLK LEAVE US PARTS ON\nTHE ROOF. THEY CALL IT TIPPING."]),
-    (Q, CH(2), 0, ["A GOOD MEDAL IS A SMALL MEDAL IN A\nHARD PLACE."]),
-    (R, CH(3), 0, ["THE MONEY MEN LIVE UP HIGH. GOOD\nTHING WE FLY.",
-                   "WATCH THE EL TRAINS. THEY DO NOT\nSTOP FOR FOXES."]),
-    (N, CH(3), 0, ["LITTLE CHICAGO SITS ON A GRID. TALL\nTOWERS, NARROW GAPS. FLY STRAIGHT."]),
-    (D, CH(3), 0, ["THE EL TRAINS ARE SOLID. THE PIRATES\nARE NOT. AIM ACCORDINGLY."]),
-    (J, CH(3), 0, ["THE CODE ON MY SCREEN BRINGS YOU BACK\nANYWHERE. WRITE IT DOWN."]),
-    (P, CH(4), 0, ["THE WOODS WORKSHOP HAS A LATHE I WANT.\nCAN YOU BORROW IT? KIDDING. MOSTLY."]),
-    (Q, CH(4), 0, ["BEST TIMES GO ON THE SECOND PAGE. THE\nWORST GO IN A DRAWER. MINE."]),
-    (R, CH(5), 0, ["THE CORES SLEEP IN A HARBOUR FORT.\nWE ARE NOT KNOCKING."]),
-    (N, CH(5), 0, ["CORONA'S HARBOUR HAS FOG ON THE TABLE.\nTRUST THE MARKERS, NOT YOUR EYES."]),
-    (D, CH(5), 0, ["SWIM! IT TURNS OUT FOXES SWIM. LOW\nBANKS AND LADDERS GET YOU OUT."]),
-    (P, CH(6), 0, ["BIG TRACK IS RIGGED, SO I BUILT A\nSTRONGER ENGINE. THE SLOT IS OPEN."]),
-    (N, CH(6), 0, ["BIG TRACK: A LOOP WITH FOUR GATES AND\nONE LIAR. WATCH THE LIAR."]),
-    (Q, CH(6), 0, ["A RACE MEDAL NEEDS A CLEAN LINE. A\nCLEAN LINE IS A TRUE LINE."]),
-    (R, CH(7), 0, ["KESTREL FLEW YOUR LAP AGAIN LAST NIGHT.\nSHE ASKS WHICH SIDE YOU ARE ON."]),
-    (D, CH(7), 0, ["SAND IN THE ENGINE. SAND IN MY LUNCH.\nSAND IN THE LOUNGE. HELP."]),
-    (J, CH(7), 0, ["KESTREL KEEPS CALLING THE OLD CHANNEL.\nSHE SAYS SHE IS JUST CHECKING."]),
-    (R, FLAG(KESTREL_FLAG), 0, ["KESTREL IS WITH US NOW. GIVE HER ROOM.\nSHE HAS EARNED THE QUARTERS."]),
-    (J, FLAG(KESTREL_FLAG), 0, ["KESTREL'S CALL SIGN IS ON OUR LIST NOW.\nSHE SAYS IT SOUNDS BETTER THAN HERS."]),
-    (K, 0, 0, ["SO YOU ARE THE FOX. I STILL HOLD THE\nCOAST LAP. FOR NOW.",
-               "VEX PAID WELL. SHE ALSO SAID THE\nCORES POWER A HUNDRED GATES.",
-               "THEY POWER ONE. THE LAST ONE. I\nHAVE SEEN IT. IT IS VERY BIG."]),
-    (D, CH(8), 0, ["ROOK SAYS DO NOT PANIC. I SAY PANIC A\nLITTLE. IT KEEPS YOU SHARP."]),
-    (P, CH(8), 0, ["TANKS! I LOVE TANKS. DO NOT TELL ROOK."]),
-    (R, CH(9), 0, ["LAST CORES. UNDER A PARK. OF ALL\nPLACES.", "BRING THEM HOME, FOX."]),
-    (N, CH(9), 0, ["REAL PARK HAS A PICNIC ZONE. DO NOT\nLAND ON THE PICNIC."]),
-    (Q, CH(9), 0, ["NEARLY EVERYTHING IS ON THE WALL. WHAT\nIS MISSING IS ALWAYS THE ONE IN A TREE."]),
-    (K, CH(9), 0, ["THE LAST GATE OPENS TO WHERE VEX CAME\nFROM. I WANT TO KNOW WHAT SHE LEFT."]),
-    (R, CH(10), 0, ["THE GATE IS LIT. END THIS, FOX.\nTHEN COME HOME."]),
-    (N, CH(10), 0, ["THE LAST COURSE IS PLOTTED. IT ENDS AT\nA GATE. I HAVE NO FURTHER ADVICE."]),
-    (D, CH(10), 0, ["I PUT A BET ON YOU. DO NOT TELL\nANYONE. ESPECIALLY NOT ROOK."]),
-    (P, CH(10), 0, ["EVERY BOLT IS TIGHT. GO BE BRILLIANT."]),
-    (J, CH(10), 0, ["EVERY CHANNEL IS QUIET. THAT MEANS\nEVERYONE IS LISTENING."]),
-    (R, FLAG(FINALE_FLAG), 0, ["THE GATE IS DARK AND THE CORES ARE\nHOME. NICE FLYING, FOX.",
-                               "IF YOU WANT A HARDER SKY, ACE MODE\nIS NOW ON. THE PIRATES FLY BETTER."]),
-    (Q, FLAG(FINALE_FLAG), 0, ["THE HALL HAS A NEW PLAQUE. IT SAYS YOUR\nNAME. I SPELLED IT RIGHT."]),
-    (K, FLAG(FINALE_FLAG), 0, ["YOU WON. I HATE THAT. I ALSO LIKE IT.",
-                               "ACE MODE IS YOURS. COME FIND ME IN\nIT. I WILL BE FASTER."]),
-    # the station's own story (a chapter done): each sets a campaign flag (3..7) that opens the next option
-    (R, DONE(2), 0, ["LOS FRANCOS IS QUIET AND THE ROOFS ARE OURS.",
-                     "THE CITIES KEEP ASKING FOR HELP. SO I WROTE THEM A BOARD.",
-                     ("IT IS ON THE CONTRACTS SCREEN: PRESS RIGHT. ONE JOB A CITY, AND A BONUS ON TOP.", SET(3))]),
-    (P, DONE(4), 0, ["WOODS FOLK PAID IN TIMBER AND TIPS. I TURNED\nTHE TIPS INTO A JAR.",
-                     ("THE JAR ADDS FIFTY CREDITS TO EVERY CITY BONUS. SAY THANKS TO THE TREES.", SET(4))]),
-    (N, DONE(6), 0, ["BIG TRACK LOOPS BACK ON ITSELF. SO DOES MONEY.",
-                     ("I FOUND ROUTE FEES IN THE TABLE. FIFTY MORE ON EVERY CITY BONUS.", SET(5))]),
-    (K, DONE(7), 0, ["THE DESERT IS DONE. I HUNG A BOARD BY THE DESK.",
-                     "THREE LAPS I STILL OWN. TWO ARE OPEN TO YOU NOW.",
-                     ("PRESS RIGHT ON MY LOG. BEAT THEM AND I PAY. WIN THE FINALE AND I PAY MORE.", SET(6))]),
-    (R, DONE(8), 0, ["THE TANKS ARE QUIET. KESTREL ASKED ME TO PASS ON ONE THING.",
-                     ("SHE HUNG A THIRD LAP ON HER BOARD. THE HARD ONE. GOOD LUCK.", SET(7))]),
-    (S, CH(2), 0, ["I LEARNED THE ROOFS IN LOS FRANCOS.",
-                   "I RAN THEM AS A KIT. THE CITY WAS KIND TO A FAST FOX.",
-                   "NOW I RUN ERRANDS FOR THE CREW. THE ROOFS DO NOT MIND."]),
-    # chatter: said in turn once the rest is heard
-    (R, 0, E_REPEAT, ["CHECK THE BOARD. CONTRACTS PAY WELL."]),
-    (R, 0, E_REPEAT, ["FLY LOW OVER A CITY, HIGH IN SPACE.\nNEVER THE OTHER WAY ROUND."]),
-    (R, 0, E_REPEAT, ["A GOOD PILOT COMES BACK. BE GOOD."]),
-    (R, 0, E_REPEAT, ["NO FREE FLIGHTS. EVERY TRIP HAS A JOB."]),
-    (P, 0, E_REPEAT, ["ENGINE, LASERS, SHIELD, RACK. FOUR\nTHINGS TO BRAG ABOUT."]),
-    (P, 0, E_REPEAT, ["I ADDED A COLOUR. IT IS CALLED TEAL.\nIT WAS ALREADY TEAL."]),
-    (P, 0, E_REPEAT, ["A CLEAN SHIP IS A FAST SHIP. I MADE\nTHAT UP, BUT IT FEELS TRUE."]),
-    (P, 0, E_REPEAT, ["OIL IS NOT A PERSONALITY. I LEARNED\nTHAT THE HARD WAY."]),
-    (N, 0, E_REPEAT, ["THE TABLE KEEPS EVERY ACT YOU HAVE\nDONE. THE DOTS GO GREEN."]),
-    (N, 0, E_REPEAT, ["EACH CITY SITS UNDER THE STATION IN\nTURN. WE ORBIT. YOU TRAVEL."]),
-    (N, 0, E_REPEAT, ["A GOOD COURSE IS A SHORT COURSE."]),
-    (N, 0, E_REPEAT, ["HOLD SELECT NEAR THE STATION IN\nSPACE AND THE BAY DOORS OPEN."]),
-    (D, 0, E_REPEAT, ["R FIRES LASERS. L FIRES MISSILES. THE\nRACK HOLDS ONLY SO MANY."]),
-    (D, 0, E_REPEAT, ["IN SPACE THE STICK CLIMBS OR DIVES.\nOPTIONS HAS AN INVERT SWITCH."]),
-    (D, 0, E_REPEAT, ["BAIL OUT IN SPACE WITH A JET PACK AND\nFLOAT. IT IS EXTREMELY FUN."]),
-    (D, 0, E_REPEAT, ["THE MEDALS ARE HIDDEN. LOOK UP. THEN\nLOOK UP MORE."]),
-    (D, 0, E_REPEAT, ["A LANDING IS A BUMP YOU WALK AWAY\nFROM. KEEP THE GEAR DOWN."]),
-    (D, 0, E_REPEAT, ["LOOPS ARE GOOD FOR POINTS AND BAD FOR\nLUNCH."]),
-    (Q, 0, E_REPEAT, ["THE CITY'S OWN TROPHIES ARE ON THE\nLAST PAGE. THEY KEEP THEIR OWN SCORE."]),
-    (Q, 0, E_REPEAT, ["SEVENTY-TWO MEDALS. I HAVE COUNTED\nTHEM TWICE. THEY KEEP MOVING."]),
-    (Q, 0, E_REPEAT, ["DO NOT TOUCH THE PLINTHS. THEY ARE\nSTILL WARM FROM THE LAST WINNER."]),
-    (J, 0, E_REPEAT, ["A SAVE IS A PROMISE TO YOURSELF. KEEP\nIT OFTEN."]),
-    (J, 0, E_REPEAT, ["THE MESSAGES TERMINAL IS ON THE LEFT.\nTHE GOOD NEWS IS ON TOP."]),
-    (J, 0, E_REPEAT, ["I CAN HEAR THE CITIES FROM HERE. THEY\nSOUND BUSY."]),
-    (K, 0, E_REPEAT, ["ACE MODE MAKES THE PIRATES TOUGHER AND\nTHE PARS TIGHTER. LIKE ME."]),
-    (K, 0, E_REPEAT, ["DO NOT LOOK AT THE BUNK. IT IS NOT\nMADE. I WAS UP EARLY."]),
-    (D, 0, E_REPEAT, ["THE COUCH IS LUMPY. THE LUMPS ARE\nMINE. I EARNED THEM."]),
-    (D, 0, E_REPEAT, ["WANT TO KNOW HOW TO FLIP A CAR?\nGO FAST, HIT A RAMP, HOLD A DIRECTION."]),
-    # the terminal for messages (Comms) and the log in the quarters
-    (J, 0, E_MSG, ["WELCOME ABOARD, FOX.\nALL CHANNELS ARE OPEN."]),
-    (R, 0, E_MSG, ["CONTRACTS ARE ON THE OPS BOARD.\nTAKE ONE FOR THE CREDITS."]),
-    (P, CH(1), E_MSG, ["THERE IS PAINT IN THE RACK FOR GOOD\nFLYING. ASK ME. -PIP"]),
-    (N, CH(3), E_MSG, ["THE TABLE SHOWS FOUR CITIES NOW.\nI LIKE THE ROUND ONES. -NOVA"]),
-    (D, CH(5), E_MSG, ["SWIMMING LESSONS IN THE LOUNGE\nTONIGHT. BRING A TOWEL. -DUSTY"]),
-    (Q, CH(6), E_MSG, ["A NEW SHELF IS UP. IT IS EMPTY.\nYOU KNOW WHAT TO DO. -QUILL"]),
-    (K, CH(7), E_MSG, ["YOUR LAP WAS CLOSE. COME AND TALK.\nCALL SIGN KESTREL."]),
-    (J, FLAG(KESTREL_FLAG), E_MSG, ["KESTREL JOINED THE CREW. THE QUARTERS\nARE OPEN. -JUNO"]),
-    (R, CH(10), E_MSG, ["THE LAST GATE. I WILL BE AT THE BOARD.\nCOME HOME. -ROOK"]),
-    (J, FLAG(FINALE_FLAG), E_MSG, ["EVERY CHANNEL IS SINGING. NICE WORK,\nFOX. -JUNO"]),
-    (K, 0, E_LOG, ["LOG 1. I FLEW FOR VEX FOR TWO YEARS.\nTHE MONEY WAS GOOD. THE SKY BETTER."]),
-    (K, 0, E_LOG, ["LOG 2. I SET FIVE LAPS NOBODY BEAT.\nTHEN A FOX FLEW THEM FASTER."]),
-    (K, CH(9), E_LOG, ["LOG 3. VEX KEEPS A LOCKED HANGAR. IT\nHOLDS ONE SHIP. I NEVER SAW IT FLY."]),
-    (K, CH(10), E_LOG, ["LOG 4. THE GATE IS NOT A WEAPON. IT IS\nA DOOR. I WANT TO KNOW WHERE IT GOES."]),
-    (K, FLAG(FINALE_FLAG), E_LOG, ["LOG 5. IT WENT HOME. HER HOME. SHE WAS\nNOT A VILLAIN. SHE WAS LATE."]),
-    (K, ACE, E_LOG, ["ACE LOG. THE PIRATES FLY HARDER NOW.\nSO DO I. FIND ME IN THE SKY."]),
-    # Sable's talk (the ground liaison in the hub): a repeat, so it is said in full each time and never counted as heard
-    (S, 0, E_REPEAT, ["HI FOX. I AM SABLE. I WALK THE CITIES FOR THE CREW.",
-                      "THE CITIES TRUST A FACE THEY CAN READ. MINE HAS EARS.",
-                      "MY EARS HEAR THE TRAFFIC. MY TAIL TELLS YOU I AM HAPPY.",
-                      "IF A CITY SAYS NO, ASK ME. I WILL ASK AGAIN, POLITELY.",
-                      "THE LIAISON DESK IS HERE IN THE HUB. I AM HERE MOST DAYS.",
-                      "THE SNACKS ARE IN THE LOUNGE. DUSTY SAYS THEY ARE HIS.",
-                      "GOOD FLYING OUT THERE. COME BACK WITH STORIES, FOX."]),
-]
+VER = 2
+NROOM = G.DECK + 1
+HEAD, ROOM, PART, CAM, USE, CREW, NODE, ENT, FIG, FACE, FILE, SKY = 60, 60, 16, 20, 16, 8, 8, 8, 16, 16, 36, 20
+TALK_W, TALK_ROWS = 29, 3                           # the dialogue panel beside the portrait
+LOOK_W, LOOK_ROWS = 36, 3                           # ... and with no portrait
+MSG_W, MSG_ROWS = 36, 4                             # a message, a log entry
+PAGE_W, PAGE_ROWS = 38, 5                           # a page of a crew file
+E_REPEAT, E_MSG, E_LOG, E_LOOK = 1, 2, 4, 8
+FIRST_FREE_ID = 128                                 # ids of the entries nothing is kept of
+P_STATS = 1                                         # a file page's flag: the pilot's own record
+MOOD = {'.': 0, '+': 1, '-': 2}
+FACE_TALK, FACE_FILE = 48, 64
+NFACE = W.VEX + 1
+MAX_POSE_PARTS, MAX_POSE_FACES = 3, 70
 
 # characters the font has (draw2d.c: ASCII 32..95, lower case drawn as upper) and what the station never says
 FONT_OK = set(chr(c) for c in range(32, 96))
 BANNED = re.compile(r'\b(kill\w*|die\w*|dead|death|crime\w*|arrest\w*|murder\w*|bust\w*|wanted|cop|cops|police|slay\w*)\b', re.I)
 
 
-def wrap(t):
-    """The words as lines of at most LINE_MAX letters (the author's own line breaks are only spaces)."""
-    words, lines, cur = t.replace('\n', ' ').split(), [], ''
-    for w in words:
-        if cur and len(cur) + 1 + len(w) > LINE_MAX:
+def wrap(text, width):
+    """The words as lines of at most `width` letters (never broken inside a word)."""
+    lines, cur = [], ''
+    for w in text.split():
+        assert len(w) <= width, 'a word of over %d letters: %r' % (width, w)
+        if cur and len(cur) + 1 + len(w) > width:
             lines.append(cur)
             cur = w
         else:
             cur = cur + ' ' + w if cur else w
-    lines.append(cur)
+    if cur:
+        lines.append(cur)
     return lines
 
 
-def check_text(t, where):
+def paginate(text, width, rows):
+    """The text as pages of at most `rows` lines of `width` letters: a page ends at the end of a sentence where the next
+    one would not fit; a sentence longer than a page runs on."""
+    pages, cur = [], ''
+    for s in (s for s in re.split(r'(?<=[.!?])\s+', text.strip()) if s):
+        t = cur + ' ' + s if cur else s
+        if len(wrap(t, width)) <= rows:
+            cur = t
+            continue
+        if cur:
+            pages.append(wrap(cur, width))
+            cur = ''
+        ls = wrap(s, width)
+        while len(ls) > rows:
+            pages.append(ls[:rows])
+            ls = ls[rows:]
+        cur = ' '.join(ls)
+    if cur:
+        pages.append(wrap(cur, width))
+    return pages
+
+
+def check_text(t, where, width, rows=1):
+    """A text as it goes into the blob: it fits its place, the font has every letter, and no banned word is in it."""
     lines = t.split('\n')
-    assert 1 <= len(lines) <= LINES_MAX, '%s: %d lines: %r' % (where, len(lines), t)
+    assert len(lines) <= rows, '%s: %d lines, %d at most: %r' % (where, len(lines), rows, t)
     for l in lines:
-        assert len(l) <= LINE_MAX, '%s: line over %d letters: %r' % (where, LINE_MAX, l)
-    assert set(t.replace('\n', ' ')) <= FONT_OK, '%s: a letter the font lacks: %r' % (where, sorted(set(t) - FONT_OK))
-    assert not BANNED.search(t.replace('KILLING ZONE', 'THE ZONE')), '%s: %r' % (where, t)   # (a city's own name stays)
+        assert len(l) <= width, '%s: a line of over %d letters: %r' % (where, width, l)
+    flat = t.replace('\n', ' ')
+    assert set(flat) <= FONT_OK, '%s: a letter the font lacks: %r' % (where, sorted(set(flat) - FONT_OK))
+    m = BANNED.search(flat.replace('KILLING ZONE', 'THE ZONE'))                # (a city's own name stays)
+    assert not m, '%s: the station never says %r: %r' % (where, m.group(0), t)
+    return t
 
 
 class Pool:
@@ -219,176 +144,346 @@ class Pool:
 
     def pack(self):
         n = len(self.s)
-        body = b''.join(s.encode('ascii') + b'\0' for s in self.s)
-        offs, o = [], 2 * n
+        assert n < 65536, '%d texts' % n
+        offs, o = [], 4 * n
         for s in self.s:
             offs.append(o)
             o += len(s) + 1
-        return struct.pack('<%dH' % n, *offs) + body
+        return struct.pack('<%dI' % n, *offs) + b''.join(s.encode('ascii') + b'\0' for s in self.s)
 
 
-def pad4(b):
-    return b + bytes(-len(b) % 4)
+class Out:
+    """The blob's data after its fixed head: add() puts a piece at the next multiple of 4 and says where it is."""
+    def __init__(self, base):
+        self.base, self.b = base, bytearray()
+
+    def add(self, data):
+        self.b += bytes(-len(self.b) % 4)
+        at = self.base + len(self.b)
+        self.b += data
+        return at
 
 
-FUR_LIMIT = 24                                   # the crew model budget: vertices per crew model (design 7.3)
-
-
-def fur_box(x0, x1, y0, y1, z0, z1, mat):
-    """One box as traffic.c's person boxes: 8 vertices (bottom then top), 5 faces (no bottom); each face's normal points out."""
-    vs = [(x0, y0, z0), (x1, y0, z0), (x1, y0, z1), (x0, y0, z1), (x0, y1, z0), (x1, y1, z0), (x1, y1, z1), (x0, y1, z1)]
-    quads = [(0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7), (4, 5, 6, 7)]
-    c = [sum(p[i] for p in vs) / 8.0 for i in range(3)]
-    fs = []
-    for q in quads:
-        p0, p1, p2 = vs[q[0]], vs[q[1]], vs[q[2]]
-        a = [p1[i] - p0[i] for i in range(3)]
-        b = [p2[i] - p0[i] for i in range(3)]
-        n = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
-        m = sum(v * v for v in n) ** 0.5 or 1.0
-        n = [v / m for v in n]
-        f = [sum(vs[i][k] for i in q) / 4.0 - c[k] for k in range(3)]
-        if sum(n[k] * f[k] for k in range(3)) < 0:
-            n = [-v for v in n]
-        fs.append((4, mat, 0, list(q), tuple(n)))
-    return vs, fs
-
-
-def fur_parts(crew_list):
-    """The fur of each furry crew: a part in the crew's own frame (the head is at y 184..226, the hips at y 98), in the
-    body colour (the ears and tail) or cream (the muzzle), so person() draws it with the body it sits on."""
-    out = []
-    for (c, x, z, yaw, model, body_m, legs, fur) in crew_list:
-        if not fur:
-            continue
-        assert fur < 8, 'fur mask %d' % fur
-        boxes = []
-        if fur & G.FUR_EARS:
-            boxes += [(-20, -4, 226, 266, -12, 12, G.M_CREAM), (4, 20, 226, 266, -12, 12, G.M_CREAM)]
-        if fur & G.FUR_TAIL:
-            boxes += [(14, 40, 52, 96, -10, 10, G.M_STUNT)]
-        if fur & G.FUR_MUZZLE:
-            boxes += [(-13, 13, 172, 200, 16, 34, G.M_CREAM)]
-        vs, fs = [], []
-        for bx in boxes:
-            v2, f2 = fur_box(*bx)
-            o = len(vs)
-            vs += v2
-            fs += [(n, mat, fl, [i + o for i in idx], nr) for (n, mat, fl, idx, nr) in f2]
-        assert len(vs) <= FUR_LIMIT, 'crew %d: %d fur vertices' % (c, len(vs))
-        out.append((vs, fs))
-    return out
-
-
-def pack_room(r, pool, start):
-    """One room's data, to sit at `start` in the blob: the parts' vertices, faces and normals, their records, the boxes, cameras,
-    uses and crew; -> (bytes, the StRoom record)."""
-    geo, recs = bytearray(), bytearray()
-    prs = []
-    furs = fur_parts(r.crew)                          # after the room's own parts: not drawn with them (nparts counts those only)
-    for vs, fs in list(r.mesh.parts) + furs:
-        ov = len(geo)
-        for (x, y, z) in vs:
-            geo += struct.pack('<3h', x, y, z)
-        geo = bytearray(pad4(bytes(geo)))
-        of = len(geo)
-        for (n, mat, fl, idx, nrm) in fs:
-            geo += struct.pack('<9B', n, mat, fl, *(idx + [0] * (6 - n)))
-        geo = bytearray(pad4(bytes(geo)))
-        on = len(geo)
-        for (n, mat, fl, idx, nrm) in fs:
-            geo += struct.pack('<3h', *(max(-16384, min(16384, int(round(c * 16384)))) for c in nrm))
-        geo = bytearray(pad4(bytes(geo)))
-        prs.append((len(vs), len(fs), ov, of, on))
-    for (nv, nf, ov, of, on) in prs:
-        recs += struct.pack('<BBHIII', nv, nf, 0, start + ov, start + of, start + on)
-    parts_at = start + len(geo)
-    extra = bytearray()
-    box_at = parts_at + len(recs)
-    for (x0, z0, x1, z1) in r.mesh.boxes:
-        extra += struct.pack('<4h', x0, z0, x1, z1)
-    cam_at = box_at + len(extra)
-    for c in r.cams:
-        extra += struct.pack('<10h', *c, 0)
-    use_at = box_at + len(extra)
-    for (kind, arg, x, z, rad, sx, sz, label, ly, fl) in r.uses:
-        extra += struct.pack('<4hBBBBhH', x, z, sx, sz, rad // 4, kind, arg, fl, ly, pool.add(label))
-    crew_at = box_at + len(extra)
-    k = 0
-    for (c, x, z, yaw, model, body_m, legs, fur) in r.crew:
-        assert c <= 8, 'crew %d: the crew field is 8 at most' % c
-        fi = 0
-        if fur:
-            fi, k = k + 1, k + 1
-        extra += struct.pack('<2hH4B2B', x, z, yaw & 0xffff, c, model, body_m, legs, fur, fi)
-    data = pad4(bytes(geo) + bytes(recs) + bytes(extra))
-    rr = struct.pack('<8BhhhH5I12x', len(r.mesh.parts), len(r.mesh.boxes), len(r.cams), len(r.uses), len(r.crew), r.ceil_c, r.floor_c, 0,
-                     r.hx, r.hz, r.zmin, pool.add(r.title), parts_at, box_at, cam_at, use_at, crew_at)
-    assert len(rr) == 48
-    return data, rr
-
-
-def pack(rooms=None):
-    rooms = rooms or G.build_rooms()
-    G.check(rooms)
-    pool = Pool()
-    nodes = [(0, 0, 0, 0, 0, 0)]                       # node 0: none
-    ents = []
-    for i, (crew, cond, flags, lines) in enumerate(TALK):
-        assert i + 1 < 64 or flags & (E_REPEAT | E_MSG | E_LOG), 'entry %d: a story talk past 63 has no bit in the heard words' % (i + 1)
-        first = len(nodes)
-        pages = []                                     # a text of more than two lines goes on to a second node
-        for ln in lines:
-            text, act = ln if isinstance(ln, tuple) else (ln, 0)
-            w = wrap(text)
-            for k in range(0, len(w), LINES_MAX):
-                pages.append(['\n'.join(w[k:k + LINES_MAX]), 0])
-            pages[-1][1] = act
-        for j, (text, act) in enumerate(pages):
-            check_text(text, 'talk %d' % (i + 1))
-            nodes.append((crew, 0, pool.add(text), first + j + 1 if j + 1 < len(pages) else 0, 0, act))
-        ents.append((crew, cond, flags, first, i + 1))
-    assert len(ents) < 255
-    nroom, head_len = 9, 40
-    base = head_len + nroom * 48
-    blobs, recs = bytearray(), []
-    for rid in range(nroom):
-        r = rooms.get(rid)
-        if r is None:
-            recs.append(bytes(48))                      # the hangar: the old docked view
-            continue
-        data, rr = pack_room(r, pool, base + len(blobs))
-        blobs += data
-        recs.append(rr)
-    node_b = b''.join(struct.pack('<2BHHBB', sp, fl, tx, nx, cd, ac) for (sp, fl, tx, nx, cd, ac) in nodes)
-    ent_b = b''.join(struct.pack('<4BHH', cr, cd, fl, 0, nd, i) for (cr, cd, fl, nd, i) in ents)
-    text_b = pool.pack()
-    off_node = base + len(blobs)
-    off_ent = off_node + len(node_b)
-    off_text = off_ent + len(ent_b)
-    size = off_text + len(text_b)
-    out = bytearray(struct.pack('<IHHHHHHIIIIII', MAGIC, VER, nroom, len(nodes), len(ents), len(pool.s), 0, head_len, off_node, off_ent,
-                                off_text, size, 0))
-    assert len(out) == head_len, len(out)
-    out += b''.join(recs) + blobs + node_b + ent_b + text_b
-    assert len(out) == size, (len(out), size)
-    out[head_len - 4:head_len] = struct.pack('<I', zlib.crc32(bytes(out[head_len:])) & 0xffffffff)
+def pmap(colors, near):
+    """A 256-byte map for r_pmap: COLOR(slot, level, fog) -> the palette's index (in a room there is no fog: all four alike)."""
+    out = bytearray(256)
+    for m in range(16):
+        for l in range(4):
+            i = near(*colors[m][l])
+            for f in range(4):
+                out[m * 16 + l * 4 + f] = i
     return bytes(out)
 
 
+def pack_parts(parts, out, where):
+    """The parts of a room or of a figure's pose: their vertices, faces and normals -> the StPart records (bytes)."""
+    recs = b''
+    for k, (vs, fs) in enumerate(parts):
+        assert 0 < len(vs) <= G.MAX_V and 0 < len(fs) <= 255, '%s part %d: %d vertices, %d faces' % (where, k, len(vs), len(fs))
+        for (n, mat, fl, idx, nrm) in fs:
+            assert 3 <= n <= 6 and len(idx) == n and all(0 <= i < len(vs) for i in idx) and 0 <= mat < 16 and 0 <= fl < 32, \
+                '%s part %d: face %r' % (where, k, (n, mat, fl, idx))
+        ov = out.add(b''.join(struct.pack('<3h', *(int(c) for c in v)) for v in vs))
+        of = out.add(b''.join(struct.pack('<9B', n, mat, fl, *(list(idx) + [0] * (6 - n))) for (n, mat, fl, idx, nrm) in fs))
+        on = out.add(b''.join(struct.pack('<3h', *(max(-16384, min(16384, int(round(c * 16384)))) for c in nrm)) for (n, mat, fl, idx, nrm) in fs))
+        recs += struct.pack('<BBHIII', len(vs), len(fs), 0, ov, of, on)
+    return recs
+
+
+def pack_room(r, out, pool, near, maps, look_no):
+    """One room's data into `out` -> its StRoom record."""
+    scheme = G.SCHEMES[r.scheme]
+    if r.scheme not in maps:
+        maps[r.scheme] = out.add(pmap(scheme, near))
+    assert len(r.mesh.parts) <= G.MAX_PARTS, '%s: %d parts' % (r.name, len(r.mesh.parts))
+    parts_at = out.add(pack_parts(r.mesh.parts, out, r.name))
+    box_at = out.add(b''.join(struct.pack('<4h', *b) for b in r.mesh.boxes))
+    cam_at = out.add(b''.join(struct.pack('<10h', *c) for c in r.cams))
+    uses = b''
+    for (kind, arg, x, z, rad, sx, sz, label, ly, fl) in r.uses:
+        if kind == G.U_LOOK:
+            arg = look_no[arg]
+        assert 0 <= arg < 256 and 0 <= rad < 1024 and 0 <= fl < 256, '%s: use %r' % (r.name, label)
+        uses += struct.pack('<4hBBBBhH', x, z, sx, sz, rad // 4, kind, arg, fl, ly, pool.add(check_text(label, '%s: a label' % r.name, 14)))
+    use_at = out.add(uses)
+    crew_at = out.add(b''.join(struct.pack('<2hH2B', x, z, yaw & 0xffff, who, cond) for (who, x, z, yaw, cond) in r.crew))
+    win_at = out.add(b''.join(struct.pack('<4h', *w) for w in r.windows))
+    ship = r.ship or (0, 0, 0, 0, 0)
+    assert r.ship is None or 0 < ship[4] < 2048, '%s: the ship' % r.name
+    rr = struct.pack('<8B3hH7I2h3h2HH', len(r.mesh.parts), len(r.mesh.boxes), len(r.cams), len(r.uses), len(r.crew), len(r.windows),
+                     near(*scheme[r.ceil_c[0]][r.ceil_c[1]]), near(*scheme[r.floor_c[0]][r.floor_c[1]]),
+                     r.hx, r.hz, r.zmin, pool.add(check_text(r.title, '%s: the title' % r.name, 20)),
+                     parts_at, box_at, cam_at, use_at, crew_at, win_at, maps[r.scheme],
+                     r.sky[0], r.sky[1], ship[0], ship[1], ship[2], ship[3] & 0xffff, ship[4], 0)
+    assert len(rr) == ROOM
+    return rr
+
+
+def pack_words(pool):
+    """stwords -> (nodes, entries, look0, the number of each look by its key)."""
+    nodes = [(0, 0, 0, 0, 0, 0)]                       # node 0: none
+    ents = []
+
+    def chain(speaker, lines, moods, width, rows, where):
+        """The lines of one conversation as a chain of nodes -> the first one's number."""
+        first, pages = len(nodes), []
+        for k, ln in enumerate(lines):
+            text, act = ln if isinstance(ln, tuple) else (ln, None)
+            code = 0
+            if act:
+                op, arg = act
+                arg = getattr(G, arg) if isinstance(arg, str) else arg
+                assert 0 < op < 8 and 0 <= arg < 32, '%s: act %r' % (where, act)
+                code = op | arg << 3
+            ps = paginate(text, width, rows)
+            assert ps, '%s: an empty line' % where
+            mood = MOOD[moods[k]] if k < len(moods) else 0
+            for j, p in enumerate(ps):
+                pages.append(('\n'.join(p), mood, code if j == len(ps) - 1 else 0))
+        for j, (text, mood, code) in enumerate(pages):
+            check_text(text, where, width, rows)
+            nodes.append((speaker, mood, pool.add(text), first + j + 1 if j + 1 < len(pages) else 0, 0, code))
+        return first
+
+    seen = set()
+    for (num, crew, cond, lines) in W.TALK:
+        assert (1 <= num <= 51 or 64 <= num <= 127) and num not in seen, 'talk %d: a number is 1..51 or 64..127, and used once' % num
+        assert W.ROOK <= crew <= W.SABLE and 0 <= cond < 256, 'talk %d' % num
+        seen.add(num)
+        ents.append((crew, cond, 0, chain(crew, lines, W.MOODS.get(num, ''), TALK_W, TALK_ROWS, 'talk %d' % num), num))
+    free = FIRST_FREE_ID
+    for (crew, cond, lines) in W.CHATTER:
+        assert W.ROOK <= crew <= W.SABLE and 0 <= cond < 256, 'chatter of %d' % crew
+        mood = W.CHATTER_MOOD.get(crew, '.') * len(lines)
+        ents.append((crew, cond, E_REPEAT, chain(crew, lines, mood, TALK_W, TALK_ROWS, 'chatter of %s' % W.NAMES[crew]), free))
+        free += 1
+    for flag, table, what in ((E_MSG, W.MESSAGES, 'message'), (E_LOG, W.LOGS, 'log')):
+        for (crew, cond, text) in table:
+            assert W.ROOK <= crew <= W.SABLE and 0 <= cond < 256, what
+            t = check_text('\n'.join(wrap(text, MSG_W)), '%s %r' % (what, text[:20]), MSG_W, MSG_ROWS)
+            nodes.append((crew, 0, pool.add(t), 0, 0, 0))
+            ents.append((crew, cond, flag, len(nodes) - 1, free))
+            free += 1
+    look0, look_no = len(ents), {}
+    for k, (key, (name, lines)) in enumerate(W.LOOKS.items()):
+        check_text(name, 'look %s: its name' % key, 14)
+        look_no[key] = k
+        ents.append((0, 0, E_LOOK, chain(0, lines, '', LOOK_W, LOOK_ROWS, 'look %s' % key), free))
+        free += 1
+    assert len(look_no) < 256 and len(nodes) < 65536 and len(ents) < 65536
+    return nodes, ents, look0, look_no
+
+
+def pack_figures(out, near):
+    """stpeople -> the StFig table (bytes) and how many records it has."""
+    import stpeople
+    figs = stpeople.figures()
+    assert set(figs) == set(range(W.ROOK, W.FOX + 1)), 'figures of %s' % sorted(figs)
+    recs = bytes(FIG)                                   # (0: nobody)
+    for who in range(W.ROOK, W.FOX + 1):
+        f = figs[who]
+        poses = f['poses']
+        assert len(poses) == (3 if who == W.FOX else 1), '%s: %d poses' % (W.NAMES[who], len(poses))
+        assert 0 < f['scale'] <= 1024, W.NAMES[who]
+        colors = dict(G.STD)
+        colors.update(f['palette'])
+        rad, parts, counts = 0, [], []
+        for k, pose in enumerate(poses):
+            assert 0 < len(pose) <= MAX_POSE_PARTS and sum(len(fs) for vs, fs in pose) <= MAX_POSE_FACES, \
+                '%s pose %d: %d parts, %d faces' % (W.NAMES[who], k, len(pose), sum(len(fs) for vs, fs in pose))
+            counts.append(len(pose))
+            parts += pose
+            for vs, fs in pose:
+                rad = max([rad] + [int((x * x + y * y + z * z) ** 0.5) + 1 for x, y, z in vs])
+        assert rad < 2000, '%s: %d units from its feet' % (W.NAMES[who], rad)
+        parts_at = out.add(pack_parts(parts, out, W.NAMES[who]))
+        recs += struct.pack('<Hh4BII', f['scale'], rad, len(poses), *(counts + [0, 0])[:3], parts_at, out.add(pmap(colors, near)))
+    return recs, W.FOX + 1
+
+
+def pack_faces(out, near):
+    """stfaces -> the StFace table (bytes)."""
+    import stfaces
+    ports = stfaces.portraits()
+    assert set(ports) == set(range(W.ROOK, W.VEX + 1)), 'portraits of %s' % sorted(ports)
+
+    def picture(rows, n, where):
+        assert len(rows) == n and all(len(r) == n for r in rows), '%s: not %d x %d' % (where, n, n)
+        return out.add(bytes(near(*px) for r in rows for px in r))
+
+    recs = bytes(FACE)
+    for who in range(W.ROOK, W.VEX + 1):
+        p = ports[who]
+        talk = p.get('talk') or []
+        assert len(talk) in (0, 3) and (talk or who in (W.FOX, W.VEX)), '%s: %d dialogue portraits' % (W.NAMES[who], len(talk))
+        at = [picture(t, FACE_TALK, '%s mood %d' % (W.NAMES[who], k)) for k, t in enumerate(talk)] + [0, 0, 0]
+        recs += struct.pack('<4I', at[0], at[1], at[2], picture(p['file'], FACE_FILE, "%s's file" % W.NAMES[who]))
+    return recs
+
+
+def pack_files(pool):
+    """stwords.FILES -> the StFile table (bytes) and how many."""
+    recs = b''
+    for f in W.FILES:
+        who, nm = f['who'], f['name']
+        assert W.ROOK <= who <= W.VEX and len(f['pages']) == 3, nm
+        recs += struct.pack('<2B5H', who, f['cond'], pool.add(check_text(f['sealed'], nm + ': sealed', 38)),
+                            pool.add(check_text(nm, nm + ': name', 12)), pool.add(check_text(f['role'], nm + ': role', 26)),
+                            pool.add(check_text(f['kind'], nm + ': kind', 14)), pool.add(check_text(f['home'], nm + ': home', 16)))
+        for (title, cond, text, lock) in f['pages']:
+            stats = text == 'STATS'
+            body = '' if stats else check_text('\n'.join(wrap(text, PAGE_W)), '%s: %s' % (nm, title), PAGE_W, PAGE_ROWS)
+            recs += struct.pack('<H2B2H', pool.add(check_text(title, nm + ': a title', 24)), cond, P_STATS if stats else 0,
+                                pool.add(body), pool.add(check_text(lock, nm + ': a lock', 38)))
+    assert len(recs) == FILE * len(W.FILES)
+    return recs, len(W.FILES)
+
+
+def pack_sky(out, near):
+    """stsky -> the StSky record's offset."""
+    import stsky
+    s = stsky.sky()
+    w, h = s['size']
+    assert len(s['rows']) == h and 0 < w < 4096 and 0 < h < 4096 and 0 <= s['base'] < 16
+    starts, runs, n = [], b'', 0
+    for y, row in enumerate(s['rows']):
+        starts.append(n)
+        end = 0
+        for (x0, length, slot) in row:
+            assert end <= x0 and length > 0 and x0 + length <= w and 0 <= slot < 16, 'sky row %d: run %r' % (y, (x0, length, slot))
+            end = x0 + length
+            runs += struct.pack('<2H', x0, length | slot << 12)
+            n += 1
+    starts.append(n)
+    assert n < 65536, 'the sky has %d runs' % n
+    tabs = [s['colors'].get(m, s['colors'][None]) for m in range(11)] + [s['colors'][None]]
+    assert all(len(t) == 16 for t in tabs)
+    row_at = out.add(struct.pack('<%dH' % len(starts), *starts))
+    run_at = out.add(runs)
+    col_at = out.add(bytes(near(*c) for t in tabs for c in t))
+    return out.add(struct.pack('<2H2BH3I', w, h, s['base'], len(tabs), 0, row_at, run_at, col_at))
+
+
+def pack(pal=None, rooms=None):
+    """The blob, in the colours of `pal` (256 x (r, g, b) of 5 bits; none: a stand-in palette, for the checks)."""
+    near = stpal.Nearest(pal or stpal.standin())
+    rooms = rooms or G.build_rooms()
+    G.check(rooms)
+    pool = Pool()
+    nodes, ents, look0, look_no = pack_words(pool)
+    out = Out(HEAD + NROOM * ROOM)
+    recs, maps = [], {}
+    for rid in range(NROOM):
+        r = rooms.get(rid)
+        recs.append(pack_room(r, out, pool, near, maps, look_no) if r else bytes(ROOM))    # (no room 0: the hangar is the old docked view)
+    fig_b, nfig = pack_figures(out, near)
+    face_b = pack_faces(out, near)
+    file_b, nfile = pack_files(pool)
+    off_sky = pack_sky(out, near)
+    off_node = out.add(b''.join(struct.pack('<2BHHBB', *n) for n in nodes))
+    off_ent = out.add(b''.join(struct.pack('<4BHH', cr, cd, fl, 0, nd, i) for (cr, cd, fl, nd, i) in ents))
+    off_fig = out.add(fig_b)
+    off_face = out.add(face_b)
+    off_file = out.add(file_b)
+    off_text = out.add(pool.pack())
+    body = b''.join(recs) + bytes(out.b)
+    body += bytes(-len(body) % 4)
+    size = HEAD + len(body)
+    head = struct.pack('<I8H9I', MAGIC, VER, NROOM, len(nodes), len(ents), len(pool.s), nfig, nfile, look0,
+                       HEAD, off_node, off_ent, off_text, off_fig, off_face, off_file, off_sky, size)
+    head += struct.pack('<I', zlib.crc32(body) & 0xffffffff)
+    assert len(head) == HEAD
+    return head + body
+
+
+# ---- reading a blob back (the tests, and --list) ----
+def parse(b):
+    """The blob as dictionaries (every record, by the names station.h gives its fields)."""
+    def rec(fmt, names, at):
+        return dict(zip(names.split(), struct.unpack_from(fmt, b, at)))
+
+    def text(i):
+        o = struct.unpack_from('<I', b, h['off_text'] + 4 * i)[0]
+        end = b.index(b'\0', h['off_text'] + o)
+        return b[h['off_text'] + o:end].decode('ascii')
+
+    def parts(at, n):
+        out = []
+        for k in range(n):
+            p = rec('<BBHIII', 'nv nf pad off_v off_f off_n', at + PART * k)
+            p['v'] = [struct.unpack_from('<3h', b, p['off_v'] + 6 * i) for i in range(p['nv'])]
+            p['f'] = [struct.unpack_from('<9B', b, p['off_f'] + 9 * i) for i in range(p['nf'])]
+            p['n'] = [struct.unpack_from('<3h', b, p['off_n'] + 6 * i) for i in range(p['nf'])]
+            out.append(p)
+        return out
+
+    h = rec('<I8H10I', 'magic ver nroom nnode nent ntext nfig nfile look0 off_room off_node off_ent off_text off_fig off_face '
+            'off_file off_sky size crc', 0)
+    h['crc_ok'] = zlib.crc32(b[HEAD:]) & 0xffffffff == h['crc']
+    h['texts'] = [text(i) for i in range(h['ntext'])]
+    rooms = []
+    for k in range(h['nroom']):
+        r = rec('<8B3hH7I2h3h2HH', 'nparts nbox ncam nuse ncrew nwin ceilc floorc hx hz zmin title off_parts off_box off_cam off_use '
+                'off_crew off_win off_pmap skyx skyy shx shy shz shyaw shscale pad', h['off_room'] + ROOM * k)
+        r['parts'] = parts(r['off_parts'], r['nparts'])
+        r['boxes'] = [struct.unpack_from('<4h', b, r['off_box'] + 8 * i) for i in range(r['nbox'])]
+        r['cams'] = [rec('<10h', 'px py pz ty tz x0 x1 z0 z1 follow', r['off_cam'] + CAM * i) for i in range(r['ncam'])]
+        r['uses'] = [rec('<4hBBBBhH', 'x z sx sz r4 kind arg flags ly label', r['off_use'] + USE * i) for i in range(r['nuse'])]
+        r['crew'] = [rec('<2hH2B', 'x z yaw crew cond', r['off_crew'] + CREW * i) for i in range(r['ncrew'])]
+        r['windows'] = [struct.unpack_from('<4h', b, r['off_win'] + 8 * i) for i in range(r['nwin'])]
+        r['pmap'] = b[r['off_pmap']:r['off_pmap'] + 256] if r['off_pmap'] else b''
+        rooms.append(r)
+    h['rooms'] = rooms
+    h['nodes'] = [rec('<2BHHBB', 'speaker flags text next cond act', h['off_node'] + NODE * i) for i in range(h['nnode'])]
+    h['ents'] = [rec('<4BHH', 'crew cond flags pad node id', h['off_ent'] + ENT * i) for i in range(h['nent'])]
+    figs = []
+    for k in range(h['nfig']):
+        f = rec('<Hh4BII', 'scale radius npose n0 n1 n2 off_parts off_pmap', h['off_fig'] + FIG * k)
+        counts = [f['n0'], f['n1'], f['n2']][:f['npose']]
+        f['poses'] = [parts(f['off_parts'] + PART * sum(counts[:i]), counts[i]) for i in range(f['npose'])]
+        figs.append(f)
+    h['figs'] = figs
+    h['faces'] = [rec('<4I', 'calm glad grave file', h['off_face'] + FACE * k) for k in range(NFACE)]
+    files = []
+    for k in range(h['nfile']):
+        at = h['off_file'] + FILE * k
+        f = rec('<2B5H', 'who cond sealed name role kind home', at)
+        f['pages'] = [rec('<H2B2H', 'title cond flags text lock', at + 12 + 8 * i) for i in range(3)]
+        files.append(f)
+    h['files'] = files
+    s = rec('<2H2BH3I', 'w h base ntab pad off_row off_run off_col', h['off_sky'])
+    s['starts'] = list(struct.unpack_from('<%dH' % (s['h'] + 1), b, s['off_row']))
+    s['runs'] = [struct.unpack_from('<2H', b, s['off_run'] + 4 * i) for i in range(s['starts'][-1])]
+    s['tabs'] = [b[s['off_col'] + 16 * i:s['off_col'] + 16 * i + 16] for i in range(s['ntab'])]
+    h['sky'] = s
+    return h
+
+
+def report(b):
+    h = parse(b)
+    kinds = [sum(1 for e in h['ents'] if e['flags'] == f) for f in (0, E_REPEAT, E_MSG, E_LOG, E_LOOK)]
+    return 'station: %d bytes, %d rooms, %d talks, %d chatter, %d messages, %d log entries, %d looks, %d nodes, %d texts, %d files' % (
+        len(b), sum(1 for r in h['rooms'] if r['nparts']), kinds[0], kinds[1], kinds[2], kinds[3], kinds[4], h['nnode'], h['ntext'], h['nfile'])
+
+
 def build(rom=None, orig=None, gen=None):
-    """tools/s2build.py's hook: the blob for the link."""
-    b = pack()
-    print('station: %d bytes, %d talks, %d rooms' % (len(b), len(TALK), len(G.build_rooms())))
+    """tools/s2build.py's hook: the blob for the link, in the colours of the player's own ROM."""
+    pal = None
+    if orig is not None:
+        import mkpal
+        pal = mkpal.palette(orig)
+    b = pack(pal)
+    print(report(b))
     return b
 
 
 if __name__ == '__main__':
     b = pack()
     if '--list' in sys.argv:
-        for i, (crew, cond, flags, lines) in enumerate(TALK):
-            print('%3d %-7s cond %02x flags %d  %s' % (i + 1, [k for k, v in G.CREW.items() if v == crew][0], cond, flags,
-                                                    (lines[0][0] if isinstance(lines[0], tuple) else lines[0]).replace('\n', ' / ')))
+        h = parse(b)
+        for e in h['ents']:
+            n = h['nodes'][e['node']]
+            print('%3d %-7s cond %02x flags %d  %s' % (e['id'], W.NAMES[e['crew']], e['cond'], e['flags'], h['texts'][n['text']].replace('\n', ' / ')))
     if '--out' in sys.argv:
         open(sys.argv[sys.argv.index('--out') + 1], 'wb').write(b)
-    print('station blob: %d bytes, %d talks' % (len(b), len(TALK)))
+    print(report(b))
