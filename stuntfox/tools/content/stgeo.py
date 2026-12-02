@@ -23,6 +23,10 @@ What the renderer does, and what the rooms are built round (render.c, model.c):
     each level, so "level" is a second way to pick a colour.
   - before the polygons the picture is cleared in two colours (Room.ceil_c above row 80, Room.floor_c below): the floor is
     only built where it shows above row 80, and no room has a ceiling polygon.
+What a room costs (measured walking in the game): each polygon in view about 0.15..0.2 ms, and a tall one more (the
+renderer pays by the row); a window's sky by its rows and the runs in them (stars are cheap, the night side's lights dear);
+pixels hardly count. So every room keeps to about 45 room polygons in view wherever the pilot stands (where the walls
+need none, the clear is their colour: shell), the hub fewer and flat. The people cost more than the room does.
 Limits: 56 vertices a part (the renderer's per-model stack), MAX_PARTS parts and MAX_F faces a room, MAX_BOX boxes.
 """
 import math
