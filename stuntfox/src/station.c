@@ -32,8 +32,9 @@
 #define SHOT_BACK 840              /* the conversation's shot: the camera this far in front of the speaker, */
 #define SHOT_H 280                 /* at this height, */
 #define SHOT_TY 110                /* looking at this height at the speaker's depth (his feet come just over the dialogue's panel), */
-#define SHOT_GAP 30                /* and to the side, so that the pilot stands at least this many pixels beside the speaker, */
-#define SHOT_SIDE 440              /* ... but no farther to the side than this, */
+#define SHOT_GAP 44                /* and to the side, so that the pilot stands this many pixels beside the speaker (more is not sought), */
+#define SHOT_EDGE 32               /* ... the two of them at least this far inside the picture's sides, */
+#define SHOT_SIDE 480              /* ... the camera no farther to the side of the speaker than this, */
 #define SHOT_WALL 200              /* ... and no nearer a side wall than this */
 #define DWELL 30                   /* ticks (half a second) a camera node holds before the next cut */
 #define HYST 256                   /* a node holds its walker this far outside its own region */
@@ -192,25 +193,25 @@ static int speaker(const StRoom *rm)
     return -1;
 }
 
-/* the conversation shot's x. The camera looks straight along z from SHOT_BACK in front of the speaker; s to the left of him, the
-   pilot (dx to the speaker's right, dz behind him) stands dx - s * dz / SHOT_BACK to the speaker's right in the picture, measured
-   at his own depth. A little toward the pilot the two share the picture's middle. When he then stands in front of the speaker (he
-   walked up to him from the camera's side) the camera goes aside until there is SHOT_GAP between them, to the side that gives the
-   most within the room's walls; less far when he stands behind the speaker, who is seen whole anyway */
+/* the conversation shot's x. The camera looks straight along z from SHOT_BACK in front of the speaker, so the two stand apart in
+   the picture by how far apart they stand across the room and, when the pilot stands nearer the camera than the speaker (he
+   walked up to him from the camera's side) or farther, by parallax: the camera's x moves the nearer one more. Of the camera's
+   places along x (a step of 40 either side of the speaker, within the room's walls) the one where the two stand farthest apart,
+   up to SHOT_GAP pixels, both well inside the picture, and then the pair nearest the middle; of two alike, the one nearer the
+   camera now (it glides less, and the choice holds while it glides) */
 static int shot_x(const StRoom *rm, const StCrew *k)
 {
-    int dx = stw.x - k->x, dz = stw.z - k->z, lim = rm->hx - SHOT_WALL, x = k->x, best = -9;
-    if (dz <= -SHOT_BACK / 2 || dz >= SHOT_BACK)         /* (nobody is spoken to from there: the sums are for the near) */
-        dz = 0;
-    int gap = SHOT_GAP * (SHOT_BACK + dz) / FOCAL_NORMAL, far = dz < 0 ? SHOT_SIDE : SHOT_SIDE / 2;
-    for (int i = 0; i < 3 && best < gap; i++) {          /* between the two; the pilot to the speaker's right; to his left */
-        int s = !i ? -(dx * 3 / 8) : dz ? (dx + (i == 1 ? -gap : gap)) * SHOT_BACK / dz : 0;
-        s = s < -far ? -far : s > far ? far : s;
-        int at = k->x - s;
+    int dz = stw.z - k->z, lim = rm->hx - SHOT_WALL, x = k->x, best = -0x7fffffff;
+    int df = SHOT_BACK + (dz < -SHOT_BACK / 2 ? -SHOT_BACK / 2 : dz);   /* the pilot's depth (nobody is spoken to from nearer) */
+    lim = lim < 0 ? 0 : lim;
+    for (int s = -SHOT_SIDE; s <= SHOT_SIDE; s += 40) {
+        int at = k->x + s;
         at = at < -lim ? -lim : at > lim ? lim : at;
-        int e = iabs(dx - (k->x - at) * dz / SHOT_BACK);
-        if (e > best + 8)                                /* (of two much alike, the first) */
-            best = e, x = at;
+        int a = FOCAL_NORMAL * (k->x - at) / SHOT_BACK, b = FOCAL_NORMAL * (stw.x - at) / df;   /* (their x from the middle) */
+        int gap = iabs(b - a), out = (iabs(a) > iabs(b) ? iabs(a) : iabs(b)) - (120 - SHOT_EDGE);
+        int score = 4 * (gap < SHOT_GAP ? gap : SHOT_GAP) - (iabs(a + b) >> 1) - (out > 0 ? 8 * out : 0) - (iabs(at - stw.bx) >> 7);
+        if (score > best)
+            best = score, x = at;
     }
     return x;
 }
@@ -1508,7 +1509,7 @@ int st_dbg(int cmd, int arg)
     case 34:
         if (!st_ok() || arg < 0 || arg >= R_N)
             return -1;
-        go_room(arg, R_HUB);
+        go_room(arg, arg == R_HUB ? R_HANGAR : R_HUB);   /* (into the hub as out of the hangar: the hub has no door to itself) */
         return stw.room;
     case 35: stw.x = arg; return stw.x;
     case 36: stw.z = arg; return stw.z;

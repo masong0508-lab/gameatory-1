@@ -263,14 +263,16 @@ class Station(Campaign):
         self.check("%s: A starts a talk with them" % label, number != 0 and s["speaker"] == c["crew"], state=s)
         if not number:
             return None
-        for _ in range(30):
+        rests = False
+        for _ in range(30):                      # (a campaign note that goes meanwhile changes the picture once: it rests again)
             self.e.run(10)
-            if self.st()["same"] == 2:
+            rests = self.st()["same"] == 2 and self.still()
+            if rests:
                 break
         s = self.st()
         self.check("%s: the camera comes down to a conversation shot and rests" % label,
-                   s["cam"][1] < before["cam"][1] and s["cam"][2] > before["cam"][2] and s["same"] == 2 and self.still(),
-                   before=before["cam"], during=s["cam"])
+                   s["cam"][1] < before["cam"][1] and s["cam"][2] > before["cam"][2] and rests,
+                   before=before["cam"], during=s["cam"], same=s["same"], still=rests)
         if shot:
             self.shot(shot)
         pages = 1
