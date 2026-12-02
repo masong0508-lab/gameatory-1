@@ -253,7 +253,10 @@ if __name__ == '__main__':
                 end = walk_to(P, hub, mask, x, z, dx, dz, df['WALK'])
                 if end and (key, end[1]) not in seen and sum(1 for k in seen if k[1] == end[1]) < 2:
                     seen[(key, end[1])] = (x, z, end[0])
-    ck(any(k[1] == 'wall' for k in seen) and any(k[1] == 'near edge' for k in seen), 'the hub has ways to its walls and its near edge', str(sorted(seen)))
+    # (the real hub is lined with doors, piers and the desk: a straight walk ends at one of those or at a door's mat before any
+    # wall, so a wall is not asked for, only that both kinds of stop are there to be walked into: the near edge and a thing)
+    ck(any(k[1] in ('wall', 'box') for k in seen) and any(k[1] == 'near edge' for k in seen),
+       'the hub has ways to its walls or its furniture and its near edge', str(sorted(seen)))
     for (key, what), (x, z, end) in sorted(seen.items()):
         put(x, z)
         run((abs(end[0] - x) + abs(end[1] - z)) // df['WALK'] + 40, [key])

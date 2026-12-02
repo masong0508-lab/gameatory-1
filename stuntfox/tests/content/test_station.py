@@ -4,8 +4,9 @@ the ones the saves keep, every place to look at, every figure, portrait and file
 check, and the head, the offsets and the records' sizes agree with src/station.h.
 
     python3 -m unittest discover -s tests/content            (from stuntfox/)
-    ST_COMPLETE=1 ...                                         also: every look of stwords.LOOKS has its place in a room,
-                                                              and free ground reaches every place at all times
+
+The real rooms are in: every look of stwords.LOOKS has its place in a room, and free ground reaches every place at all
+times (these two waited for ST_COMPLETE=1 while the rooms were stand-ins).
 """
 import os
 import re
@@ -344,7 +345,6 @@ class Blob(unittest.TestCase):
             said = ' '.join(h['texts'][n['text']].replace('\n', ' ') for n in self.chain(e['node']))
             self.assertEqual(said, ' '.join(' '.join(W.LOOKS[key][1]).split()), key)
 
-    @unittest.skipUnless(os.environ.get('ST_COMPLETE'), 'set ST_COMPLETE=1 once the real rooms are in')
     def test_every_look_has_its_place(self):
         G.check(self.rooms, complete=True)
 
@@ -398,7 +398,6 @@ class Blob(unittest.TestCase):
         for n in never:
             self.assertIn('NO FREE GROUND REACHES ' + n, P.report(self.b))
 
-    @unittest.skipUnless(os.environ.get('ST_COMPLETE'), 'set ST_COMPLETE=1 once the real rooms are in')
     def test_free_ground_reaches_everything(self):
         self.assertEqual(P.unreached(self.h), ([], []))
 
