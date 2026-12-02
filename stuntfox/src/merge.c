@@ -1323,11 +1323,12 @@ static void camera_update(const u8 *me)
         else    /* (over a van or a bus from higher: at a car's height its box hid the road ahead) */
             camera_look(vshr(car.b.pos, FX), fwd, up, tall ? 880 : 820, tall ? 440 : 300, tall ? 190 : 110, 250, 1);
     } else if (mode == FLY && sg_state == SG_DOCKED) {
-        /* in the hangar: the camera sways slowly in front of the Arwing on its pad */
+        /* in the hangar: the camera sways slowly in the bay's back corner, looking past the Arwing on its pad out
+           of the mouth at the sky (it sways round the pad, so the Arwing holds its place on the screen, clear of
+           the menu on the left: the point looked at lies off to the side and on ahead of it) */
         M3 m;
-        myaw(&m, 41768 + (fsin(frame_count * 40) * 4000 / ONE * st_sway() >> 8));       /* in front, to one side */
-        /* (shifted sideways, so the Arwing stands clear of the menu on the left) */
-        camera_look(vadd(sg_pad(), vscale(m.r, 300)), m.f, level, 800, 300, 40, 0, 0);
+        myaw(&m, 9540 + (fsin(frame_count * 40) * 1100 / ONE * st_sway() >> 8));
+        camera_look(vadd(sg_pad(), vadd(vscale(m.r, 467), vscale(m.f, 903))), m.f, level, 2018, 360, -70, 0, 0);
     } else if (mode == FLY) {
         V3 up = ship.b.m.u, fwd = ship.b.m.f;
         if (sg_state == SG_DEAD) {

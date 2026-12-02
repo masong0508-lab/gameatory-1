@@ -1,8 +1,10 @@
-/* Fox Station (stage 2, S; station.h): the walker, the cameras, the doors, the crew's talk, the terminals and the quick menu. The
-   hangar is room 0 and stays the docked view it always was (spacegame.c's menu and hangar_draw); the STATION line of its menu (or B)
-   walks out to the hub, and from then on this file has the keys (st_tick) and the picture (st_view, stationdraw.c's st_draw_room).
-   What the rooms are and what the crew say is ROM data (st_blob, tools/content/station.py); nothing of it is kept in RAM but the
-   60-byte StState and a few statics. Nothing here prints on Payback's ticker: news is a line over the picture. */
+/* Fox Station (stage 2, S; station.h): the walker, the cameras, the doors, the crew's talk, the things to look at, the terminals and
+   the quick menu. The hangar is room 0 and stays the docked view it always was (spacegame.c's menu and hangar_draw); the STATION line
+   of its menu (or B) walks out to the hub, and from then on this file has the keys (st_tick) and the picture (st_view, stationdraw.c's
+   st_draw_room). What the rooms are, who stands in them and what they say is ROM data (st_blob, tools/content/station.py); nothing of
+   it is kept in RAM but the 52-byte StState and one byte. Nothing here prints on Payback's ticker: news is a line over the picture.
+   (tests/campaign/test_ending.py builds its fixture from this file's text: the functions it takes by name, st_hud, talk_panel,
+   term_key and their helpers, call nothing but each other, the campaign and draw2d.) */
 #include "stage2.h"
 #include "station.h"
 #include "station_prompts.h"
@@ -27,6 +29,13 @@
 #define BODY 130                   /* how close to a wall or a box the walker's middle comes */
 #define CREWR 200                  /* ... and to a crew member */
 #define TALKR 330                  /* how near one must be to be spoken to */
+#define SHOT_BACK 840              /* the conversation's shot: the camera this far in front of the speaker, */
+#define SHOT_H 280                 /* at this height, */
+#define SHOT_TY 110                /* looking at this height at the speaker's depth (his feet come just over the dialogue's panel), */
+#define SHOT_GAP 44                /* and to the side, so that the pilot stands this many pixels beside the speaker (more is not sought), */
+#define SHOT_EDGE 32               /* ... the two of them at least this far inside the picture's sides, */
+#define SHOT_SIDE 480              /* ... the camera no farther to the side of the speaker than this, */
+#define SHOT_WALL 200              /* ... and no nearer a side wall than this */
 #define DWELL 30                   /* ticks (half a second) a camera node holds before the next cut */
 #define HYST 256                   /* a node holds its walker this far outside its own region */
 #define DOOR_CD 40                 /* ticks after a room change before a door may be taken */
@@ -51,7 +60,7 @@ int st_ok(void)
         const StHead *h = hd();
         blob_ok = 2;
         if (!((unsigned long)h & 3) && h->magic == ST_MAGIC && h->ver == ST_VER && h->nroom == R_N && h->size >= sizeof(StHead) &&
-            h->size < 0x100000 && h->off_text < h->size)
+            h->size < 0x100000 && h->off_text < h->size && h->off_sky < h->size && h->nfig > C_FOX && h->look0 <= h->nent)
             blob_ok = 1;
     }
     return blob_ok == 1;
@@ -60,14 +69,17 @@ const StRoom *st_room(int r) { return (const StRoom *)(st_blob + hd()->off_room)
 const StCam *st_cams(const StRoom *rm) { return (const StCam *)(st_blob + rm->off_cam); }
 const StUse *st_uses(const StRoom *rm) { return (const StUse *)(st_blob + rm->off_use); }
 const StCrew *st_crews(const StRoom *rm) { return (const StCrew *)(st_blob + rm->off_crew); }
+const StMore *st_more(const StRoom *rm) { return (const StMore *)(st_blob + rm->off_more); }
 typedef struct { s16 x0, z0, x1, z1; } Box;
 static const Box *boxes(const StRoom *rm) { return (const Box *)(st_blob + rm->off_box); }
 static const StNode *node(int i) { return (const StNode *)(st_blob + hd()->off_node) + i; }
 static const StEnt *ent(int i) { return (const StEnt *)(st_blob + hd()->off_ent) + i; }
+const StNode *st_node(int i) { return node(i); }
+const StEnt *st_ent(int i) { return ent(i); }
 const char *st_text(int id)
 {
     const u8 *t = st_blob + hd()->off_text;
-    return id < hd()->ntext ? (const char *)t + ((const u16 *)t)[id] : "";
+    return id < hd()->ntext ? (const char *)t + ((const u32 *)t)[id] : "";
 }
 
 /* ---- what the campaign says (cond bytes: tools/content/station.py) ---- */
@@ -81,25 +93,6 @@ static int chap_done(int k)
     return n && (cp_prog.acts[k] & m) == m;
 }
 
-static int cond_ok(int c)
-{
-    int r, neg = c & 0x80;
-    c &= 0x7f;
-    if (!c)
-        r = 1;
-    else if (c < 0x30)
-        r = cp_prog.chap_unlocked >= c - 0x10;
-    else if (c < 0x50)
-        r = chap_done(c - 0x30);
-    else if (c < 0x58)
-        r = cp_flag(c - 0x50);
-    else if (c < 0x60)
-        r = cp_unlocked(c - 0x58);
-    else
-        r = c == 0x60 && cp_ace();
-    return neg ? !r : r;
-}
-
 /* the chapter this level is of (the one playing, else the first of this map) */
 static int cur_chap(void)
 {
@@ -110,6 +103,28 @@ static int cur_chap(void)
             return c;
     return -1;
 }
+
+static int cond_ok(int c)
+{
+    int r, neg = c & 0x80;
+    c &= 0x7f;
+    if (!c)
+        r = 1;
+    else if (c < 0x20)
+        r = cp_prog.chap_unlocked >= c - 0x10;
+    else if (c < 0x30)
+        r = cur_chap() == c - 0x20;                      /* (the station hangs over that chapter's city now) */
+    else if (c < 0x50)
+        r = chap_done(c - 0x30);
+    else if (c < 0x58)
+        r = cp_flag(c - 0x50);
+    else if (c < 0x60)
+        r = cp_unlocked(c - 0x58);
+    else
+        r = c == 0x60 && cp_ace();
+    return neg ? !r : r;
+}
+int st_cond(int c) { return cond_ok(c); }
 
 static void news(const char *s)
 {
@@ -134,8 +149,11 @@ static int free_at(const StRoom *rm, int x, int z)
         return 0;
     const StCrew *c = st_crews(rm);
     for (int i = 0; i < rm->ncrew; i++) {
-        s32 dx = x - c[i].x, dz = z - c[i].z;
-        if (dx * dx + dz * dz < CREWR * CREWR)
+        s32 dx = x - c[i].x, dz = z - c[i].z, d = dx * dx + dz * dz;
+        if (d >= CREWR * CREWR || !cond_ok(c[i].cond))
+            continue;
+        dx = stw.x - c[i].x, dz = stw.z - c[i].z;        /* (a step away from them is always free: whoever turns up where he stands does not hold him) */
+        if (d <= dx * dx + dz * dz)
             return 0;
     }
     return 1;
@@ -164,17 +182,75 @@ static int want_node(const StRoom *rm)
     return best;
 }
 
-static void snap_cam(void)
+/* the crew member of this room who is speaking (his record's index), or -1: nobody of this room is */
+static int speaker(const StRoom *rm)
 {
-    const StRoom *rm = st_room(stw.room);
-    const StCam *c = &st_cams(rm)[stw.node];
-    stw.bx = c->px, stw.by = c->py, stw.bz = c->pz, stw.bty = c->ty, stw.btz = c->tz;
+    const StCrew *k = st_crews(rm);
+    if (stw.dent && stw.dcrew)
+        for (int i = 0; i < rm->ncrew; i++)
+            if (k[i].crew == stw.dcrew && cond_ok(k[i].cond))
+                return i;
+    return -1;
 }
 
-static int ease(int v, int t)                            /* a quarter of the way, and the last few units in one */
+/* the camera in use is the conversation shot (cam_goal's): from the press that starts a talk with somebody of this room to the one
+   that ends it, the frames on which the dialogue's panel comes and goes and the camera sets off. People are drawn whole while it
+   is (the picture then stands still and is kept), and in their lighter room versions under the room's own cameras: they change
+   from one to the other only there, never in a picture that is being watched */
+int st_shot(void)
 {
-    int d = t - v;
-    return v + (d >> 2) + (d > 0 && d < 4 ? d : 0);
+    return speaker(st_room(stw.room)) >= 0;
+}
+
+/* the conversation shot's x. The camera looks straight along z from SHOT_BACK in front of the speaker, so the two stand apart in
+   the picture by how far apart they stand across the room and, when the pilot stands nearer the camera than the speaker (he
+   walked up to him from the camera's side) or farther, by parallax: the camera's x moves the nearer one more. Of the camera's
+   places along x (a step of 40 either side of the speaker, within the room's walls) the one where the two stand farthest apart,
+   up to SHOT_GAP pixels, both well inside the picture, and then the pair nearest the middle; of two alike, the one nearer the
+   camera now (it glides less, and the choice holds while it glides) */
+static int shot_x(const StRoom *rm, const StCrew *k)
+{
+    int dz = stw.z - k->z, lim = rm->hx - SHOT_WALL, x = k->x, best = -0x7fffffff;
+    int df = SHOT_BACK + (dz < -SHOT_BACK / 2 ? -SHOT_BACK / 2 : dz);   /* the pilot's depth (nobody is spoken to from nearer) */
+    lim = lim < 0 ? 0 : lim;
+    for (int s = -SHOT_SIDE; s <= SHOT_SIDE; s += 40) {
+        int at = k->x + s;
+        at = at < -lim ? -lim : at > lim ? lim : at;
+        int a = FOCAL_NORMAL * (k->x - at) / SHOT_BACK, b = FOCAL_NORMAL * (stw.x - at) / df;   /* (their x from the middle) */
+        int gap = iabs(b - a), out = (iabs(a) > iabs(b) ? iabs(a) : iabs(b)) - (120 - SHOT_EDGE);
+        int score = 4 * (gap < SHOT_GAP ? gap : SHOT_GAP) - (iabs(a + b) >> 1) - (out > 0 ? 8 * out : 0) - (iabs(at - stw.bx) >> 7);
+        if (score > best)
+            best = score, x = at;
+    }
+    return x;
+}
+
+/* where the camera wants to be (x, y, z, the height and the depth it looks at): at its node, gone `follow` of the way along x with
+   the walker; in a talk, low in front of the speaker, so that he stands clear over the dialogue's panel with the pilot beside him */
+static void cam_goal(const StRoom *rm, s16 *g)
+{
+    const StCam *c = &st_cams(rm)[stw.node];
+    int i = speaker(rm);
+    g[0] = c->px + ((stw.x - ((c->x0 + c->x1) >> 1)) * c->follow >> 8);
+    g[1] = c->py, g[2] = c->pz, g[3] = c->ty, g[4] = c->tz;
+    if (i >= 0) {
+        const StCrew *k = &st_crews(rm)[i];
+        g[0] = shot_x(rm, k);
+        g[1] = SHOT_H, g[2] = k->z - SHOT_BACK, g[3] = SHOT_TY, g[4] = k->z;
+    }
+}
+
+static void snap_cam(void)
+{
+    s16 g[5];
+    cam_goal(st_room(stw.room), g);
+    stw.bx = g[0], stw.by = g[1], stw.bz = g[2], stw.bty = g[3], stw.btz = g[4];
+}
+
+static int ease(int v, int t, int sh)                    /* a part of the way (a quarter, an eighth, a sixteenth), and the last few units one a tick */
+{
+    int d = t - v, m = d >> sh;
+    return v + (m ? m : d > 0);
 }
 
 static void cam_tick(void)
@@ -185,10 +261,13 @@ static void cam_tick(void)
     int want = want_node(rm);
     if (want != stw.node && !stw.dwell)
         stw.node = want, stw.dwell = DWELL;
-    const StCam *c = &st_cams(rm)[stw.node];
-    /* it glides to its node (a cut is a quick pan, not a jump: nothing on the screen changes all at once) */
-    stw.bx = ease(stw.bx, c->px), stw.by = ease(stw.by, c->py), stw.bz = ease(stw.bz, c->pz);
-    stw.bty = ease(stw.bty, c->ty), stw.btz = ease(stw.btz, c->tz);
+    /* it glides to where it wants to be (a cut is a quick pan, not a jump: nothing on the screen changes all at once), into a
+       conversation slowly, and up out of one (the only time it is under where it wants to be) less slowly */
+    s16 g[5];
+    cam_goal(rm, g);
+    int sh = speaker(rm) >= 0 ? 4 : stw.by + 8 < g[1] ? 3 : 2;
+    stw.bx = ease(stw.bx, g[0], sh), stw.by = ease(stw.by, g[1], sh), stw.bz = ease(stw.bz, g[2], sh);
+    stw.bty = ease(stw.bty, g[3], sh), stw.btz = ease(stw.btz, g[4], sh);
 }
 
 /* walk into room `to` from room `from` (from = to when he arrives out of the hangar): at the door that leads back, clear of its trigger */
@@ -231,8 +310,11 @@ int st_enter(void)
 int st_active(void) { return stw.room != R_HANGAR; }
 
 /* ---- the talk ---- */
-/* what the crew have said is kept in Prog's spare bytes 1..8 (one bit an entry id, under 64): saved with the campaign */
-static int heard(int id) { return id < 64 && (cp_prog.spare[1 + (id >> 3)] >> (id & 7) & 1); }
+/* what the crew have said is kept in Prog's spare bytes (one bit a story talk's id: 1..63 in bytes 1..8, 64..127 in bytes 10..17;
+   byte 9 is the space walks'): saved with the campaign. Chatter, messages and looks have ids from 128 up, and nothing is kept */
+static u8 *heard_at(int id) { return id < 64 ? &cp_prog.spare[1 + (id >> 3)] : id < 128 ? &cp_prog.spare[10 + ((id - 64) >> 3)] : 0; }
+static int heard(int id) { return id < 128 && (*heard_at(id) >> (id & 7) & 1); }
+int st_heard(int id) { return heard(id); }
 
 static int pick_entry(int crew)
 {
@@ -240,7 +322,7 @@ static int pick_entry(int crew)
     int n = 0;
     for (int i = 0; i < h->nent; i++) {
         const StEnt *e = ent(i);
-        if (e->crew != crew || (e->flags & (E_MSG | E_LOG)) || !cond_ok(e->cond))
+        if (e->crew != crew || (e->flags & (E_MSG | E_LOG | E_LOOK)) || !cond_ok(e->cond))
             continue;
         if (e->flags & E_REPEAT)
             n++;
@@ -266,6 +348,23 @@ static void start_talk(int crew)
     stw.dcrew = crew;
     stw.dent = ent(i)->id;
     stw.dnode = ent(i)->node;
+    stw.moving = 0;                                      /* (he stands still to listen, and turns to whoever speaks) */
+    const StRoom *rm = st_room(stw.room);
+    int k = speaker(rm);
+    if (k >= 0)
+        stw.yaw = fatan2(st_crews(rm)[k].x - stw.x, st_crews(rm)[k].z - stw.z);
+}
+
+/* a thing to look at: its lines come up as a talk nobody speaks (no portrait, no camera move, nothing kept) */
+static void start_look(int n)
+{
+    int i = hd()->look0 + n;
+    if (i >= hd()->nent || !(ent(i)->flags & E_LOOK))
+        return;
+    stw.dcrew = 0;
+    stw.dent = ent(i)->id;
+    stw.dnode = ent(i)->node;
+    stw.moving = 0;
 }
 
 /* contract k of this chapter, or 0 */
@@ -424,8 +523,10 @@ static void talk_key(u16 hit)
     }
     int id = stw.dent, crew = stw.dcrew;
     stw.dent = 0;
-    if (id < 64)
-        cp_prog.spare[1 + (id >> 3)] |= 1 << (id & 7);
+    if (!crew)
+        return;                                          /* (a look) */
+    if (heard_at(id))
+        *heard_at(id) |= 1 << (id & 7);
     s2_ev(EV_TALK, crew, id);
     do_act(act);
 }
@@ -440,7 +541,8 @@ static int list_n(void)
     case T_SHOP: return 6;
     case T_PAINT: { const char *const *nm; return sg_paints(&nm); }
     case T_COMMS: return 5;
-    case T_QUICK: return 7;
+    case T_QUICK: return 8;
+    case T_FILES: return hd()->nfile;
     case T_EVA: return 4;
     case T_MSGS: case T_LOG: {
         int f = stw.term == T_MSGS ? E_MSG : E_LOG;
@@ -488,6 +590,7 @@ static void quick_pick(int i)
     case 3: term_close(); cp_open_at(2); break;
     case 4: term_enter(T_MAP); break;
     case 5: term_enter(T_EVA); break;
+    case 6: term_enter(T_FILES); break;
     default: term_close();
     }
 }
@@ -515,6 +618,17 @@ static void term_key(u16 hit, u16 keys)
     }
     if (t == T_EVA && (hit & KEY_LEFT)) {
         term_enter(T_MAP);
+        return;
+    }
+    if (t == T_FILES) {                                  /* the crew files: LEFT RIGHT the file, UP DOWN or A its page */
+        if (n && hit & KEY_LEFT)
+            stw.cur = stw.cur ? stw.cur - 1 : n - 1, stw.page = 0;
+        if (n && hit & KEY_RIGHT)
+            stw.cur = stw.cur + 1 < n ? stw.cur + 1 : 0, stw.page = 0;
+        if (hit & (KEY_DOWN | KEY_A))
+            stw.page = stw.page < 2 ? stw.page + 1 : 0;
+        if (hit & KEY_UP)
+            stw.page = stw.page ? stw.page - 1 : 2;
         return;
     }
     if (n) {
@@ -639,7 +753,7 @@ static void near_scan(void)
     stw.near = 0;
     for (int i = 0; i < rm->ncrew; i++) {
         s32 dx = stw.x - c[i].x, dz = stw.z - c[i].z;
-        if (dx * dx + dz * dz < TALKR * TALKR) {
+        if (dx * dx + dz * dz < TALKR * TALKR && cond_ok(c[i].cond)) {
             stw.near = U_TALK << 5 | (i + 1);
             return;
         }
@@ -649,6 +763,13 @@ static void near_scan(void)
             stw.near = U_TERM << 5 | (i + 1);
             return;
         }
+    for (int i = 0; i < rm->nuse; i++) {                 /* (the things to look at come last: whoever stands by one is spoken to first) */
+        s32 dx = stw.x - u[i].x, dz = stw.z - u[i].z, r = u[i].r4 * 4;
+        if (u[i].kind == U_LOOK && dx * dx + dz * dz < r * r) {
+            stw.near = U_LOOK << 5 | (i + 1);
+            return;
+        }
+    }
 }
 
 static void door_scan(void)
@@ -680,9 +801,9 @@ static void walk(u16 keys)
     if (dx && dz)
         sp = sp * 181 >> 8;
     int nx = stw.x + dx * sp, nz = stw.z + dz * sp;
-    if (free_at(rm, nx, stw.z))
+    if (dx && free_at(rm, nx, stw.z))                    /* (each way by itself: he slides along what stops him, and stands when nothing gives) */
         stw.x = nx, stw.moving = 1;
-    if (free_at(rm, stw.x, nz))
+    if (dz && free_at(rm, stw.x, nz))
         stw.z = nz, stw.moving = 1;
     u16 want = fatan2(dx, dz);
     stw.yaw += (s16)(want - stw.yaw) >> 1;
@@ -719,6 +840,8 @@ static int tick2(u16 hit, u16 keys)
         int k = (stw.near & 31) - 1;
         if (stw.near >> 5 == U_TALK)
             start_talk(st_crews(rm)[k].crew);
+        else if (stw.near >> 5 == U_LOOK)
+            start_look(st_uses(rm)[k].arg);
         else
             term_enter(st_uses(rm)[k].arg);
     }
@@ -733,22 +856,31 @@ static int tick2(u16 hit, u16 keys)
    LEFT RIGHT mashed there would swap two fifths of the screen between light and dark (with TURN, once a second at most). Only the
    keys that turn back (LEFT RIGHT, and B on SPACE WALKS) wait the whole TURN; the others wait PAN as on any other page, since what
    they do there (launch, close, travel) leaves the board and opening it again is held. A turn's hold counts down from PAN + TURN
-   to PAN + 1, so it is told apart from a page's */
+   to PAN + 1, so it is told apart from a page's. The crew files are a page for each file and each of its pages: every key that
+   turns one (UP DOWN too) waits there. A talk or a look is held the same when it begins and when it ends, A and B both (its
+   shot and its panel against the room: A mashed at a crew member whose talk is one line swapped them four times a second) */
 int st_tick(u16 hit, u16 keys)
 {
     if (!st_ok() || stw.room == R_HANGAR || !s2f.docked)
         return 0;
-    int was = stw.term, t = stw.pan;
+    int was = stw.term, t = stw.pan, said = !!stw.dent;
     if (t) {
         stw.pan = t == PAN + 1 ? 0 : t - 1;
-        u16 held = was ? KEY_A | KEY_B | KEY_L | KEY_LEFT | KEY_RIGHT : KEY_A | KEY_L;
+        u16 held = was ? KEY_A | KEY_B | KEY_L | KEY_LEFT | KEY_RIGHT : KEY_A | KEY_B | KEY_L;
+        if (was == T_FILES)
+            held |= KEY_UP | KEY_DOWN;
         if (t > PAN && t <= TURN)                        /* (a turn, its first PAN ticks gone) */
             held &= was == T_EVA ? ~(KEY_A | KEY_L) : ~(KEY_A | KEY_B | KEY_L);
         hit &= ~held;
     }
+    int leaf = stw.cur | stw.page << 8;
     int r = tick2(hit, keys);
     if (stw.term != was)
         stw.pan = (was == T_MAP && stw.term == T_EVA) || (was == T_EVA && stw.term == T_MAP) ? PAN + TURN : PAN;
+    else if (was == T_FILES && leaf != (stw.cur | stw.page << 8))
+        stw.pan = PAN;
+    else if (said != !!stw.dent)
+        stw.pan = PAN;
     return r;
 }
 
@@ -793,6 +925,23 @@ static int hangar_view(void)
     return 0;
 }
 
+/* what the room's picture shows beyond st_sig's walker, camera and pages: who of its crew is there now, and the paint on the ship
+   that stands in it */
+static u32 room_sig(void)
+{
+    const StRoom *rm = st_room(stw.room);
+    const StCrew *c = st_crews(rm);
+    u32 h = 0;
+    for (int i = 0; i < rm->ncrew; i++)
+        h |= (u32)cond_ok(c[i].cond) << i;
+    if (st_more(rm)->shscale) {
+        sg_paint();
+        h ^= (u32)model_hull << 8 ^ (u32)model_body << 16;
+        model_hull = M_SHIP, model_body = M_CAR;
+    }
+    return h * 0x9e3779b1;
+}
+
 int st_view(void)
 {
     if (!st_ok())
@@ -805,7 +954,7 @@ int st_view(void)
         return 0;
     }
     if (stw.room == R_HANGAR) {
-        sprites(!s2f.menu && cp_ending() >= CP_END_COMPLETE);   /* (the card: Payback's sprites only for its pause menu, not its HUD in the fade after it) */
+        sprites(!s2f.menu);                              /* (docked, Payback's own HUD is clutter over the hangar and its menu: its sprites only for its pause menu) */
         if (s2f.paused)
             return 0;
         if (stw.cd)
@@ -817,7 +966,7 @@ int st_view(void)
         stw.same = 0;                                    /* (the room's words are off while paused: all of it again after) */
         return 1;
     }
-    u32 sg = st_sig();
+    u32 sg = st_sig() ^ room_sig();
     if (sg != stw.sig || PB_LEVEL_END)                   /* (a level's end: Payback's two lines take turns there, each on a new picture) */
         stw.sig = sg, stw.same = 0;
     if (stw.same >= 2)
@@ -833,7 +982,8 @@ void st_draw(void)
 
 u32 st_sig(void)
 {
-    u32 h = stw.room ^ stw.node << 4 ^ stw.term << 8 ^ stw.cur << 13 ^ stw.top << 17 ^ stw.page << 21 ^ stw.confirm << 24 ^ stw.near << 27;
+    u32 h = stw.room ^ stw.node << 4 ^ stw.term << 8 ^ stw.cur << 13 ^ stw.top << 17 ^ stw.page << 21 ^ stw.confirm << 24;
+    h = h * 0x01000193 ^ stw.near;                       /* (all eight bits: shifted up with the rest, a talk and a console of one number were one) */
     h = h * 0x01000193 ^ (u16)stw.x ^ (u32)(u16)stw.z << 16;
     h = h * 0x01000193 ^ (u16)stw.bx ^ (u32)(u16)stw.by << 16;
     h = h * 0x01000193 ^ (u16)stw.bz ^ (u32)(u16)stw.bty << 16;
@@ -868,7 +1018,7 @@ static void help(const char *s) { d_text(10, 128, s, HELP); }
 static char *num(char *p, int v) { return d_num(p, v); }
 
 static const char *const shop_name[6] = {"LASERS", "SHIELD", "ENGINE", "MISSILES", "MISSILE RACK", "JET PACK"};
-static const char *const quick_name[7] = {"LAUNCH", "CONTRACTS", "TRAVEL", "SAVE...", "MAP", "SPACE WALKS", "BACK"};
+static const char *const quick_name[8] = {"LAUNCH", "CONTRACTS", "TRAVEL", "SAVE...", "MAP", "SPACE WALKS", "CREW FILES", "BACK"};
 static const char *const comms_name[5] = {"SAVE...", "SHOW CODE", "ENTER CODE", "MESSAGES", "BACK"};
 const char *const st_crew_name[9] = {"", "ROOK", "PIP", "NOVA", "DUSTY", "QUILL", "JUNO", "KESTREL", "SABLE"};
 #define crew_name st_crew_name
@@ -942,11 +1092,14 @@ static void screen(void)
     }
     switch (stw.term) {
     case T_QUICK:
-        panel(8, 20, 110, 90);
+        panel(8, 20, 112, 100);
         d_text(14, 24, "FOX STATION", TITLE);
-        for (int i = 0; i < 7; i++)
+        for (int i = 0; i < 8; i++)
             line(22, 38 + i * 10, i == stw.cur, quick_name[i]);
         help("A: PICK   B: BACK");
+        break;
+    case T_FILES:
+        st_files();
         break;
     case T_BRIEF:
     case T_RECAP: {
@@ -1237,24 +1390,35 @@ static void screen(void)
     }
 }
 
-/* the dialogue: the speaker's name and two lines over the lower picture */
+/* the dialogue, over the lower picture: the speaker's name and three rows of 29 letters beside his portrait (stationdraw.c's
+   st_draw_labels has drawn that, in the panel's left end, which is left as it is here), or the name of a thing looked at and three
+   rows of 36; then on a row of its own, where no text reaches, what A does. While a note of the campaign's has the bottom row
+   the panel stands over it */
 static void talk_panel(void)
 {
     const StNode *nd = node(stw.dnode);
-    panel(6, 94, 228, 40);
-    d_text(12, 98, crew_name[stw.dcrew], HI);
+    const int y = ST_TALK_Y(cp_note_visible()), x = stw.dcrew ? 60 : 12, wmax = stw.dcrew ? 29 : 36;
+    const char *name = crew_name[stw.dcrew < 9 ? stw.dcrew : 0];
+    if (!stw.dcrew && stw.near >> 5 == U_LOOK)
+        name = st_text(st_uses(st_room(stw.room))[(stw.near & 31) - 1].label);
+    d_fill(stw.dcrew ? 56 : 0, y, stw.dcrew ? 184 : 240, 56, PANEL);
+    d_hline(2, 237, y, DIM);
+    d_hline(2, 237, y + 55, DIM);
+    d_vline(2, y, y + 55, DIM);
+    d_vline(237, y, y + 55, DIM);
+    d_text(x, y + 4, name, HI);
     const char *t = st_text(nd->text);
     char l[40];
-    for (int row = 0; *t && row < 2; row++) {
+    for (int row = 0; *t && row < 3; row++) {
         int w = 0;
-        while (*t && *t != '\n' && w < 37)
+        while (*t && *t != '\n' && w < wmax)
             l[w++] = *t++;
         l[w] = 0;
         if (*t == '\n')
             t++;
-        d_text(12, 108 + row * 10, l, INK);
+        d_text(x, y + 14 + row * 10, l, INK);
     }
-    d_text(214, 124, nd->next ? ">>" : "OK", HELP);
+    d_text(222, y + 42, nd->next ? ">>" : "OK", HELP);
 }
 
 void st_hud(void)
@@ -1280,7 +1444,7 @@ void st_hud(void)
             if (stw.near >> 5 == U_TALK)
                 d_cat(d_cat(t, "A: TALK TO "), crew_name[st_crews(rm)[k].crew]);
             else
-                d_cat(d_cat(t, "A: "), st_text(st_uses(rm)[k].label));
+                d_cat(d_cat(t, stw.near >> 5 == U_LOOK ? "A: LOOK AT " : "A: "), st_text(st_uses(rm)[k].label));
             d_fill(4, 126, TEXT_W * 32 + 4, 11, PANEL);
             d_text(8, 128, t, HI);
         } else if (!campaign_note) {
@@ -1300,11 +1464,16 @@ void st_hud(void)
     }
 }
 
-/* ---- the debug mailbox (stage2.h 32..47): 32 enter, 33 look (0 room 1 x 2 z 3 node 4 term | cur << 8 5 dialogue entry 6 near 7 same
-   8 sprites hidden 9 the picture's hash 10 dialogue node 11 camera x 12 y 13 z 14 heard 0 15 heard 1 16 chat 17 the keep's size of the state),
-   34 go to room arg (from the hub), 35 x := arg, 36 z := arg, 37 talk to crew arg, 38 clear what is heard, 39 open terminal arg,
-   40 blob numbers (nent | nnode << 8 | nroom << 16), 41 an entry's id and node (arg = index), 42 raise the talk of entry arg,
-   43 the cond arg as the campaign holds it ---- */
+/* ---- the debug mailbox (stage2.h 32..47): 32 enter, 33 look (0 room 1 x 2 z 3 node 4 term | cur << 8 | page << 16 5 dialogue entry
+   6 near 7 same 8 sprites hidden 9 the picture's hash 10 dialogue node 11 camera x 12 y 13 z 14 heard 0..31 15 heard 32..63 16 chat
+   17 the keep's size of the state 18 cd | dwell << 8 19 sway | idle << 8 20 tab 21 story bytes 22 heard 64..95 23 heard 96..127
+   24 the room's crew who are there now (bit i: its i-th record) 25 who is speaking 26 the camera's aim (height | depth << 16)
+   27 pan 28 the walker's yaw 29 the chapter the station hangs over 30 people drawn whole: the conversation shot), 34 go to room arg (from the hub; the hub from the hangar), 35 x := arg, 36 z := arg,
+   37 talk to crew arg, 38 clear what is heard, 39 open terminal arg & 255 (the crew files: at file arg >> 8 & 15, page arg >> 12),
+   40 blob numbers (arg 0: nent | nroom << 16, 1 nnode, 2 ntext, 3 look0, 4 nfile, 5 nfig, 6 size), 41 an entry's id and node
+   (arg = index), 42 the entry the crew member arg would say now, 43 the cond arg as the campaign holds it, 44 set flag arg,
+   45 chapters open (arg & 15: all their acts done; arg & 16: none of them; arg & 32: and the campaign's own chapter is the last of
+   them, which a running campaign's station then hangs over), 46 a challenge done, 47 contracts ---- */
 int st_dbg(int cmd, int arg)
 {
     switch (cmd) {
@@ -1334,24 +1503,60 @@ int st_dbg(int cmd, int arg)
         case 19: return stw.sway | stw.idle << 8;
         case 20: return stw.tab;
         case 21: return cp_prog.story[2] | cp_prog.story[3] << 8 | cp_prog.story[4] << 16;
+        case 22: return cp_prog.spare[10] | cp_prog.spare[11] << 8 | cp_prog.spare[12] << 16 | cp_prog.spare[13] << 24;
+        case 23: return cp_prog.spare[14] | cp_prog.spare[15] << 8 | cp_prog.spare[16] << 16 | cp_prog.spare[17] << 24;
+        case 24: {
+            const StRoom *rm = st_room(stw.room);
+            int m = 0;
+            for (int i = 0; stw.room != R_HANGAR && i < rm->ncrew; i++)
+                m |= cond_ok(st_crews(rm)[i].cond) << i;
+            return m;
+        }
+        case 25: return stw.dcrew;
+        case 26: return (u16)stw.bty | (u32)(u16)stw.btz << 16;
+        case 27: return stw.pan;
+        case 28: return stw.yaw;
+        case 29: return cur_chap();
+        case 30: return st_shot();
         }
         return -1;
     case 34:
         if (!st_ok() || arg < 0 || arg >= R_N)
             return -1;
-        go_room(arg, R_HUB);
+        go_room(arg, arg == R_HUB ? R_HANGAR : R_HUB);   /* (into the hub as out of the hangar: the hub has no door to itself) */
         return stw.room;
     case 35: stw.x = arg; return stw.x;
     case 36: stw.z = arg; return stw.z;
     case 37: start_talk(arg); return stw.dent;
-    case 38: for (int i = 1; i < 9; i++) cp_prog.spare[i] = 0; stw.chat = 0; return 0;
-    case 39: term_enter(arg); return stw.term;
-    case 40: return st_ok() ? hd()->nent | hd()->nnode << 8 | hd()->nroom << 16 : -1;
+    case 38:
+        for (int i = 1; i < 18; i++)
+            if (i != CP_SPARE_EVA)
+                cp_prog.spare[i] = 0;
+        stw.chat = 0;
+        return 0;
+    case 39:
+        term_enter(arg & 255);
+        if (stw.term == T_FILES)
+            stw.cur = (arg >> 8 & 15) < list_n() ? arg >> 8 & 15 : 0, stw.page = (arg >> 12 & 15) % 3;
+        return stw.term;
+    case 40:
+        if (!st_ok())
+            return -1;
+        return arg == 1 ? hd()->nnode : arg == 2 ? hd()->ntext : arg == 3 ? hd()->look0 : arg == 4 ? hd()->nfile : arg == 5 ? hd()->nfig :
+               arg == 6 ? (int)hd()->size : hd()->nent | hd()->nroom << 16;
     case 41: return arg >= 0 && arg < hd()->nent ? ent(arg)->id | ent(arg)->node << 16 : -1;
     case 42: return pick_entry(arg);
     case 43: return cond_ok(arg);
     case 44: cp_set(arg, 1); return cp_flag(arg);
-    case 45: cp_prog.chap_unlocked = arg & 15; for (int k = 0; k <= (arg & 15); k++) cp_prog.acts[k] = 0xff; return cp_prog.chap_unlocked;
+    case 45: {
+        int n = (arg & 15) < CP_CHAPS ? arg & 15 : CP_CHAPS - 1;
+        cp_prog.chap_unlocked = n;
+        for (int k = 0; k <= n; k++)
+            cp_prog.acts[k] = arg & 16 ? 0 : 0xff;
+        if (arg & 32)
+            cp_prog.chap_cur = n;
+        return cp_prog.chap_unlocked;
+    }
     case 46: st_chal_done(arg & 255, arg >> 8); return cp_prog.story[2];
     case 47: cp_prog.contracts[arg & 15] = arg >> 8; return cp_prog.contracts[arg & 15];
     }
