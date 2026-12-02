@@ -299,11 +299,11 @@ def rook():
         f.mark('eye', head['z+'], (sx * 15 - 4.5, sx * 15 + 4.5, 208, 216), IRIS, L_MARK, MF_GLOW, lift=2)
         f.mark('stripe', head['z+'], (sx * 15 - 9, sx * 15 + 9, 193, 232), STRIPE, L_MARK, MF_GLOW)
         f.mark('stripe', head['y+'], (sx * 15 - 8.5, sx * 15 + 8.5, -22, 22), STRIPE, L_CROWN, MF_GLOW)
-        f.box('ear', sx * 21 - 7, sx * 21 + 7, 232, 246, -14, -3, STRIPE, L_EAR, ('y-', 'x-' if sx > 0 else 'x+'), paint={'y+': WHITE})
+        f.box('ear', sx * 21 - 7, sx * 21 + 7, 233, 247, -14, -3, STRIPE, L_EAR, ('y-', 'x-' if sx > 0 else 'x+'), paint={'y+': WHITE})
     f.prism('muzzle', 'z', ((0, 196, 25), (12, 9)), ((0, 195, 43), (8, 6)), MUZZLE, L_SNOUT, ('z-', 'y-'), paint={'z+': INK})
-    # the right arm brings a tin mug of tea to his chest
-    f.prism('arm r', 'y', ((54, 126, 14), (7, 9)), ((55, 177, 0), (8, 10)), NAVY, L_ARM, ('y-', 'x-'), flag=FAR)
-    f.prism('forearm', 'x', ((30, 138, 33), (6, 6)), ((61, 133, 32), (7, 7)), NAVY, L_HAND, ('x-', 'z-', 'y-'))
+    # the right arm brings a tin mug of tea to his chest: the elbow at his side, the forearm forward and in
+    f.prism('arm r', 'y', ((56, 128, 2), (7, 9)), ((55, 177, 0), (8, 10)), NAVY, L_ARM, ('y-', 'x-'), flag=FAR)
+    f.prism('forearm', 'z', ((57, 131, 9), (7, 7)), ((35, 140, 34), (6, 6)), NAVY, L_HAND, ('z-', 'z+', 'y-'))
     f.box('mug', 13, 30, 133, 154, 27, 42, TIN, L_PROP, ('y-', 'z-'), paint={'y+': TEA})
     # the left one is behind his back
     f.prism('arm l', 'y', ((-54, 126, -14), (7, 9)), ((-55, 177, 0), (8, 10)), NAVY, L_ARM, ('y-', 'x+'), flag=FAR)
