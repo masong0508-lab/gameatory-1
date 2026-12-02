@@ -268,10 +268,11 @@ def rook():
     """ROOK, commander: a badger of about 55, the biggest aboard. White face, two black stripes over the eyes to small
     white-rimmed ears, grey at the back; a dark navy command coat with brass buttons and shoulder tabs, grey trousers,
     black boots. He stands square, a tin mug of tea held at his chest, the other arm behind his back."""
-    WHITE, GREY, NAVY, TROUSER, BOOT, GOLD, TIN, TEA, STRIPE, MUZZLE = 3, 4, 5, 6, 7, 8, 9, 10, 12, 14
+    WHITE, GREY, NAVY, TROUSER, BOOT, GOLD, TIN, TEA, STRIPE, MUZZLE, IRIS = 3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 15
     pal = dict(BASE)
-    pal.update({WHITE: WHITE_FUR, GREY: tone((82, 82, 82), (106, 106, 106), (131, 131, 131), (156, 156, 156)),
-                NAVY: tone((0, 24, 74), (0, 32, 98), (0, 32, 115), (0, 49, 156)),
+    pal.update({WHITE: tone((213, 213, 213), (246, 246, 246), (255, 255, 255), (255, 255, 255)),
+                GREY: tone((98, 98, 98), (131, 131, 131), (139, 139, 139), (164, 164, 164)),
+                NAVY: tone((0, 24, 74), (0, 32, 98), (0, 41, 139), (0, 49, 156)), IRIS: flat((189, 139, 41)),
                 TROUSER: tone((74, 74, 74), (98, 98, 98), (115, 115, 115), (139, 139, 139)), BOOT: BLACK, GOLD: BRASS,
                 TIN: tone((139, 139, 139), (180, 180, 180), (205, 205, 205), (238, 238, 238)), TEA: flat((148, 82, 8)), STRIPE: BLACK,
                 MUZZLE: tone((148, 148, 148), (189, 189, 189), (205, 205, 205), (230, 230, 230))})
@@ -288,9 +289,9 @@ def rook():
     head = f.prism('head', 'y', ((0, 178, 2), (30, 24)), ((0, 232, 0), (26, 22)), WHITE, L_HEAD, ('y-',), paint={'z-': GREY},
                    flag={'z+': MF_BACK, 'y+': MF_BACK})
     for sx in (-1, 1):
-        f.mark('eye', head['z+'], (sx * 14 - 4, sx * 14 + 4, 209, 217), WHITE, L_MARK, MF_GLOW, lift=2)
-        f.mark('stripe', head['z+'], (sx * 14 - 7, sx * 14 + 7, 196, 232), STRIPE, L_MARK, MF_GLOW)
-        f.mark('stripe', head['y+'], (sx * 14 - 7, sx * 14 + 7, -22, 22), STRIPE, L_CROWN, MF_GLOW)
+        f.mark('eye', head['z+'], (sx * 15 - 4.5, sx * 15 + 4.5, 208, 216), IRIS, L_MARK, MF_GLOW, lift=2)
+        f.mark('stripe', head['z+'], (sx * 15 - 9, sx * 15 + 9, 193, 232), STRIPE, L_MARK, MF_GLOW)
+        f.mark('stripe', head['y+'], (sx * 15 - 8.5, sx * 15 + 8.5, -22, 22), STRIPE, L_CROWN, MF_GLOW)
         f.box('ear', sx * 21 - 7, sx * 21 + 7, 232, 246, -12, -1, STRIPE, L_EAR, ('y-', 'x-' if sx > 0 else 'x+'), paint={'y+': WHITE})
     f.prism('muzzle', 'z', ((0, 196, 25), (12, 9)), ((0, 195, 43), (8, 6)), MUZZLE, L_SNOUT, ('z-', 'y-'), paint={'z+': INK})
     # the right arm brings a tin mug of tea to his chest
@@ -307,12 +308,16 @@ def pip():
     """PIP, mechanic: a field mouse of 17, small and quick. Sandy brown, cream muzzle, big round ears pink inside, welding
     goggles pushed up on the forehead, an oil smudge on one cheek; orange overalls over a white tee, a tool belt too big for
     him. A big spanner over one shoulder, the other hand on the hip."""
-    FUR, CREAM, EAR, TEE, OVERALL, BOOT, BELT, TOOL, LENS, GOGGLE = 3, 4, 5, 6, 7, 8, 9, 10, 12, 14
+    FUR, CREAM, EAR, TEE, OVERALL, BOOT, BELT, TOOL, LENS, GOGGLE, RIM = 3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 15
     pal = dict(BASE)
-    pal.update({FUR: tone((156, 106, 65), (189, 131, 82), (205, 139, 90), (230, 164, 115)), CREAM: CREAM_FUR, EAR: PINK, TEE: WHITE_FUR,
-                OVERALL: tone((172, 65, 0), (222, 106, 16), (238, 123, 24), (255, 156, 74)), BOOT: DARK,
-                BELT: tone((74, 57, 32), (98, 74, 41), (123, 82, 49), (148, 106, 65)), TOOL: STEEL, LENS: flat((156, 180, 238)),
-                GOGGLE: flat((49, 49, 49))})
+    pal.update({FUR: tone((172, 115, 74), (205, 139, 90), (222, 156, 106), (230, 164, 115)),
+                CREAM: tone((230, 190, 160), (255, 230, 205), (255, 238, 230), (255, 238, 230)),
+                EAR: tone((213, 123, 123), (246, 172, 172), (255, 180, 180), (255, 197, 197)),
+                TEE: tone((197, 197, 197), (246, 246, 246), (255, 255, 255), (255, 255, 255)),
+                OVERALL: tone((172, 65, 0), (222, 100, 16), (238, 123, 24), (255, 156, 74)), BOOT: DARK,
+                BELT: tone((74, 57, 32), (98, 74, 41), (123, 82, 49), (148, 106, 65)),
+                TOOL: tone((106, 106, 106), (164, 164, 164), (189, 189, 189), (213, 213, 213)),
+                LENS: flat((24, 49, 16)), GOGGLE: flat((82, 57, 32)), RIM: flat((205, 172, 57))})
     f = Fig()
     shadow(f, 42, 27)
     for sx in (-1, 1):
@@ -325,20 +330,24 @@ def pip():
     # the right arm: a big spanner over his shoulder
     f.prism('arm', 'y', ((40, 124, -2), (6, 7)), ((36, 165, 0), (6, 8)), TEE, L_ARM, ('y-', 'x-'))
     f.prism('forearm', 'z', ((40, 130, 5), (6, 6)), ((40, 152, 27), (6, 6)), FUR, L_HAND, ('z-', 'x-'))
-    f.prism('spanner', 'y', ((40, 155, 28), (4, 4)), ((45, 218, -20), (9, 5)), TOOL, L_PROP, ('y-',), paint={'y+': GOGGLE})
+    f.prism('spanner', 'y', ((40, 155, 28), (4, 4)), ((45, 218, -20), (9, 5)), TOOL, L_PROP, ('y-',))
     # the left hand on his hip
     f.prism('arm', 'y', ((-50, 126, -2), (6, 7)), ((-36, 165, 0), (6, 8)), TEE, L_ARM, ('y-', 'x+'))
     f.prism('forearm', 'y', ((-33, 100, 6), (6, 7)), ((-50, 126, -2), (6, 7)), FUR, L_ARM, ('y-', 'y+', 'x+'))
     head = f.prism('head', 'y', ((0, 166, 2), (28, 24)), ((0, 232, 2), (32, 25)), FUR, L_HEAD, ('y-',), flag={'z+': MF_BACK})
-    for sx in (-1, 1):
-        f.mark('lens', head['z+'], (sx * 14 - 9, sx * 14 + 9, 215, 225), LENS, L_MARK, MF_GLOW, lift=2)
-    f.mark('goggles', head['z+'], (-31, 31, 213, 227), GOGGLE, L_MARK, MF_GLOW)
-    eyes(f, head['z+'], 15, 194, 207, 11)
+    for sx in (-1, 1):                 # (the welding goggles pushed up: brass rims, dark green glass, a leather strap)
+        f.mark('glass', head['z+'], (sx * 14 - 5.5, sx * 14 + 5.5, 214.5, 225.5), LENS, L_MARK, MF_GLOW, lift=3)
+        f.mark('rim', head['z+'], (sx * 14 - 9.5, sx * 14 + 9.5, 211, 229), RIM, L_MARK, MF_GLOW, lift=2)
+    f.mark('strap', head['z+'], (-31, 31, 215, 225), GOGGLE, L_MARK, MF_GLOW)
+    eyes(f, head['z+'], 15, 193, 206, 11)
     f.mark('smudge', head['z+'], (-26, -17, 177, 186), GOGGLE, L_MARK)
     f.prism('muzzle', 'z', ((0, 183, 27), (11, 8)), ((0, 184, 40), (6, 5)), CREAM, L_SNOUT, ('z-', 'y-'), paint={'z+': EAR})
-    for sx in (-1, 1):
-        f.prism('ear', 'y', ((sx * 27, 232, 0), (9, 4)), ((sx * 39, 268, 0), (17, 4)), FUR, L_EAR, ('y-', 'x-' if sx > 0 else 'x+'), paint={'z+': EAR})
-    f.prism('tail', 'z', ((-24, 66, -52), (3, 3)), ((0, 92, -16), (5, 5)), EAR, L_TAIL, ('z+', 'z-', 'y-'))
+    for sx in (-1, 1):                 # (big round ears, pink inside: flat discs that stand on the head)
+        cx, cy = sx * 31, 252
+        ring = [(cx + 17 * math.cos(a * math.pi / 3), cy + 16 * math.sin(a * math.pi / 3)) for a in range(6)]
+        f.poly('ear', [(x, y, -2) for x, y in ring], FUR, L_EAR, MF_TWO, out=(0, 0, 1))
+        f.poly('ear pink', [(cx + (x - cx) * 0.62, cy + (y - cy) * 0.62 - 1, 0) for x, y in ring], EAR, L_MARK, out=(0, 0, 1))
+    f.prism('tail', 'z', ((-26, 70, -50), (3, 3)), ((0, 90, -15), (4, 4)), EAR, L_TAIL, ('z+', 'z-', 'y-', 'x-'))
     return f, pal
 
 
@@ -376,14 +385,10 @@ def nova():
     head = f.prism('head', 'y', ((0, 184, 2), (23, 23)), ((0, 214, 2), (29, 23)), TAWNY, L_HEAD, ('y-', 'y+'), paint={'z+': RIM},
                    flag={'z+': MF_BACK, 'z-': MF_BACK})
     crown = f.prism('crown', 'y', ((0, 214, 2), (29, 23)), ((0, 232, 1), (21, 17)), TAWNY, L_HEAD, ('y-',), paint={'z+': RIM}, flag={'y+': MF_BACK})
-    eyes(f, head['z+'], 11, 196, 207, 10, lift=2)
-    f.mark('glasses', head['z+'], (-6, 6, 199, 204), GOLD, L_MARK, MF_GLOW, lift=2)
-    for sx in (-1, 1):
-        f.mark('glasses', head['z+'], (min(sx * 16, sx * 26), max(sx * 16, sx * 26), 199, 204), GOLD, L_MARK, MF_GLOW, lift=2)
-    f.mark('notch', head['z+'], [(-7, 213.5), (7, 213.5), (0, 204)], RIM, L_MARK, lift=2)
-    f.mark('face', head['z+'], [(-25, 213), (-25, 203), (0, 187), (25, 203), (25, 213)], FACE, L_MARK, MF_GLOW)
-    for x, y in ((-12, 203), (9, 195)):
-        f.mark('fleck', head['z-'], (x - 5, x + 5, y - 5, y + 5), FLECK, L_MARK)
+    eyes(f, head['z+'], 11, 196, 208, 11, lift=3)
+    f.mark('glasses', head['z+'], (-26, 26, 200, 204), GOLD, L_MARK, MF_GLOW, lift=2)
+    f.mark('notch', head['z+'], [(-6, 213.5), (6, 213.5), (0, 207)], RIM, L_MARK, lift=2)
+    f.mark('face', head['z+'], [(-24, 213), (-27, 201), (-12, 186.5), (12, 186.5), (27, 201), (24, 213)], FACE, L_MARK, MF_GLOW)
     for x, z in ((-8, -6), (9, 6)):
         f.mark('fleck', crown['y+'], (x - 5, x + 5, z - 5, z + 5), FLECK, L_CROWN)
     f.prism('beak', 'z', ((0, 191, 26), (4, 6)), ((0, 187, 35), (2, 2)), BEAK, L_SNOUT, ('z-', 'y-', 'z+'))
@@ -397,7 +402,8 @@ def dusty():
     jacket's pockets, weight on one leg."""
     FUR, CREAM, JACKET, JEANS, BOOT, RED, YELLOW, LENS, TIP, GOGGLE = 3, 4, 5, 6, 7, 8, 9, 10, 12, 14
     pal = dict(BASE)
-    pal.update({FUR: tone((131, 106, 74), (172, 148, 115), (189, 164, 139), (205, 180, 156)), CREAM: CREAM_FUR,
+    pal.update({FUR: tone((131, 106, 74), (172, 148, 115), (189, 164, 139), (205, 180, 156)),
+                CREAM: tone((205, 180, 156), (255, 238, 230), (255, 238, 230), (255, 255, 255)),
                 JACKET: tone((74, 57, 32), (106, 82, 49), (131, 98, 57), (156, 106, 65)),
                 JEANS: tone((74, 115, 222), (98, 131, 230), (131, 156, 230), (156, 180, 238)),
                 BOOT: tone((41, 32, 16), (65, 49, 24), (82, 57, 32), (106, 82, 49)),
@@ -439,40 +445,45 @@ def quill():
     his chest with both arms."""
     FACE, SPINE, FIN, VEST, SHIRT, TROUSER, SHOE, TIE, GOLD, BOOK, PAGES = 3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 15
     pal = dict(BASE)
-    pal.update({FACE: CREAM_FUR, SPINE: tone((74, 57, 32), (106, 82, 57), (123, 106, 82), (148, 123, 90)),
-                FIN: tone((131, 106, 74), (156, 131, 98), (172, 148, 115), (197, 172, 148)),
-                VEST: tone((24, 49, 16), (41, 82, 32), (49, 98, 32), (57, 115, 49)),
-                SHIRT: tone((205, 180, 156), (255, 238, 230), (255, 255, 222), (255, 255, 255)),
-                TROUSER: tone((65, 65, 65), (90, 90, 90), (106, 106, 106), (131, 131, 131)), SHOE: BLACK, TIE: BURGUNDY, GOLD: BRASS,
-                BOOK: tone((98, 74, 41), (123, 82, 49), (139, 98, 57), (172, 123, 74)), PAGES: flat((255, 255, 222))})
+    pal.update({FACE: tone((205, 180, 156), (255, 230, 205), (255, 238, 230), (255, 238, 230)),
+                SPINE: tone((98, 74, 57), (131, 106, 90), (148, 123, 106), (180, 156, 131)),
+                FIN: tone((98, 74, 57), (131, 106, 90), (156, 131, 106), (180, 156, 131)),
+                VEST: tone((24, 49, 16), (41, 82, 32), (57, 115, 49), (65, 131, 57)),
+                SHIRT: tone((205, 180, 156), (255, 255, 222), (255, 255, 222), (255, 255, 255)),
+                TROUSER: tone((65, 65, 65), (90, 90, 90), (106, 106, 106), (131, 131, 131)), SHOE: BLACK, TIE: flat((139, 32, 32)),
+                GOLD: flat((222, 197, 82)), BOOK: tone((98, 74, 41), (123, 82, 49), (139, 98, 57), (172, 123, 74)), PAGES: flat((255, 255, 222))})
     f = Fig()
     shadow(f, 54, 42, z=-6)
     for sx in (-1, 1):
         leg(f, sx, 15, 64, TROUSER, SHOE, hw=11, hd=12, ankle=12, toe=5)
     belly = f.prism('belly', 'y', ((0, 64, 2), (34, 26)), ((0, 112, 4), (42, 32)), VEST, L_HIP, ('y-', 'y+'), flag={'z+': MF_BACK})
-    body = f.prism('waistcoat', 'y', ((0, 112, 4), (42, 32)), ((0, 166, 0), (32, 23)), VEST, L_BODY, ('y-',), flag={'z+': MF_BACK})
+    body = f.prism('waistcoat', 'y', ((0, 112, 4), (42, 32)), ((0, 166, 0), (30, 22)), VEST, L_BODY, ('y-',), flag={'z+': MF_BACK, 'z-': MF_BACK})
     f.mark('chain', belly['z+'], [(-24, 105), (-24, 98), (10, 88), (10, 95)], GOLD, L_BADGE, MF_GLOW)
     f.mark('bow tie', body['z+'], (-10, 10, 153, 164), TIE, L_BADGE, MF_GLOW, lift=2)
-    f.mark('shirt', body['z+'], [(-15, 165.5), (15, 165.5), (7, 148), (-7, 148)], SHIRT, L_BADGE)
+    f.mark('shirt', body['z+'], [(-14, 165.5), (14, 165.5), (6, 146), (-6, 146)], SHIRT, L_BADGE)
+    f.mark('spines', body['z-'], [(-26, 165.5), (26, 165.5), (32, 130), (0, 112), (-32, 130)], SPINE, L_BADGE)   # (they run down his back)
     f.box('ledger', -20, 20, 114, 158, 36, 46, BOOK, L_BADGE, ('y-', 'z-'), paint={'y+': PAGES})
     for sx in (-1, 1):                 # (both arms round the ledger)
         inner = 'x-' if sx > 0 else 'x+'
-        f.prism('arm', 'y', ((sx * 45, 124, 37), (6, 8)), ((sx * 38, 165, 0), (7, 8)), SHIRT, L_ARM, ('y-', inner))
+        f.prism('arm', 'y', ((sx * 45, 124, 37), (6, 8)), ((sx * 37, 165, 0), (7, 8)), SHIRT, L_ARM, ('y-', inner))
         f.prism('forearm', 'x', ((sx * 51, 126, 51), (6, 5)), ((sx * 6, 138, 51), (5, 5)), SHIRT, L_HAND, ('y-', 'z-', inner))
-    face = f.prism('face', 'y', ((0, 166, 15), (25, 16)), ((0, 214, 14), (26, 16)), FACE, L_HEAD, ('y-', 'z-'), paint={'y+': SPINE},
-                   flag={'z+': MF_BACK})
-    eyes(f, face['z+'], 11, 196, 205, 8)
-    f.mark('spectacles', face['z+'], (-17, 17, 188, 193), GOLD, L_MARK, MF_GLOW)
-    f.prism('snout', 'z', ((0, 180, 32), (9, 8)), ((0, 177, 52), (3, 3)), FACE, L_SNOUT, ('z-', 'y-'), paint={'z+': INK})
-    # the spines: a mantle behind the face, wider and taller than it, and a shell down the back; flat spikes stand on both
-    f.prism('spines', 'y', ((0, 166, -17), (33, 15)), ((0, 226, -15), (31, 15)), SPINE, L_NECK, ('y-',))
-    f.prism('back', 'y', ((0, 84, -38), (30, 10)), ((0, 166, -34), (33, 10)), SPINE, L_TAIL, ('y-', 'z+'))
-    for x0, xm, x1, top in ((-30, -20, -10, 241), (-10, 0, 10, 248), (10, 20, 30, 241)):      # (the crest as seen from in front ...
-        f.poly('crest', [(x0, 226, -8), (xm, top, -8), (x1, 226, -8)], FIN, L_EAR, MF_TWO)
-    f.poly('crest', [(0, 226, 0), (0, 246, -17), (0, 226, -30)], FIN, L_EAR, MF_TWO)           # ... and from the side)
-    f.poly('crest', [(0, 222, -31), (0, 204, -48), (0, 190, -31)], FIN, L_EAR, MF_TWO)
-    for y0, ym, y1, z0, zm, z1 in ((162, 140, 126, -44, -62, -46), (122, 100, 90, -46, -63, -48)):
-        f.poly('quills', [(0, y0, z0), (0, ym, zm), (0, y1, z1)], FIN, L_BADGE, MF_TWO)
+    # the head: a cream face in a big round mass of spines (the sides, the top and the back of the head), a pointed snout
+    head = f.prism('head', 'y', ((0, 164, 0), (26, 24)), ((0, 224, -2), (22, 22)), SPINE, L_HEAD, ('y-',), paint={'z+': FACE},
+                   flag={'z+': MF_BACK, 'x+': MF_BACK, 'x-': MF_BACK})
+    f.mark('fringe', head['z+'], [(-22.5, 223.5), (22.5, 223.5), (23, 213), (0, 207), (-23, 213)], SPINE, L_MARK)
+    for sx in (-1, 1):
+        f.mark('brow', head['z+'], [(sx * 4, 208), (sx * 17, 211), (sx * 18, 206), (sx * 5, 203.5)], PAGES, L_MARK, MF_GLOW, lift=2)
+    eyes(f, head['z+'], 11, 194, 202, 7)
+    f.mark('spectacles', head['z+'], (-18, 18, 186, 191), GOLD, L_MARK, MF_GLOW)
+    f.prism('snout', 'z', ((0, 178, 23), (10, 9)), ((0, 176, 46), (3, 3)), FACE, L_SNOUT, ('z-', 'y-'), paint={'z+': INK})
+    # spikes: a ring round the head as seen from in front or behind, a crest along the top and down the back as seen from
+    # the side (flat, two-sided)
+    for x0, y0, x1, y1, xt, yt in ((-9, 223, 9, 223, 0, 250), (-23, 216, -8, 224, -22, 246), (8, 224, 23, 216, 22, 246),
+                                   (-25, 196, -24, 216, -46, 214), (24, 216, 25, 196, 46, 214)):
+        f.poly('spike', [(x0, y0, -6), (xt, yt, -10), (x1, y1, -6)], FIN, L_EAR, MF_TWO)
+    for y0, z0, yt, zt, y1, z1 in ((224, -2, 246, -24, 222, -22), (220, -22, 228, -46, 196, -24), (188, -25, 196, -48, 166, -26),
+                                   (160, -24, 158, -48, 134, -30)):
+        f.poly('crest', [(0, y0, z0), (0, yt, zt), (0, y1, z1)], FIN, L_EAR, MF_TWO)
     return f, pal
 
 
@@ -505,10 +516,12 @@ def juno():
     f.mark('headband', head['y+'], (-25, 25, 3, 11), SET, L_CROWN, MF_GLOW)
     f.box('earpiece', 25, 32, 194, 212, -5, 9, SET, L_EAR, ('y-', 'x-', 'z-'))
     f.prism('ear tip', 'y', ((-14, 282, -7), (9, 4)), ((-15, 306, -8), (4, 3)), TIP, L_EAR, ('y-', 'y+'))
-    f.prism('ear', 'y', ((-12, 226, -4), (9, 4)), ((-14, 282, -7), (9, 4)), FUR, L_EAR, ('y-', 'y+'), paint={'z+': INNER})
+    ear = f.prism('ear', 'y', ((-12, 226, -4), (9, 4)), ((-14, 282, -7), (9, 4)), FUR, L_EAR, ('y-', 'y+'), flag={'z+': MF_BACK})
+    f.mark('ear pink', ear['z+'], [(-16, 230), (-8, 230), (-9.5, 278), (-15.5, 278)], INNER, L_MARK)
     f.prism('ear tip', 'y', ((15, 274, -7), (9, 4)), ((31, 288, -6), (3, 3)), TIP, L_EAR, ('y-', 'y+'))             # (the bent one)
-    f.prism('ear', 'y', ((12, 226, -4), (9, 4)), ((15, 274, -7), (9, 4)), FUR, L_EAR, ('y-', 'y+'), paint={'z+': INNER})
-    f.box('tail', -8, 8, 86, 100, -25, -11, CREAM, L_TAIL, ('y-', 'z+'))
+    ear = f.prism('ear', 'y', ((12, 226, -4), (9, 4)), ((15, 274, -7), (9, 4)), FUR, L_EAR, ('y-', 'y+'), flag={'z+': MF_BACK})
+    f.mark('ear pink', ear['z+'], [(8, 230), (16, 230), (16.5, 270), (11.5, 270)], INNER, L_MARK)
+    f.box('tail', -8, 8, 86, 100, -25, -11, CREAM, L_TAIL, ('y-', 'z+', 'x+', 'x-'))
     return f, pal
 
 
@@ -517,13 +530,14 @@ def kestrel():
     falcon's dark stripe under each eye, a hooked beak yellow at the base; a black flight suit with rust-orange shoulder
     panels and a high collar, and on the chest a darker square where a patch was taken off; a long grey tail with a dark
     end. Her helmet under one arm, the other hand on the hip, chin up."""
-    SLATE, FACE, SUIT, RUST, BOOT, HELMET, BEAK, VISOR = 3, 4, 5, 6, 7, 8, 9, 10
+    SLATE, FACE, SUIT, RUST, BOOT, HELMET, BEAK, VISOR, RING = 3, 4, 5, 6, 7, 8, 9, 10, 12
     pal = dict(BASE)
     pal.update({SLATE: tone((82, 82, 82), (115, 115, 115), (139, 139, 139), (189, 197, 246)), FACE: CREAM_FUR,
                 SUIT: tone((32, 32, 32), (57, 57, 57), (74, 74, 74), (98, 98, 98)),
                 RUST: tone((148, 49, 0), (180, 74, 0), (197, 82, 0), (213, 106, 8)), BOOT: BLACK,
                 HELMET: tone((180, 180, 180), (222, 222, 222), (238, 238, 238), (255, 255, 255)),
-                BEAK: tone((205, 172, 57), (255, 238, 90), (255, 238, 90), (255, 255, 131)), VISOR: flat((0, 24, 74))})
+                BEAK: tone((205, 172, 57), (255, 238, 90), (255, 238, 90), (255, 255, 131)), VISOR: flat((0, 24, 74)),
+                RING: flat((255, 238, 90))})
     f = Fig()
     shadow(f, 42, 27, x=-6)
     for sx in (-1, 1):
@@ -546,15 +560,16 @@ def kestrel():
     f.mark('panel', arm['x+'], (158, 174.5, -7, 6), RUST, L_HAND)
     f.prism('forearm', 'y', ((32, 106, 5), (6, 7)), ((50, 136, -3), (6, 7)), SUIT, L_ARM, ('y-', 'y+', 'x-'))
     # the head, chin up
-    head = f.prism('head', 'y', ((0, 186, 3), (21, 20)), ((0, 230, -1), (21, 20)), SLATE, L_HEAD, ('y-',), paint={'z+': FACE},
+    head = f.prism('head', 'y', ((0, 186, 3), (21, 20)), ((0, 230, -1), (21, 20)), SLATE, L_HEAD, ('y-',),
                    flag={'z+': MF_BACK, 'x+': MF_BACK, 'x-': MF_BACK})
-    eyes(f, head['z+'], 11, 207, 216, 9)
+    eyes(f, head['z+'], 11, 208, 215, 7, lift=3)
     for sx in (-1, 1):
-        f.mark('stripe', head['z+'], [(sx * 8, 207), (sx * 14, 207), (sx * 13, 191), (sx * 10, 191)], INK, L_MARK, MF_GLOW)
-        f.mark('cheek', head['x+' if sx > 0 else 'x-'], [(186.5, 4), (206, 2), (206, 19), (186.5, 22)], FACE, L_MARK)
+        f.mark('ring', head['z+'], (sx * 11 - 5.5, sx * 11 + 5.5, 205.5, 217.5), RING, L_MARK, MF_GLOW, lift=2)
+        f.mark('stripe', head['z+'], [(sx * 7, 206), (sx * 14, 206), (sx * 13, 191), (sx * 9, 191)], INK, L_MARK, MF_GLOW, lift=2)
+        f.mark('cheek', head['x+' if sx > 0 else 'x-'], [(186.5, 4), (205, 2), (205, 19), (186.5, 22)], FACE, L_MARK)
+    f.mark('face', head['z+'], [(-20.5, 186.5), (20.5, 186.5), (20.5, 203), (11, 207), (-11, 207), (-20.5, 203)], FACE, L_MARK)
     f.prism('beak', 'z', ((0, 200, 23), (7, 7)), ((0, 191, 40), (3, 3)), BEAK, L_SNOUT, ('z-', 'y-'), paint={'z+': INK})
-    f.prism('tail end', 'y', ((0, 36, -47), (13, 4)), ((0, 50, -40), (14, 4)), INK, L_TAIL, ('y+', 'y-'))
-    f.prism('tail', 'y', ((0, 50, -40), (14, 4)), ((0, 98, -15), (8, 4)), SLATE, L_TAIL, ('y+', 'y-'))
+    f.prism('tail', 'y', ((0, 40, -45), (13, 4)), ((0, 98, -15), (8, 4)), SLATE, L_TAIL, ('y+', 'y-'))
     return f, pal
 
 
@@ -564,10 +579,11 @@ def sable():
     across the chest, a long thick dark tail. One hand on the hip, the other holding a folder."""
     FUR, FACE, THROAT, COAT, SCARF, DARKS, STRAP, FOLDER = 3, 4, 5, 6, 7, 8, 9, 10
     pal = dict(BASE)
-    pal.update({FUR: tone((57, 32, 16), (82, 57, 32), (98, 74, 49), (123, 82, 49)),
-                FACE: tone((98, 74, 41), (139, 98, 57), (156, 106, 65), (172, 123, 74)),
-                THROAT: tone((230, 164, 115), (255, 205, 172), (255, 213, 189), (255, 230, 205)),
-                COAT: tone((205, 180, 156), (255, 222, 197), (255, 230, 205), (255, 238, 230)), SCARF: BURGUNDY,
+    pal.update({FUR: tone((65, 49, 24), (98, 74, 49), (123, 82, 49), (139, 98, 57)),
+                FACE: tone((106, 82, 49), (139, 98, 57), (148, 106, 65), (172, 123, 74)),
+                THROAT: tone((222, 197, 82), (255, 255, 156), (255, 255, 156), (255, 255, 189)),
+                COAT: tone((205, 180, 156), (255, 230, 205), (255, 238, 230), (255, 238, 230)),
+                SCARF: tone((98, 8, 8), (139, 32, 32), (164, 57, 57), (172, 65, 65)),
                 DARKS: tone((24, 24, 24), (49, 49, 49), (65, 65, 65), (82, 82, 82)),
                 STRAP: tone((98, 74, 41), (131, 98, 57), (148, 106, 65), (172, 123, 74)),
                 FOLDER: tone((0, 41, 139), (41, 90, 222), (74, 115, 222), (131, 156, 230))})
@@ -595,7 +611,7 @@ def sable():
     f.prism('muzzle', 'z', ((0, 200, 23), (9, 7)), ((0, 200, 36), (5, 4)), FACE, L_SNOUT, ('z-', 'y-'), paint={'z+': INK})
     for sx in (-1, 1):
         f.prism('ear', 'y', ((sx * 15, 229, 0), (9, 4)), ((sx * 17, 243, 0), (6, 4)), FUR, L_EAR, ('y-', 'x-' if sx > 0 else 'x+'),
-                paint={'y+': THROAT})
+                paint={'y+': COAT, 'z+': COAT})
     f.prism('tail', 'z', ((-9, 40, -88), (3, 3)), ((-5, 58, -56), (12, 12)), FUR, L_TAIL, ('z+', 'z-', 'y-'))
     f.prism('tail', 'z', ((-5, 58, -56), (12, 12)), ((0, 84, -17), (10, 10)), FUR, L_TAIL, ('z+', 'z-', 'y-'))
     return f, pal
