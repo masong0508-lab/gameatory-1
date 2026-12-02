@@ -112,6 +112,7 @@ void st_draw_labels(void);                              /* in 2D: the names over
 
 /* ---- stationart.c ---- */
 void st_sky(int x0, int y0, int x1, int y1, int ox, int oy);   /* the sky in a box of the page (x0, x1 multiples of 4): its pixel (x + ox, y + oy) at (x, y) */
+void st_fill(int x, int y, int w, int h, int index);     /* a box of the page in one palette index (x, w multiples of 4) */
 void st_face(int who, int mood, int x, int y);          /* a portrait (mood 0..2: the dialogue's; 3: the file's) at an even x */
 void st_files(void);                                    /* the crew files' page (terminal T_FILES: file stw.cur, page stw.page) */
 

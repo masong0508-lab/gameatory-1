@@ -59,42 +59,60 @@ static int crew_yaw(const StCrew *c)
     return c->yaw;
 }
 
-/* the sky in each window: the box round the four corners of the hole in the back wall, a little over (the wall's own polygons
-   are drawn after it and cover what is not hole) */
-static void windows(const StRoom *rm)
+/* window i's box on the page: round the four corners of the hole in the back wall, a little over (the wall's own polygons are
+   drawn after the sky and cover what is not hole), x0 and x1 multiples of 4. 0: none of it is on the page */
+static int win_box(const StRoom *rm, int i, int *b)
 {
-    const StWin *w = (const StWin *)(st_blob + rm->off_win);
-    for (int i = 0; i < rm->nwin; i++, w++) {
-        int x0 = 32767, y0 = 32767, x1 = -32767, y1 = -32767, k;
-        for (k = 0; k < 4; k++) {
-            V3 c = r_cam(v3(k & 1 ? w->x1 : w->x0, k & 2 ? w->y1 : w->y0, rm->hz));
-            if (c.z < 300)
-                break;                                   /* (beside or behind the camera: none of a room's cameras stands so) */
-            int x = 120 + fdiv(FOCAL * c.x, c.z), y = 80 - fdiv(FOCAL * c.y, c.z);
-            x0 = x < x0 ? x : x0, x1 = x > x1 ? x : x1;
-            y0 = y < y0 ? y : y0, y1 = y > y1 ? y : y1;
-        }
-        if (k < 4)
-            continue;
-        x0 = (x0 - 1) & ~3, x1 = (x1 + 5) & ~3, y0 -= 1, y1 += 2;
-        x0 = x0 < 0 ? 0 : x0, x1 = x1 > 240 ? 240 : x1;
-        y0 = y0 < 0 ? 0 : y0, y1 = y1 > 160 ? 160 : y1;
-        if (x1 > x0 && y1 > y0)
-            st_sky(x0, y0, x1, y1, st_more(rm)->skyx, st_more(rm)->skyy);
+    const StWin *w = (const StWin *)(st_blob + rm->off_win) + i;
+    int x0 = 32767, y0 = 32767, x1 = -32767, y1 = -32767;
+    for (int k = 0; k < 4; k++) {
+        V3 c = r_cam(v3(k & 1 ? w->x1 : w->x0, k & 2 ? w->y1 : w->y0, rm->hz));
+        if (c.z < 300)
+            return 0;                                    /* (beside or behind the camera: none of a room's cameras stands so) */
+        int x = 120 + fdiv(FOCAL * c.x, c.z), y = 80 - fdiv(FOCAL * c.y, c.z);
+        x0 = x < x0 ? x : x0, x1 = x > x1 ? x : x1;
+        y0 = y < y0 ? y : y0, y1 = y > y1 ? y : y1;
     }
+    x0 = (x0 - 1) & ~3, x1 = (x1 + 5) & ~3, y0 -= 1, y1 += 2;
+    b[0] = x0 < 0 ? 0 : x0, b[2] = x1 > 240 ? 240 : x1;
+    b[1] = y0 < 0 ? 0 : y0, b[3] = y1 > 160 ? 160 : y1;
+    return b[2] > b[0] && b[3] > b[1];
+}
+
+/* the clear behind the polygons over a band of rows (the picture's top half in the ceiling's colour, the bottom half the floor's) */
+static void clear(const StRoom *rm, int x, int y0, int y1, int w)
+{
+    if (y0 < 80)
+        st_fill(x, y0, w, (y1 < 80 ? y1 : 80) - y0, rm->ceilc);
+    if (y1 > 80)
+        st_fill(x, y0 > 80 ? y0 : 80, w, y1 - (y0 > 80 ? y0 : 80), rm->floorc);
+}
+
+/* the clear, then the sky in each window. The first window's sky fills its box whole, so the clear leaves that box out */
+static void backdrop(const StRoom *rm)
+{
+    const StMore *mo = st_more(rm);
+    int b[4];
+    if (!rm->nwin || !win_box(rm, 0, b))
+        b[0] = b[2] = 0, b[1] = b[3] = 160;
+    clear(rm, 0, 0, b[1], 240);
+    clear(rm, 0, b[3], 160, 240);
+    clear(rm, 0, b[1], b[3], b[0]);
+    clear(rm, b[2], b[1], b[3], 240 - b[2]);
+    for (int i = 0; i < rm->nwin; i++)
+        if (i ? win_box(rm, i, b) : b[2] > b[0])
+            st_sky(b[0], b[1], b[2], b[3], mo->skyx, mo->skyy);
 }
 
 void st_draw_room(void)
 {
     const StRoom *rm = st_room(stw.room);
     const u8 *city = r_pmap;                             /* (the frame's own map: put back at the end) */
-    d_fill(0, 0, 240, 80, 0x100 | rm->ceilc);
-    d_fill(0, 80, 240, 80, 0x100 | rm->floorc);
     cam.pos = v3(stw.bx, stw.by, stw.bz);
     cam.m.f = v3(0, stw.bty - stw.by, stw.btz - stw.bz);
     cam.m.u = v3(0, ONE, 0);
     morth(&cam.m);                                       /* (not mirrored: the rooms are ours, and left is left) */
-    windows(rm);
+    backdrop(rm);
     model_body = M_CAR, model_legs = M_SKY, model_hull = M_SHIP;   /* (model_draw's three paints: here every slot is itself) */
     M3 id;
     Place pl;

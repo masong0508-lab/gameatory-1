@@ -19,9 +19,9 @@
 #define PLATE COLOR(M_ROAD, 1, 0)
 #define HELP COLOR(M_STEEL, 3, 0)
 
-/* ---- the sky ---- */
-/* n words of one colour. On the GBA by DMA 3 from one word, as draw2d.c's d_fill does it (Payback's sound interrupt uses DMA 3
-   too, so interrupts wait meanwhile); anywhere else a plain loop */
+/* ---- filling the page ---- */
+/* n words of one colour (n > 0). On the GBA by DMA 3 from one word, as draw2d.c's d_fill does it (Payback's sound interrupt uses
+   DMA 3 too, so interrupts wait while it is set up); anywhere else a plain loop */
 #ifdef __arm__
 #define REG_DMA3SAD (*(volatile u32 *)0x040000d4)
 #define REG_DMA3DAD (*(volatile u32 *)0x040000d8)
@@ -45,52 +45,87 @@ static void fill32(u32 *d, u32 c, int n)
 }
 #endif
 
-/* one colour over x = a .. b - 1 (a < b) of a row of the page */
-static void span(u8 *row, int a, int b, u32 c)
+/* a box of the page in one palette index (x and w multiples of 4). Rows from edge to edge are one run of memory: one transfer for
+   as many of them as make 4 KB (draw2d.c's d_fill sets up a transfer a row) */
+void st_fill(int x, int y, int w, int h, int index)
 {
-    if (a & 1) {
-        u16 *p = (u16 *)(row + a - 1);
-        *p = (*p & 0x00ff) | c << 8;
-        a++;
-    }
-    if (b & 1) {
-        u16 *p = (u16 *)(row + --b);
-        *p = (*p & 0xff00) | c;
-    }
-    c |= c << 8;
-    if (b - a >= 24) {                                   /* a long run: whole words, by DMA */
-        if (a & 2)
-            *(u16 *)(row + a) = c, a += 2;
-        int n = (b - a) >> 2;
-        fill32((u32 *)(row + a), c | c << 16, n);
-        a += n << 2;
-    }
-    for (u16 *p = (u16 *)(row + a); a < b; a += 2)
-        *p++ = c;
+    if (x < 0)
+        w += x, x = 0;
+    if (x + w > 240)
+        w = 240 - x;
+    if (y < 0)
+        h += y, y = 0;
+    if (y + h > 160)
+        h = 160 - y;
+    if (w <= 0 || h <= 0)
+        return;
+    u32 c = (index & 0xff) * 0x01010101u;
+    u8 *at = r_target() + y * 240 + x;
+    if (w == 240)
+        for (int n; h > 0; h -= n, at += n * 240)
+            n = h < 17 ? h : 17, fill32((u32 *)at, c, n * 60);
+    else
+        for (; h > 0; h--, at += 240)
+            fill32((u32 *)at, c, w >> 2);
 }
 
+/* one colour (c: the palette index in all four bytes) over the bytes p .. q - 1 of the page (p < q): an odd byte at either end by
+   half of its pair, the rest by pairs and words (the page takes no single bytes) */
+static void span(u8 *p, u8 *q, u32 c)
+{
+    if ((u32)p & 1) {
+        u16 *h = (u16 *)(p - 1);
+        *h = (*h & 0x00ff) | (c & 0xff00);
+        if (++p == q)
+            return;
+    }
+    if ((u32)q & 1) {
+        u16 *h = (u16 *)(q - 1);
+        *h = (*h & 0xff00) | (c & 0x00ff);
+        if (--q == p)
+            return;
+    }
+    if ((u32)p & 2)
+        *(u16 *)p = c, p += 2;
+    u32 *w = (u32 *)p, *e = (u32 *)((u32)q & ~3u);
+    for (; w + 4 <= e; w += 4)
+        w[0] = c, w[1] = c, w[2] = c, w[3] = c;
+    for (; w < e; w++)
+        *w = c;
+    if ((u8 *)w < q)                                     /* (a pair left at the end) */
+        *(u16 *)w = c;
+}
+
+/* the runs of one row of the sky (from r up to e) that fall in lo .. hi - 1 of it, onto the row of the page whose byte 0 shows the
+   sky's x = 0 */
+static void sky_row(u8 *at, const u16 *r, const u16 *e, int lo, int hi, const u32 *col)
+{
+    for (; r < e; r += 2) {
+        int a = r[0];
+        if (a >= hi)
+            return;
+        int b = a + (r[1] & 0xfff);
+        if (b > lo)
+            span(at + (a > lo ? a : lo), at + (b < hi ? b : hi), col[r[1] >> 12]);
+    }
+}
+
+/* ---- the sky ---- */
 /* the sky stands still on the screen (it is very far away): the page's (x, y) shows its pixel (x + ox, y + oy), in the colours of
    the city the station hangs over. Empty space first, then each row's runs of everything else, cut to the box */
 void st_sky(int x0, int y0, int x1, int y1, int ox, int oy)
 {
     const StSky *sk = (const StSky *)(st_blob + st_head()->off_sky);
     const u16 *start = (const u16 *)(st_blob + sk->off_row), *runs = (const u16 *)(st_blob + sk->off_run);
-    const u8 *col = st_blob + sk->off_col + 16 * (s2f.map < sk->ntab - 1 ? s2f.map : sk->ntab - 1);
-    u8 *row = r_target() + y0 * 240;
-    d_fill(x0, y0, x1 - x0, y1 - y0, 0x100 | col[sk->base & 15]);
-    for (int y = y0; y < y1; y++, row += 240) {
-        if ((unsigned)(y + oy) >= sk->h)
-            continue;
-        const u16 *r = runs + 2 * start[y + oy], *e = runs + 2 * start[y + oy + 1];
-        for (; r < e; r += 2) {
-            int a = r[0] - ox, b = a + (r[1] & 0xfff);
-            if (b <= x0)
-                continue;
-            if (a >= x1)
-                break;
-            span(row, a < x0 ? x0 : a, b > x1 ? x1 : b, col[r[1] >> 12]);
-        }
-    }
+    const u8 *tab = st_blob + sk->off_col + 16 * (s2f.map < sk->ntab - 1 ? s2f.map : sk->ntab - 1);
+    u32 col[16];                                         /* (the table's colours, each in the four bytes of a word) */
+    for (int i = 0; i < 16; i++)
+        col[i] = tab[i] * 0x01010101u;
+    st_fill(x0, y0, x1 - x0, y1 - y0, tab[sk->base & 15]);
+    int ya = y0 + oy < 0 ? -oy : y0, yb = y1 + oy > sk->h ? sk->h - oy : y1;   /* (the rows the sky has) */
+    u8 *at = r_target() + ya * 240 - ox;
+    for (int y = ya; y < yb; y++, at += 240)
+        sky_row(at, runs + 2 * start[y + oy], runs + 2 * start[y + oy + 1], x0 + ox, x1 + ox, col);
 }
 
 /* ---- the portraits ---- */
