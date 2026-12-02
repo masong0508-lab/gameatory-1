@@ -9,7 +9,7 @@ Colours: every colour asked for (a room's scheme, a figure's coat, a portrait, t
 palette on the screen (stpal.Nearest). build() takes that palette from the player's ROM; pack() with no palette uses
 stpal.standin(), so the checks run with no ROM (the numbers then mean nothing, the layout is the same).
 
-Layout, version 2 (little-endian, every table 4-aligned, offsets from the blob's start, no pointers; station.h has the
+Layout, version 3 (little-endian, every table 4-aligned, offsets from the blob's start, no pointers; station.h has the
 same records and must agree):
     StHead  60 bytes  magic 'STN1', ver, nroom, nnode, nent, ntext, nfig, then the offsets of the rooms, nodes, entries,
                       texts, figures, faces, files and the sky, size, crc32 of all that follows the header, nfile,
@@ -27,8 +27,10 @@ same records and must agree):
     StEnt    8 bytes  {u8 crew, cond, flags, pad; u16 node, id}
     text              u32 offsets (ntext of them) from the table's start, then NUL-terminated ASCII in the Stunt Fox
                       font, lines parted by '\\n' (id 0 is "")
-    StFig   16 bytes  each, by crew number 0..nfig-1 (0: nobody): scale, radius, the poses (1, or the pilot's 3), parts
-                      a pose, off_parts (StPart records, pose after pose), off_pmap (its own 256-byte colour map)
+    StFig   20 bytes  each, by crew number 0..nfig-1 (0: nobody): scale, radius, the poses (1, or the pilot's 3), parts
+                      a pose whole (the conversation shot's), parts a pose of the room version (the room cameras'),
+                      off_parts (StPart records, pose after pose: all the whole poses, then all the room versions),
+                      off_pmap (its own 256-byte colour map)
     StFace  16 bytes  each, by crew number 0..10: the offsets of the three dialogue portraits (48 x 48 bytes, palette
                       indices; calm, glad, grave) and of the file portrait (64 x 64); 0 none
     StFile  36 bytes  each, nfile of them: who, cond, the text ids of what a sealed file says, name, role, kind, home,
@@ -63,9 +65,9 @@ import stwords as W                                 # noqa: E402
 import stpal                                        # noqa: E402
 
 MAGIC = 0x314e5453                                  # 'STN1'
-VER = 2
+VER = 3
 NROOM = G.DECK + 1
-HEAD, ROOM, MORE, PART, CAM, USE, CREW, NODE, ENT, FIG, FACE, FILE, SKY = 60, 48, 16, 16, 20, 16, 8, 8, 8, 16, 16, 36, 20
+HEAD, ROOM, MORE, PART, CAM, USE, CREW, NODE, ENT, FIG, FACE, FILE, SKY = 60, 48, 16, 16, 20, 16, 8, 8, 8, 20, 16, 36, 20
 TALK_W, TALK_ROWS = 29, 3                           # the dialogue panel beside the portrait
 LOOK_W, LOOK_ROWS = 36, 3                           # ... and with no portrait
 MSG_W, MSG_ROWS = 36, 4                             # a message, a log entry
@@ -77,6 +79,7 @@ MOOD = {'.': 0, '+': 1, '-': 2}
 FACE_TALK, FACE_FILE = 48, 64
 NFACE = W.VEX + 1
 MAX_POSE_PARTS, MAX_POSE_FACES = 3, 70
+ROOM_POSE_FACES = 40                                # a pose's room version (stpeople.ROOM_FACES)
 
 # characters the font has (draw2d.c: ASCII 32..95, lower case drawn as upper) and what the station never says
 FONT_OK = set(chr(c) for c in range(32, 96))
@@ -295,7 +298,8 @@ def pack_words(pool):
 
 
 def pack_figures(out, near):
-    """stpeople -> the StFig table (bytes) and how many records it has."""
+    """stpeople -> the StFig table (bytes) and how many records it has. Each pose twice: whole (the conversation shot's) and
+    its room version (the room cameras'; a stpeople with none: the whole pose again)."""
     import stpeople
     figs = stpeople.figures()
     assert set(figs) == set(range(W.ROOK, W.FOX + 1)), 'figures of %s' % sorted(figs)
@@ -303,21 +307,26 @@ def pack_figures(out, near):
     for who in range(W.ROOK, W.FOX + 1):
         f = figs[who]
         poses = f['poses']
+        light = f.get('room') or poses
         assert len(poses) == (3 if who == W.FOX else 1), '%s: %d poses' % (W.NAMES[who], len(poses))
+        assert len(light) == len(poses), '%s: %d room versions of %d poses' % (W.NAMES[who], len(light), len(poses))
         assert 0 < f['scale'] <= 1024, W.NAMES[who]
         colors = dict(G.STD)
         colors.update(f['palette'])
         rad, parts, counts = 0, [], []
-        for k, pose in enumerate(poses):
-            assert 0 < len(pose) <= MAX_POSE_PARTS and sum(len(fs) for vs, fs in pose) <= MAX_POSE_FACES, \
-                '%s pose %d: %d parts, %d faces' % (W.NAMES[who], k, len(pose), sum(len(fs) for vs, fs in pose))
-            counts.append(len(pose))
-            parts += pose
-            for vs, fs in pose:
-                rad = max([rad] + [int((x * x + y * y + z * z) ** 0.5) + 1 for x, y, z in vs])
+        for key, most, pset in (('pose', MAX_POSE_FACES, poses), ('room pose', ROOM_POSE_FACES if 'room' in f else MAX_POSE_FACES, light)):
+            for k, pose in enumerate(pset):
+                assert 0 < len(pose) <= MAX_POSE_PARTS and sum(len(fs) for vs, fs in pose) <= most, \
+                    '%s %s %d: %d parts, %d faces' % (W.NAMES[who], key, k, len(pose), sum(len(fs) for vs, fs in pose))
+                counts.append(len(pose))
+                parts += pose
+                for vs, fs in pose:
+                    rad = max([rad] + [int((x * x + y * y + z * z) ** 0.5) + 1 for x, y, z in vs])
         assert rad < 2000, '%s: %d units from its feet' % (W.NAMES[who], rad)
         parts_at = out.add(pack_parts(parts, out, W.NAMES[who]))
-        recs += struct.pack('<Hh4BII', f['scale'], rad, len(poses), *(counts + [0, 0])[:3], parts_at, out.add(pmap(colors, near)))
+        n = len(poses)
+        recs += struct.pack('<Hh8BII', f['scale'], rad, n, *((counts[:n] + [0, 0])[:3] + (counts[n:] + [0, 0])[:3] + [0]),
+                            parts_at, out.add(pmap(colors, near)))
     return recs, W.FOX + 1
 
 
@@ -460,9 +469,10 @@ def parse(b):
     h['ents'] = [rec('<4BHH', 'crew cond flags pad node id', h['off_ent'] + ENT * i) for i in range(h['nent'])]
     figs = []
     for k in range(h['nfig']):
-        f = rec('<Hh4BII', 'scale radius npose n0 n1 n2 off_parts off_pmap', h['off_fig'] + FIG * k)
-        counts = [f['n0'], f['n1'], f['n2']][:f['npose']]
+        f = rec('<Hh8BII', 'scale radius npose n0 n1 n2 r0 r1 r2 pad off_parts off_pmap', h['off_fig'] + FIG * k)
+        counts = [f['n0'], f['n1'], f['n2']][:f['npose']] + [f['r0'], f['r1'], f['r2']][:f['npose']]
         f['poses'] = [parts(f['off_parts'] + PART * sum(counts[:i]), counts[i]) for i in range(f['npose'])]
+        f['room'] = [parts(f['off_parts'] + PART * sum(counts[:i]), counts[i]) for i in range(f['npose'], 2 * f['npose'])]
         figs.append(f)
     h['figs'] = figs
     h['faces'] = [rec('<4I', 'calm glad grave file', h['off_face'] + FACE * k) for k in range(NFACE)]
