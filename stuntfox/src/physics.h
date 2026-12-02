@@ -93,5 +93,7 @@ extern int nrocks;
 #define ST_KEEL_Y (-780)              /* ... down to here */
 #define ST_KEEL_Z0 (-1500)            /* ... from here */
 #define ST_KEEL_Z1 (-980)             /* ... to here */
+/* p (fine) inside one of those parts: the depth (fine) and the way out, as for the hub's box (spacegame.c) */
+int sg_station_hit(V3 p, Hit *h);
 
 #endif

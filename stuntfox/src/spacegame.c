@@ -1092,6 +1092,100 @@ static void crash(Ship *s)
         note("CRASH! The shield took the blow.");
 }
 
+/* ---- what stands out of the hub's box (models.c draws it, physics.h has its sizes): as solid as the hub ---- */
+
+#define ST_FLAT 866                       /* the tower's six walls stand this far out (ST_TOWER_R * cos 30): flats front and back */
+
+/* p (fine units) in the tower, the mast, a solar wing or the keel: how deep and the way out, as space_hit (physics.c)
+   answers for the hub's box. (The ring and its spokes are not solid: they never were.) */
+int sg_station_hit(V3 p, Hit *h)
+{
+    s32 dx = (p.x >> FX) - station_pos.x, dy = (p.y >> FX) - station_pos.y, dz = (p.z >> FX) - station_pos.z;
+    s32 ax = iabs(dx), az = iabs(dz), best;
+    V3 n;
+    if (ax >= ST_WING_X || az >= HUB_HZ || dy >= ST_MAST_Y || dy <= ST_KEEL_Y)
+        return 0;
+    if (dy >= HUB_HY) {
+        if (dy < ST_TOWER_Y) {                    /* the drum on the deck: six walls and the roof */
+            s32 slant = (ax * 14189 + az * 8192) >> 14;     /* along the slanted walls' way out (sin 60, cos 60) */
+            if (az >= ST_FLAT || slant >= ST_FLAT)
+                return 0;
+            best = ST_TOWER_Y - dy, n = v3(0, ONE, 0);
+            if (ST_FLAT - az < best)
+                best = ST_FLAT - az, n = v3(0, 0, dz < 0 ? -ONE : ONE);
+            if (ST_FLAT - slant < best)
+                best = ST_FLAT - slant, n = v3(dx < 0 ? -14189 : 14189, 0, dz < 0 ? -8192 : 8192);
+        } else {                                  /* the mast and its beacon */
+            if (ax >= ST_MAST_R || az >= ST_MAST_R)
+                return 0;
+            best = ST_MAST_Y - dy, n = v3(0, ONE, 0);
+            if (ST_MAST_R - ax < best)
+                best = ST_MAST_R - ax, n = v3(dx < 0 ? -ONE : ONE, 0, 0);
+            if (ST_MAST_R - az < best)
+                best = ST_MAST_R - az, n = v3(0, 0, dz < 0 ? -ONE : ONE);
+        }
+    } else if (dy >= ST_WING_Y0 && ax >= HUB_HX) {   /* a solar wing (its root is in the hub's side) */
+        if (az >= ST_WING_Z)
+            return 0;
+        best = HUB_HY - dy, n = v3(0, ONE, 0);
+        if (dy - ST_WING_Y0 < best)
+            best = dy - ST_WING_Y0, n = v3(0, -ONE, 0);
+        if (ST_WING_Z - az < best)
+            best = ST_WING_Z - az, n = v3(0, 0, dz < 0 ? -ONE : ONE);
+        if (ST_WING_X - ax < best)
+            best = ST_WING_X - ax, n = v3(dx < 0 ? -ONE : ONE, 0, 0);
+    } else if (dy < -HUB_HY) {                    /* the keel, under the hub's back (its top is the hub's underside) */
+        if (ax >= ST_KEEL_X || dz <= ST_KEEL_Z0 || dz >= ST_KEEL_Z1)
+            return 0;
+        best = dy - ST_KEEL_Y, n = v3(0, -ONE, 0);
+        if (ST_KEEL_X - ax < best)
+            best = ST_KEEL_X - ax, n = v3(dx < 0 ? -ONE : ONE, 0, 0);
+        if (dz - ST_KEEL_Z0 < best)
+            best = dz - ST_KEEL_Z0, n = v3(0, 0, -ONE);
+        if (ST_KEEL_Z1 - dz < best)
+            best = ST_KEEL_Z1 - dz, n = v3(0, 0, ONE);
+    } else
+        return 0;
+    h->kind = SURF_DECK;
+    h->n = n;
+    h->dist = (best + 1) << FX;
+    return 1;
+}
+
+/* the Arwing's hull (ship.c's corners) against those parts, after ship_update has held it against everything else:
+   pushed out, bouncing and rubbing as off the hub, and a hard knock is a crash (crash() reads s->impact) */
+static const V3 hull_at[10] = {
+    {0, 0, 400}, {-330, -30, -170}, {330, -30, -170}, {-325, 120, -250}, {325, 120, -250},
+    {-325, -80, -200}, {325, -80, -200}, {0, 20, -210}, {0, 80, -10}, {0, -50, -40},
+};
+static void station_parts(Ship *s)
+{
+    Body *b = &s->b;
+    V3 d = vsub(ship_at(s), station_pos);
+    if (iabs(d.x) > ST_WING_X + 500 || iabs(d.y) > ST_MAST_Y + 500 || iabs(d.z) > HUB_HZ + 500)
+        return;
+    for (int i = 0; i < 10; i++) {
+        V3 r = mlocal(&b->m, hull_at[i]), p = vadd(b->pos, v3(r.x << FX, r.y << FX, r.z << FX));
+        Hit h;
+        /* a wing is thin (a tick's flight is most of its depth): a corner that came down onto it (or up under it)
+           this tick is in it or through it already, and nearer its other face. Put the Arwing back on the face it
+           came to and meet it there */
+        s32 x = iabs((p.x >> FX) - station_pos.x), z = iabs((p.z >> FX) - station_pos.z);
+        s32 y = (p.y >> FX) - station_pos.y, was = ((p.y - b->vel.y) >> FX) - station_pos.y;
+        h.kind = SURF_DECK;
+        h.dist = 0;
+        if (x >= HUB_HX && x < ST_WING_X && z < ST_WING_Z && was >= HUB_HY && y < HUB_HY)
+            b->pos.y += (HUB_HY - y) << FX, h.n = v3(0, ONE, 0);
+        else if (x >= HUB_HX && x < ST_WING_X && z < ST_WING_Z && was < ST_WING_Y0 && y >= ST_WING_Y0)
+            b->pos.y -= (y - ST_WING_Y0 + 1) << FX, h.n = v3(0, -ONE, 0);
+        else if (!sg_station_hit(p, &h))
+            continue;
+        s32 imp = body_contact(b, r, &h, 60, 120);
+        if (imp > s->impact)
+            s->impact = imp;
+    }
+}
+
 static void foe_killed(int i)
 {
     Foe *f = &foes[i];
@@ -1586,6 +1680,7 @@ void sg_tick(Ship *s, u16 keys, u16 hit)
         if (sg_invert)
             k = (k & ~(KEY_UP | KEY_DOWN)) | (keys & KEY_UP ? KEY_DOWN : 0) | (keys & KEY_DOWN ? KEY_UP : 0);
         ship_update(s, k);
+        station_parts(s);
         crash(s);
         if (sg_state != SG_FLY)
             break;
@@ -1703,33 +1798,37 @@ static __attribute__((noinline)) void debris(const Boom *b)
     }
 }
 
+/* the hangar's props (models.c): what stands on the bay's floor, off its middle under the hub's centre, and its heading */
+extern MODEL_ROM Model mdl_cart, mdl_pump, mdl_case;
+static const Model *const prop_md[4] = {&mdl_pump, &mdl_cart, &mdl_case, &mdl_case};
+static const s16 prop_at[4][4] = {
+    {735, 0, 650, -32768},             /* the fuel unit, its back to the right-hand wall: its hose runs out to the pad */
+    {500, 0, 960, 3000},               /* a tool cart, clear of the Arwing's way out */
+    {660, 0, 1400, 0}, {660, 140, 1400, 0},     /* two cases stacked by the mouth */
+};
+static const s16 crew_at[2][3] = {{560, 470, -16384}, {520, 1260, 4000}};   /* x, z, heading: they stand by */
+
 static __attribute__((noinline)) void hangar_draw(void)
 {
-    static const s16 crate_at[4][2] = {{-640, -760}, {-420, -760}, {-640, -540}, {620, -780}};
+    /* a tidy service bay, and nothing in it moves (when the docked camera settles the view can be kept): seen only
+       from in the bay or from in front of its mouth, anywhere else the hub's walls hide it */
+    V3 d = vsub(cam.pos, station_pos);
+    if (!(iabs(d.x) < HUB_HX && iabs(d.y) < HUB_HY && iabs(d.z) < HUB_HZ) &&
+        !(d.z > HUB_HZ && d.z < HUB_HZ + 3000 && iabs(d.x) < 2500 && iabs(d.y) < 1500))
+        return;
     V3 deck = vadd(station_pos, v3(0, BAY_Y0, 0));
     M3 m;
-    myaw(&m, 16384);
-    model_body = M_STUNT;
-    place_draw(&mdl_sport_x, vadd(deck, v3(-560, 58, -250)), &m, 256);
-    place_draw(&mdl_sport, vadd(deck, v3(-560, 58, -250)), &m, 256);
-    myaw(&m, -16384);
-    model_body = M_TEAL;
-    place_draw(&mdl_van_x, vadd(deck, v3(580, 58, -200)), &m, 256);
-    place_draw(&mdl_van, vadd(deck, v3(580, 58, -200)), &m, 256);
-    myaw(&m, 0);
-    for (int i = 0; i < 4; i++)
-        place_draw(&mdl_crate, vadd(deck, v3(crate_at[i][0], 0, crate_at[i][1])), &m, 256);
-    place_draw(&mdl_crate, vadd(deck, v3(-640, 220, -760)), &m, 256);
-    /* the crew: one minds the pad, one checks the cars, one walks the back wall */
-    model_body = M_ACCENT;
+    for (int i = 0; i < 4; i++) {
+        myaw(&m, prop_at[i][3]);
+        place_draw(prop_md[i], vadd(deck, v3(prop_at[i][0], prop_at[i][1], prop_at[i][2])), &m, 256);
+    }
+    /* the crew, in the station's orange */
+    model_body = M_GLOW;
     model_legs = M_STEEL;
-    myaw(&m, -16384);
-    place_draw(&mdl_stand, vadd(deck, v3(300, 0, -420)), &m, 256);
-    myaw(&m, 12000);
-    place_draw(&mdl_stand, vadd(deck, v3(-420, 0, 120)), &m, 256);
-    s32 t = (frame_count >> 1) & 511, x = t < 256 ? t * 4 - 512 : (511 - t) * 4 - 512;
-    myaw(&m, t < 256 ? 16384 : -16384);
-    place_draw((frame_count >> 3) & 1 ? &mdl_stride_a : &mdl_stride_b, vadd(deck, v3(x, 0, -560)), &m, 256);
+    for (int i = 0; i < 2; i++) {
+        myaw(&m, crew_at[i][2]);
+        place_draw(&mdl_stand, vadd(deck, v3(crew_at[i][0], 0, crew_at[i][1])), &m, 256);
+    }
     model_body = M_CAR;
     model_legs = M_ROAD;
 }
