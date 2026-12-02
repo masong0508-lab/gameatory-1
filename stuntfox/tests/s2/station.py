@@ -214,7 +214,7 @@ if __name__ == '__main__':
     # the camera: nodes, hysteresis, dwell. Put along the hub from end to end, the cuts are want_node's, one node after the other,
     # none before the walker is HYST outside the node's region, and none flapping at a border
     zc = st(2)
-    xs = list(range(-hub['hx'] + 200, hub['hx'] - 199, 40))
+    xs = [x for x in range(-hub['hx'] + 200, hub['hx'] - 199, 40) if not P.on_mat(hub, x, zc, 30)]   # (a mat would take him out)
     put(xs[0], zc), run(df['DWELL'] + 20)
     first = st(3)
     ck(node_for(hub, first, xs[0], zc, df['HYST']) == first, 'the camera node at the hub\'s left end holds the walker', str(where()))
@@ -402,7 +402,12 @@ if __name__ == '__main__':
             htap('A', after=16)
             ck(st(4) & 255 == t, '%s: A opens %s' % (NAMES[rid], label), 'term %d' % (st(4) & 255))
             shot('term_%s_%s' % (NAMES[rid].lower(), label.lower().replace(' ', '_')))
+            if t == G.T_FILES:                   # (a new page holds PAN ticks before a key turns it: no flashing)
+                run(2 * df['PAN'])
             htap('DOWN', after=10)
+            if t == G.T_FILES:
+                turned = st(4) >> 8 == 1 << 8    # (file 0, its page 1)
+                run(2 * df['PAN'])
             htap('RIGHT', after=10)
             if t == G.T_TROPHY:
                 shot('term_trophy_p2')
@@ -413,7 +418,7 @@ if __name__ == '__main__':
                 ck(st(4) & 255 == G.T_EVA, 'NAV: LEFT at once is held (the turn waits)')
                 run(df['TURN'] + df['PAN'])
             if t == G.T_FILES:
-                ck(st(4) >> 8 == 1 << 8 | 1, 'the crew files: DOWN turns a page, RIGHT a file', hex(st(4)))
+                ck(turned and st(4) >> 8 == 1, 'the crew files: DOWN turns a page, RIGHT the next file at its first page', hex(st(4)))
             htap('LEFT', after=10)
             htap('B', after=14)
             if t == G.T_MSGS and st(4) & 255:
