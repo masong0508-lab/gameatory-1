@@ -524,12 +524,25 @@ class Blob(unittest.TestCase):
         self.assertEqual(s['starts'], sorted(s['starts']))
         self.assertEqual(s['ntab'], 12, 'a table for each of the eleven cities and one for anywhere else')
         self.assertLess(s['base'], 16)
+        self.assertEqual(s['index_cols'], (s['w'] + 31) // 32)
+        self.assertEqual(len(s['index']), s['h'] * s['index_cols'])
+        self.assertLessEqual(s['off_row'] + 2 * (s['h'] + 1 + len(s['index'])), s['off_run'])
+        import stsky
+        original = stsky.sky()['rows']
         for y in range(s['h']):
             end = 0
             for (x0, ln) in s['runs'][s['starts'][y]:s['starts'][y + 1]]:
                 n = ln & 0xfff
                 self.assertTrue(end <= x0 and n > 0 and x0 + n <= s['w'], 'sky row %d' % y)
                 end = x0 + n
+            first, last = s['starts'][y:y+2]
+            row = s['runs'][first:last]
+            self.assertEqual([(x, ln & 0xfff, ln >> 12) for x, ln in row], original[y])
+            for k in range(s['index_cols']):
+                x = k * 32
+                expected = next((i for i in range(first, last)
+                                 if s['runs'][i][0] + (s['runs'][i][1] & 0xfff) > x), last)
+                self.assertEqual(s['index'][y * s['index_cols'] + k], expected, (y, x))
         for r in self.h['rooms'][1:]:                     # (a window shows a part of the picture where there is sky)
             if r['nwin']:
                 self.assertTrue(-240 < r['skyx'] < s['w'] and -160 < r['skyy'] < s['h'],

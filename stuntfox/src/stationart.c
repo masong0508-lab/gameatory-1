@@ -123,9 +123,20 @@ void st_sky(int x0, int y0, int x1, int y1, int ox, int oy)
         col[i] = tab[i] * 0x01010101u;
     st_fill(x0, y0, x1 - x0, y1 - y0, tab[sk->base & 15]);
     int ya = y0 + oy < 0 ? -oy : y0, yb = y1 + oy > sk->h ? sk->h - oy : y1;   /* (the rows the sky has) */
+    int lo = x0 + ox, hi = x1 + ox;
+    if (ya >= yb || hi <= 0 || lo >= sk->w)
+        return;                                        /* the base fill is the whole window */
+    /* The optional ROM-only index skips runs wholly left of the window.
+       Round the left edge down to a 32-pixel bucket so a crossing run
+       can never be missed. Legacy v3 blobs keep the original row starts. */
+    int off = ya + oy, step = 1;
+    if (lo >= 32 && sk->index_cols == (sk->w + 31) / 32) {
+        step = sk->index_cols;
+        off = sk->h + 1 + off * step + (lo >> 5);
+    }
     u8 *at = r_target() + ya * 240 - ox;
-    for (int y = ya; y < yb; y++, at += 240)
-        sky_row(at, runs + 2 * start[y + oy], runs + 2 * start[y + oy + 1], x0 + ox, x1 + ox, col);
+    for (int y = ya; y < yb; y++, at += 240, off += step)
+        sky_row(at, runs + 2 * start[off], runs + 2 * start[y + oy + 1], lo, hi, col);
 }
 
 /* ---- the portraits ---- */

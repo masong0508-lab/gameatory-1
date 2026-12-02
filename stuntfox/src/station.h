@@ -68,7 +68,7 @@ typedef struct {                   /* 20 bytes: a person (scale 256 the city's s
 typedef struct { u32 talk[3], file; } StFace;                                 /* portraits (palette indices, a byte a pixel): three moods of 48 x 48, the file's 64 x 64; 0 none */
 typedef struct { u16 title; u8 cond, flags; u16 text, lock; } StPage;         /* a file's page: what it says, or its lock text while cond does not hold */
 typedef struct { u8 who, cond; u16 sealed, name, role, kind, home; StPage page[3]; } StFile;
-typedef struct { u16 w, h; u8 base, ntab; u16 pad; u32 off_row, off_run, off_col; } StSky;   /* runs of colour slots, a row at a time; ntab tables of 16 palette indices */
+typedef struct { u16 w, h; u8 base, ntab; u16 index_cols; u32 off_row, off_run, off_col; } StSky;   /* optional 32-pixel row index after the h+1 row starts; 0 = legacy v3 */
 #ifdef __arm__
 _Static_assert(sizeof(StHead) == 60 && sizeof(StRoom) == 48 && sizeof(StMore) == 16 && sizeof(StPart) == 16 && sizeof(StCam) == 20 &&
                sizeof(StUse) == 16 && sizeof(StCrew) == 8 && sizeof(StWin) == 8 && sizeof(StNode) == 8 && sizeof(StEnt) == 8 &&

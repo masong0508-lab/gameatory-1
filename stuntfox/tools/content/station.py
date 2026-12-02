@@ -36,7 +36,9 @@ same records and must agree):
     StFile  36 bytes  each, nfile of them: who, cond, the text ids of what a sealed file says, name, role, kind, home,
                       then three pages {u16 title; u8 cond, flags (1: the pilot's record, written by the game); u16 text,
                       lock}
-    StSky   20 bytes  w, h, base (the slot of empty space), ntab, the offsets of the row starts (u16, h + 1 of them),
+    StSky   20 bytes  w, h, base (the slot of empty space), ntab, index_cols (formerly zero padding), the offsets
+                      of the row starts (u16, h + 1 of them, optionally followed by h * index_cols u16 absolute
+                      run indices: first run ending after each 32-pixel column boundary; zero cols is legacy v3),
                       the runs (u16 x0; u16 length | slot << 12) and the colour tables (ntab x 16 palette indices:
                       table m for the map m the station hangs over, the last one for any other)
 
@@ -374,7 +376,8 @@ def pack_sky(out, near):
     s = stsky.sky()
     w, h = s['size']
     assert len(s['rows']) == h and 0 < w < 4096 and 0 < h < 4096 and 0 <= s['base'] < 16
-    starts, runs, n = [], b'', 0
+    starts, index, runs, n = [], [], bytearray(), 0
+    index_cols = (w + 31) // 32
     for y, row in enumerate(s['rows']):
         starts.append(n)
         end = 0
@@ -383,14 +386,23 @@ def pack_sky(out, near):
             end = x0 + length
             runs += struct.pack('<2H', x0, length | slot << 12)
             n += 1
+        # Runs are ordered and disjoint. Keep a monotonically advancing
+        # cursor; an index may point at this row's end (no visible runs).
+        j = 0
+        for x in range(0, w, 32):
+            while j < len(row) and row[j][0] + row[j][1] <= x:
+                j += 1
+            index.append(starts[-1] + j)
     starts.append(n)
     assert n < 65536, 'the sky has %d runs' % n
+    assert len(index) == h * index_cols
     tabs = [s['colors'].get(m, s['colors'][None]) for m in range(11)] + [s['colors'][None]]
     assert all(len(t) == 16 for t in tabs)
-    row_at = out.add(struct.pack('<%dH' % len(starts), *starts))
+    row_words = starts + index
+    row_at = out.add(struct.pack('<%dH' % len(row_words), *row_words))
     run_at = out.add(runs)
     col_at = out.add(bytes(near(*c) for t in tabs for c in t))
-    return out.add(struct.pack('<2H2BH3I', w, h, s['base'], len(tabs), 0, row_at, run_at, col_at))
+    return out.add(struct.pack('<2H2BH3I', w, h, s['base'], len(tabs), index_cols, row_at, run_at, col_at))
 
 
 def pack(pal=None, rooms=None):
@@ -483,8 +495,10 @@ def parse(b):
         f['pages'] = [rec('<H2B2H', 'title cond flags text lock', at + 12 + 8 * i) for i in range(3)]
         files.append(f)
     h['files'] = files
-    s = rec('<2H2BH3I', 'w h base ntab pad off_row off_run off_col', h['off_sky'])
+    s = rec('<2H2BH3I', 'w h base ntab index_cols off_row off_run off_col', h['off_sky'])
     s['starts'] = list(struct.unpack_from('<%dH' % (s['h'] + 1), b, s['off_row']))
+    s['index'] = list(struct.unpack_from('<%dH' % (s['h'] * s['index_cols']), b,
+                                         s['off_row'] + 2 * (s['h'] + 1))) if s['index_cols'] else []
     s['runs'] = [struct.unpack_from('<2H', b, s['off_run'] + 4 * i) for i in range(s['starts'][-1])]
     s['tabs'] = [b[s['off_col'] + 16 * i:s['off_col'] + 16 * i + 16] for i in range(s['ntab'])]
     h['sky'] = s
