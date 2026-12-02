@@ -57,7 +57,7 @@
     {
       "source": "stage19/interp/interp.c",
       "target": "interp/interp.c",
-      "sha256": "87af0c74b45c170ab9b0ad7476cf02fa3d957a68597e6b439514d491301f187b"
+      "sha256": "5b5e132c32615f812a05e0d75955dbd9da78ce2cb1526a86922c8f90fd37fe37"
     },
     {
       "source": "stage19/interp/interp.h",

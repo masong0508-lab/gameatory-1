@@ -196,11 +196,11 @@ static u32 thumb_step(IS*s){
       u32 list=hw&0xff; int R=(hw>>8)&1;
       if(!(hw&0x800)){                   /* push */
         u32 n=popcnt16(list)+R; u32 a=r[13]-4*n; r[13]=a;
-        for(u32 i=0;i<8;i++) if(list&(1u<<i)){ st32(a,r[i]); a+=4; }
+        for(u32 i=0,bits=list;bits;i++,bits>>=1) if(bits&1u){ st32(a,r[i]); a+=4; }
         if(R) st32(a,r[14]);
       } else {                           /* pop */
         u32 a=r[13];
-        for(u32 i=0;i<8;i++) if(list&(1u<<i)){ r[i]=ld32(a); a+=4; }
+        for(u32 i=0,bits=list;bits;i++,bits>>=1) if(bits&1u){ r[i]=ld32(a); a+=4; }
         if(R){ u32 t=ld32(a); a+=4; r[13]=a; bx(s,t|1u); s->pc=t|1u; return 0; }
         r[13]=a;
       }
@@ -209,9 +209,9 @@ static u32 thumb_step(IS*s){
   case 24: case 25: {                    /* stmia/ldmia rn!,{list} */
     rn=(hw>>8)&7; u32 list=hw&0xff; u32 a=r[rn];
     if(list==0){ if(hw&0x800){ u32 t=ld32(a); r[rn]=a+0x40; bx(s,t|1u); s->pc=t|1u; } else { st32(a,pc+6); r[rn]=a+0x40; } return 0; }
-    if(hw&0x800){ for(u32 i=0;i<8;i++) if(list&(1u<<i)){ r[i]=ld32(a); a+=4; } if(!(list&(1u<<rn))) r[rn]=a; }
+    if(hw&0x800){ for(u32 i=0,bits=list;bits;i++,bits>>=1) if(bits&1u){ r[i]=ld32(a); a+=4; } if(!(list&(1u<<rn))) r[rn]=a; }
     else { u32 first=1,n=popcnt16(list),oldb=r[rn];
-      for(u32 i=0;i<8;i++) if(list&(1u<<i)){ st32(a,(i==rn&&!first)?oldb+4*n:r[i]); a+=4; first=0; } r[rn]=a; }
+      for(u32 i=0,bits=list;bits;i++,bits>>=1) if(bits&1u){ st32(a,(i==rn&&!first)?oldb+4*n:r[i]); a+=4; first=0; } r[rn]=a; }
     return 0; }
   case 26: case 27: {                    /* conditional branch / swi */
     u32 cc=(hw>>8)&15;
@@ -291,11 +291,11 @@ static u32 arm_step(IS*s){
     if(n==0){ nb=up?base+0x40:base-0x40; start=up?(pre?base+4:base):(pre?base-0x40:base-0x3c); if(in&0x100000){ u32 t=ld32(start); if(in&0x200000) r[rn]=nb; s->pc=t&~3u; s->ev=3; } else { st32(start,pc+12); if(in&0x200000) r[rn]=nb; } return 0; }
     u32 a=start;
     if(in&0x100000){
-      for(u32 i=0;i<16;i++) if(list&(1u<<i)){ u32 v=ld32(a); a+=4; if(i==15){ s->pc=v&~3u; s->ev=3; } else r[i]=v; }
+      for(u32 i=0,bits=list;bits;i++,bits>>=1) if(bits&1u){ u32 v=ld32(a); a+=4; if(i==15){ s->pc=v&~3u; s->ev=3; } else r[i]=v; }
       if((in&0x200000)&&!(list&(1u<<rn))) r[rn]=nb;
     } else {
       u32 first=1;
-      for(u32 i=0;i<16;i++) if(list&(1u<<i)){ u32 v=(i==15)?pc+12:r[i]; if(i==rn&&!first&&(in&0x200000)) v=nb; st32(a,v); a+=4; first=0; }
+      for(u32 i=0,bits=list;bits;i++,bits>>=1) if(bits&1u){ u32 v=(i==15)?pc+12:r[i]; if(i==rn&&!first&&(in&0x200000)) v=nb; st32(a,v); a+=4; first=0; }
       if(in&0x200000) r[rn]=nb;
     }
     return 0; }
