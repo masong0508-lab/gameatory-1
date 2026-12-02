@@ -39,7 +39,8 @@ M_ROAD, M_KERB, M_GRASS, M_PLAZA, M_CONCRETE, M_GLASS, M_BRICK, M_TEAL, M_CREAM,
 M_SKY, M_CAR, M_ACCENT, M_SHIP, M_GLOW, M_STUNT = 0, 11, 12, 13, 14, 15
 MF_TWO, MF_GLOW, MF_IN, MF_BACK = 1, 2, 4, 8
 MAX_V, MAX_F, MAX_BOX, MAX_PARTS = 56, 150, 12, 8
-STRIP = 1200                           # the widest a wall, a floor or a stripe is drawn in one piece (the view's cut is coarse on longer edges close by)
+STRIP = 8000                           # the widest a wall, a floor or a stripe is drawn in one piece (every piece in view costs
+                                       # the game about as much as a small prop: walls and floors are one piece each)
 H = 1300                               # ceiling height where a room does not say
 
 # what the walker does (station.c): how near he comes to things, and how far he reaches
@@ -412,26 +413,48 @@ def stage(name, title, hx, hz, top=H):
     return r
 
 
-def shell(r, wall, panel, skirt, dado=340, rail=None):
-    """The walls: a skirting, the panelling up to the dado, the wall above (open at the room's windows), a rail or a strip
-    of light over the dado."""
+RAIL = 40                            # the rail over the dado: a window that stands on it has it for a sill
+
+
+def shell(r, wall, panel, skirt, dado=340, rail=None, margin=(260, 90), side=None):
+    """The walls. On the back wall a skirting and the panelling up to the dado; above the dado the wall is the clear's own
+    upper colour (Room.ceil_c is set to the wall's: no polygon, nothing to pay), but round each window, where a surround of
+    wall (margin: its width beside the hole and over and under it) hides the slack of the sky's box (stationdraw.c's
+    windows() fills the box round the hole's corners, grown to whole words across, and a row over and two under). The
+    side walls in one piece each (in the panelling's colour, or side's); a rail or a strip of light over the dado (RAIL high: a window standing on it needs no
+    sill and nothing under it). (Every polygon in view costs the game about the same, whatever its size: windows that go
+    up past the picture's top and stand on the rail cost their two sides of surround and their frame's two jambs.)"""
     m = r.mesh
-    m.back_wall(r.hx, r.hz, [(0, 40, skirt), (40, dado, panel), (dado, r.top, wall)], r.windows)
-    m.side_walls(r.hx, SIDE_Z0, r.hz, [(0, dado, panel), (dado, r.top, wall)])
+    m.back_wall(r.hx, r.hz, [(0, 40, skirt), (40, dado, panel)], r.windows)
+    m.cuts = sorted(set(m.cuts) | {dado})               # (a patch that crosses the dado is cut there: Mesh.on_wall)
+    r.ceil_c = (wall, 1)                                 # (the back wall faces the camera: light level 1)
+    mx, my = margin
+    rail_top = dado + (RAIL if rail is not None else 0)
+    for (x0, y0, x1, y1) in r.windows:
+        if y1 <= dado:
+            continue
+        a, b, lo, hi = max(-r.hx, x0 - mx), min(r.hx, x1 + mx), dado, min(r.top, y1 + my)
+        under = (x0, x1, lo, y0) if y0 > rail_top else (0, 0, 0, 0)
+        for (u0, u1, v0, v1) in ((a, x0, lo, hi), (x1, b, lo, hi), under, (x0, x1, min(hi, y1), hi)):
+            if u1 > u0 and v1 > v0:
+                m.quad([(u0, v0, r.hz), (u0, v1, r.hz), (u1, v1, r.hz), (u1, v0, r.hz)], wall, FRONT, MF_IN, O_SHELL)
+    m.side_walls(r.hx, SIDE_Z0, r.hz, [(0, r.top, panel if side is None else side)])
     if rail is not None:
         slot, fl = _sf(rail)
         x = -r.hx
-        for (a, y0, b, y1) in sorted(w for w in r.windows if w[1] < dado + 24) + [(r.hx, 0, r.hx, 0)]:
+        for (a, y0, b, y1) in sorted(w for w in r.windows if w[1] < rail_top) + [(r.hx, 0, r.hx, 0)]:
             if a > x:
-                m.on_wall(x, a, dado, dado + 24, slot, fl)
+                m.on_wall(x, a, dado, rail_top, slot, fl)
             x = b
 
 
-def window_frame(r, slot, t=24, mullions=(), bars=(), top=True, which=-1, flags=0):
-    """The frame round a window (bars of width t on the wall beside the hole) and its mullions across the glass."""
+def window_frame(r, slot, t=24, mullions=(), bars=(), top=True, sill=True, which=-1, flags=0):
+    """The frame round a window (bars of width t on the wall beside the hole) and its mullions across the glass. A window
+    that goes up past the picture needs no top (top=False); one that stands on the rail needs no sill (sill=False)."""
     x0, y0, x1, y1 = r.windows[which]
     m = r.mesh
-    m.on_wall(x0 - t, x1 + t, y0 - t, y0, slot, flags)
+    if sill:
+        m.on_wall(x0 - t, x1 + t, y0 - t, y0, slot, flags)
     if top:
         m.on_wall(x0 - t, x1 + t, y1, y1 + t, slot, flags)
     m.on_wall(x0 - t, x0, y0, y1, slot, flags)
@@ -443,26 +466,27 @@ def window_frame(r, slot, t=24, mullions=(), bars=(), top=True, which=-1, flags=
 
 
 def aim(r, sky_xy, at=(0.5, 0.5), which=0):
-    """The Room.sky that shows the sky picture's point sky_xy at the share `at` (across, down) of a window, seen from the
-    room's middle. (The sky stands still on the screen: the window slides over it as the camera follows the pilot.)"""
+    """The Room.sky that shows the sky picture's point sky_xy at the share `at` (across, down) of a window as the room's
+    middle camera shows it (the part of it on the screen). (The sky stands still on the screen: the window slides over it
+    as the camera follows the pilot.)"""
     x0, y0, x1, y1 = r.windows[which]
-    a = screen(project((x0 + (x1 - x0) * at[0], y1 + (y0 - y1) * at[1], r.hz), r.cams[0][:5]))
-    return max(0, min(240, int(round(sky_xy[0] - a[0])))), max(0, min(150, int(round(sky_xy[1] - a[1]))))
+    pts = [screen(project(q, r.cams[0][:5])) for q in ((x0, y0, r.hz), (x0, y1, r.hz), (x1, y1, r.hz), (x1, y0, r.hz))]
+    sx0, sx1 = max(0, min(p[0] for p in pts)), min(240, max(p[0] for p in pts))
+    sy0, sy1 = max(0, min(p[1] for p in pts)), min(160, max(p[1] for p in pts))
+    a = (sx0 + (sx1 - sx0) * at[0], sy0 + (sy1 - sy0) * at[1])
+    return max(0, min(240, int(round(sky_xy[0] - a[0])))), max(0, min(SKY.H - 1, int(round(sky_xy[1] - a[1]))))
 
 
 def front(r, apron, lamp, label='HUB', to=HUB):
     """The room's front edge: the kerbs (the pilot keeps to the lane), a dark apron under the 2D's bottom line, and the way
-    out: the notch between the kerbs, lamps along its sides and across its end (nothing lies where the pilot's feet can
-    be), the trigger in it, and where one arrives from `to` (well clear of it)."""
+    out: the notch between the kerbs, a lit mat in it (nothing lies where the pilot's feet can be), the trigger, and where
+    one arrives from `to` (well clear of it)."""
     m = r.mesh
     m.block(-r.hx - 200, OUT - 600, -NOTCH - BODY, ZF - BODY)
     m.block(NOTCH + BODY, OUT - 600, r.hx + 200, ZF - BODY)
-    a, b = NOTCH + 70, NOTCH + 106
-    m.floor_mark(-r.hx, -b, -760, ZF - 60, apron)
-    m.floor_mark(b, r.hx, -760, ZF - 60, apron)
-    m.floor_mark(-b, -a, -760, ZF - 60, lamp, G)
-    m.floor_mark(a, b, -760, ZF - 60, lamp, G)
-    m.floor_mark(-a, a, -760, OUT - 70, lamp, G)
+    a = NOTCH + 60
+    m.floor_mark(-r.hx, r.hx, -760, ZF - 60, apron)
+    m.floor_mark(-a, a, -760, OUT - 70, lamp, G, O_TOP)
     r.use(U_DOOR, to, 0, OUT - 100, 100, label=label, ly=40, sx=0, sz=-300)
 
 
@@ -474,12 +498,17 @@ def furniture(r):
 D = 170                              # how deep the furniture on the line is: all of it the same (Mesh.group says why)
 
 
-def console(m, x0, x1, body, top, screen, z0=FL, h1=330, h2=470, d1=110, d=D, strip=None):
-    """A desk console: an upright front (a lit strip across it), a sloping lit screen, a narrow top."""
+def console(m, x0, x1, body, top, screen, z0=FL, h1=330, h2=470, d1=110, d=D, strip=None, flat=False):
+    """A desk console: an upright front (a lit strip across it if asked), a lit screen sloping up to the back (flat: up to
+    d1, then a narrow top: one face more)."""
     if strip is not None:
         m.wall_mark(x0 + 24, x1 - 24, 150, 172, z0 - 4, strip, G)
-    prof = [(z0, 0), (z0, h1), (z0 + d1, h2), (z0 + d, h2), (z0 + d, 0)]
-    m.xprism(prof, x0, x1, [body, (screen, G), top, None, None], body, body)
+    if flat:
+        prof = [(z0, 0), (z0, h1), (z0 + d1, h2), (z0 + d, h2), (z0 + d, 0)]
+        m.xprism(prof, x0, x1, [body, (screen, G), top, None, None], body, body)
+    else:
+        prof = [(z0, 0), (z0, h1), (z0 + d, h2), (z0 + d, 0)]
+        m.xprism(prof, x0, x1, [body, (screen, G), None, None], body, body)
 
 
 def tube(m, p, q, w, slot, cap=None):
@@ -610,45 +639,40 @@ def hub():
 
 
 def ops():
-    """Ops, the command room: navy over steel panelling, the wall map with its red pins, the lit briefing table, the tea
-    urn, the commander's chair, a window on the far light."""
+    """Ops, the command room: navy over steel panelling, the wall map with its red pins over a clear stretch of floor,
+    the lit briefing table, the tea urn, the commander's chair, a tall window on the far light."""
     c = Slots('ops', wall=(0, 38, 118), panel=(170, 170, 180), floor=(74, 82, 106), dark=(41, 41, 49), lamp=LAMP,
               glass=(189, 197, 246), screen=(74, 115, 222), paper=(255, 246, 205), land=(205, 172, 115), red=(230, 0, 0),
               brass=(205, 172, 57), frame=(120, 120, 130), chair=(139, 32, 32), rail=(131, 156, 230), body=(49, 57, 90))
     hx, hz = 1300, 600
     r = stage('OPS', 'OPS', hx, hz)
     r.scheme = c.name
-    r.ceil_c, r.floor_c = (c.wall, 0), (c.floor, 3)
-    r.window(430, 430, 1010, 900)
-    r.sky = aim(r, GATE, (0.3, 0.45))
+    r.floor_c = (c.floor, 3)
+    r.window(450, 340 + RAIL, 1010, H)
+    r.sky = aim(r, GATE, (0.3, 0.55))
     shell(r, c.wall, c.panel, c.dark, rail=(c.rail, G))
-    window_frame(r, c.frame, mullions=(720,))
+    window_frame(r, c.frame, t=28, mullions=(730,), top=False, sill=False)
     front(r, c.dark, c.lamp)
     furniture(r)
     m = r.mesh
-    # the wall map: paper, the land, a pin for every core
-    m.on_wall(-340, 300, 430, 880, c.paper, G)
-    m.on_wall(-364, 324, 406, 430, c.frame)
-    m.on_wall(-364, 324, 880, 904, c.frame)
-    m.on_wall(-364, -340, 430, 880, c.frame)
-    m.on_wall(300, 324, 430, 880, c.frame)
-    for (x, y, w, h) in ((-300, 640, 210, 190), (-250, 470, 120, 110), (-40, 520, 170, 250), (160, 610, 110, 220), (150, 460, 120, 90)):
-        m.on_wall(x, x + w, y, y + h, c.land, G, 2)
-    for (x, y) in ((-250, 740), (-150, 680), (-210, 520), (20, 700), (60, 580), (200, 760), (220, 500)):
-        m.on_wall(x, x + 30, y, y + 30, c.red, G, 3)
-    # the furniture line, west to east
-    console(m, -1160, -920, c.body, c.panel, c.screen, strip=c.rail)
+    # the wall map: its frame, the paper, the land, a pin for every core taken
+    m.on_wall(-364, 324, 406, 904, c.frame)
+    m.on_wall(-340, 300, 430, 880, c.paper, G, 2)
+    for (x, y, w, h) in ((-300, 600, 230, 230), (-30, 470, 180, 310), (180, 560, 100, 250)):
+        m.on_wall(x, x + w, y, y + h, c.land, G, 3)
+    for (x, y) in ((-200, 700), (30, 660), (90, 520), (220, 740)):
+        m.on_wall(x, x + 30, y, y + 30, c.red, G, 4)
+    # the furniture line, west to east: the contracts console, the tea table and its urn, (the map's clear floor),
+    # the lit briefing table with its alarm light and brass plate, the commander's chair, the travel console
+    console(m, -1160, -920, c.body, c.panel, c.screen)
     m.box(-850, -670, 0, 280, FL, FL + D, top=c.panel, front=c.body, side=c.body)
-    m.yprism(ngon(-770, FL + 75, 46), 280, 400, c.brass, None, c.brass)
-    m.yprism(ngon(-770, FL + 75, 46), 400, 430, c.brass, None, c.dark, taper=0.5)
-    m.box(-715, -690, 280, 310, FL + 30, FL + 55, top=c.paper, front=c.paper, side=c.paper)
-    m.box(-150, 250, 0, 210, FL, FL + D, top=c.panel, front=c.body, side=c.body)
+    m.yprism(ngon(-760, FL + 75, 60, 4), 280, 450, c.brass, None, c.dark, taper=0.62)
     m.box(330, 650, 0, 270, FL, FL + D, top=(c.glass, G), front=c.dark, side=c.dark)
-    m.box(400, 440, 270, 300, FL + 60, FL + 100, top=(c.red, G), front=(c.red, G), side=c.red)
-    m.box(520, 590, 270, 286, FL + 90, FL + 160, top=c.brass, front=c.brass, side=c.brass)
+    m.box(400, 440, 270, 300, FL + 60, FL + 100, top=(c.red, G), front=(c.red, G))
+    m.floor_mark(520, 600, FL + 80, FL + 150, c.brass, 0, O_MARK, y=271)
     m.box(730, 870, 0, 170, FL + 10, FL + D - 30, top=c.chair, front=c.chair, side=c.chair)
     m.box(730, 870, 170, 480, FL + D - 30, FL + D, top=c.chair, front=c.chair, side=c.chair)
-    console(m, 930, 1170, c.body, c.panel, c.screen, strip=c.rail)
+    console(m, 930, 1170, c.body, c.panel, c.screen)
     r.person(W.ROOK, -420, ZC, cond=W.NOT(W.FF))
     r.term(T_CONTRACT, -1040, UZ, 'CONTRACTS', r=124, ly=600)
     r.term(T_TRAVEL, 1050, UZ, 'TRAVEL', r=124, ly=600)
@@ -668,38 +692,33 @@ def workshop():
     hx, hz = 1500, 940
     r = stage('WORKSHOP', 'WORKSHOP', hx, hz)
     r.scheme = c.name
-    r.ceil_c, r.floor_c = (c.wall, 0), (c.floor, 3)
-    r.window(-1060, 600, -260, 940)
-    r.sky = aim(r, (120, 172), (0.5, 0.55))
+    r.floor_c = (c.floor, 3)
+    r.window(-1060, 340 + RAIL, -300, H)
+    r.sky = aim(r, (112, 150), (0.5, 0.62))
     shell(r, c.wall, c.panel, c.dark, rail=c.orange)
-    window_frame(r, c.frame, mullions=(-660,))
+    window_frame(r, c.frame, t=28, mullions=(-680,), top=False, sill=False)
     front(r, c.dark, c.lamp)
     furniture(r)
     m = r.mesh
-    console(m, -1350, -1130, c.dark, c.steel, c.amber, strip=c.orange)
-    # Pip's bench, the board over it (an outline for every tool: three are empty), her red tool chest
-    for (x, y, w, h, col) in ((-1070, 520, 30, 110, c.paper), (-1020, 560, 70, 40, c.red), (-930, 520, 30, 110, c.paper),
-                              (-880, 540, 30, 90, c.steel), (-1060, 330, 90, 40, c.paper), (-940, 320, 80, 60, c.orange)):
+    console(m, -1350, -1130, c.dark, c.steel, c.amber)
+    # Pip's bench and the board over it: an outline painted under every tool, and three of them empty
+    for (x, y, w, h, col) in ((-1060, 480, 40, 130, c.paper), (-995, 530, 100, 50, c.red), (-875, 480, 30, 120, c.paper)):
         m.wall_mark(x, x + w, y, y + h, FL + D - 24, col, G if col == c.paper else 0)
     m.box(-1090, -830, 0, 260, FL, FL + D - 20, top=c.steel, front=c.frame, side=c.frame)
     m.box(-1090, -830, 260, 660, FL + D - 20, FL + D, top=c.board, front=c.board, side=c.board)
-    for y in (75, 150):
-        m.wall_mark(-780, -670, y, y + 10, FL - 4, c.black)
-    m.box(-790, -660, 0, 230, FL, FL + D, top=c.steel, front=c.red, side=c.red)
-    # the pillar with the pit pass
-    m.wall_mark(-140, 0, 370, 560, FL - 4, c.frame)
-    m.wall_mark(-125, -15, 385, 545, FL - 8, c.paper, G, O_TOP)
-    m.wall_mark(-110, -60, 450, 530, FL - 12, c.orange, 0, O_TOP - 1)
+    # the pillar with the pit pass on it (the photo of a much smaller Pip)
+    m.wall_mark(-130, -10, 380, 550, FL - 4, c.paper, G)
+    m.wall_mark(-110, -55, 450, 530, FL - 8, c.orange, 0, O_TOP)
     m.box(-170, 30, 0, 640, FL, FL + D, front=c.steel, side=c.steel)
-    # drums by the paint console, the console
-    m.yprism(ngon(1040, FL + 85, 60), 0, 220, c.orange, None, c.dark)
-    console(m, 1140, 1360, c.dark, c.steel, c.blue, strip=c.orange)
-    # the service stand behind the line, its hazard stripes, the ship
-    for i in range(9):
-        x = 70 + 100 * i
-        m.poly([(x, 0, -4), (x + 30, 60, -4), (x + 80, 60, -4), (x + 50, 0, -4)], c.black, FRONT, 0, O_MARK)
+    # the paint drums by the paint console, the console
+    m.yprism(ngon(1040, FL + 85, 62), 0, 220, c.orange, None, c.dark)
+    console(m, 1140, 1360, c.dark, c.steel, c.blue)
+    # the service stand behind the line, its hazard stripes, the ship turned three quarters to the room
+    for i in range(5):
+        x = 90 + 180 * i
+        m.poly([(x, 0, -4), (x + 50, 60, -4), (x + 130, 60, -4), (x + 80, 0, -4)], c.black, FRONT, 0, O_MARK)
     m.box(60, 960, 0, 60, 0, hz - 40, top=c.board, front=c.yellow, side=c.yellow)
-    r.ship = (480, 60 + 85 * 320 // 256, 440, 32768 - 5000, 320)
+    r.ship = (520, 60 + 85 * 320 // 256, 390, 40768, 320)
     r.person(W.PIP, -500, ZC)
     r.person(W.DUSTY, 800, ZC, cond=W.CUR(6))
     r.term(T_SHOP, -1240, UZ, 'UPGRADES', r=120, ly=600)
