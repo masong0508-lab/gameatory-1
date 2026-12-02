@@ -403,6 +403,20 @@ class Blob(unittest.TestCase):
         self.assertEqual(P.unreached(self.h), ([], []))
 
     # ---- the people, their faces, their files ----
+    def test_the_pieces_pass_their_own_gates(self):
+        """stgeo.check (in test_rooms), and the figures' and the portraits' own checks: what the packer takes is what
+        their owners promise (the groundwork's stand-ins have no check of their own: then only the packer's)."""
+        import stfaces
+        import stpeople
+        for module in (stfaces, stpeople):
+            if hasattr(module, 'check'):
+                module.check()
+        ports = stfaces.portraits()
+        for who in range(W.ROOK, W.VEX + 1):              # (what the packer reads of them, whoever drew them)
+            p = ports[who]
+            for rows in list(p.get('talk') or []) + [p['file']]:
+                self.assertTrue(all(len(px) == 3 and all(0 <= int(v) <= 255 for v in px) for r in rows for px in r), W.NAMES[who])
+
     def test_figures(self):
         h = self.h
         self.assertEqual(h['nfig'], W.FOX + 1)
