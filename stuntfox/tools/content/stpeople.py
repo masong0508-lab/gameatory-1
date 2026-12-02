@@ -2,13 +2,20 @@
 model format the renderer reads. station.py packs them into st_blob; stationdraw.c draws them (nothing of the city's
 pedestrian models is used in the station).
 
-figures() -> {who: {'scale': int, 'palette': {slot: (rgb at level 0, 1, 2, 3)}, 'poses': [[part, ...], ...]}}
+figures() -> {who: {'scale': int, 'palette': {slot: (rgb at level 0, 1, 2, 3)}, 'poses': [[part, ...], ...],
+                    'room': [[part, ...], ...]}}
     who       a crew number (stwords.ROOK .. SABLE) or stwords.FOX
     scale     256 = the size of the city's people (the station then draws everybody 1.5 times that); a small crew member less
     palette   the figure's own colour slots at the renderer's four light levels, 8 bits a channel (the build takes the
               nearest colour the screen has: stpal.py). Slots 0, 11 and 13 are never used here: they are the three that
               model_draw can swap for a paint job
-    poses     crew: one stance. The pilot: three (standing, and the two halves of his stride)
+    poses     crew: one stance. The pilot: three (standing, and the two halves of his stride). Drawn whole in the
+              conversation shot, where the picture stands still and is kept
+    room      the same poses, lighter, for the room cameras (the figure 30 to 64 pixels tall, the picture drawn anew while
+              the pilot walks): the same person in the same stance, colours and silhouette, and the marks that read at that
+              size; what is under about 4 pixels there, and what those cameras never see, left out. At most ROOM_FACES
+              faces and ROOM_POINTS points a pose. The game changes from one to the other only where its camera does
+              (into the conversation shot and out of it), never while the picture is watched
     part      (vertices, faces): at most 56 vertices (x, y, z) in whole units; a face is (n, slot, flags, [indices], normal)
               with 3..6 corners, convex, and a unit normal that points out of the figure. At most 3 parts and 70 faces a pose
 The frame: feet on y = 0, +x the figure's own right hand, the face looks along +z; a person of the city is 236 high with
@@ -40,6 +47,7 @@ import stgeo as G                      # noqa: E402  (the flags, the lens and th
 
 MF_TWO, MF_GLOW, MF_BACK = G.MF_TWO, G.MF_GLOW, G.MF_BACK
 MAX_V, MAX_PARTS, MAX_FACES = 56, 3, 70
+ROOM_FACES, ROOM_POINTS = 40, 90       # a pose of a room version (each face costs the renderer about 3 ticks of 61 us drawn)
 
 # layers: a pose's faces are written out in this order, and in a bucket of equal depth the earlier face is drawn over the later
 (L_TOP, L_PROP, L_HAND, L_ARM, L_SNOUT, L_MARK, L_EAR, L_CROWN, L_HEAD, L_NECK, L_BADGE, L_TAIL, L_BODY, L_HIP, L_LEG, L_SHOE,
@@ -180,6 +188,34 @@ class Fig:
         c, h = ((x0 + x1) / 2.0, (z0 + z1) / 2.0), ((x1 - x0) / 2.0, (z1 - z0) / 2.0)
         return self.prism(tag, 'y', ((c[0], y0, c[1]), h), ((c[0], y1, c[1]), h), slot, layer, skip, paint, flag, lay)
 
+    def hull(self, tag, ra, rb, slot, layer, skip=(), paint=None, flag=None, lay=None, cap=()):
+        """A solid between two rings of corners (as many in each, in the same turn round it; ring b may be one point: a
+        cone): a face for each side, side i running from corner i to corner i + 1, and an end where cap names it ('a',
+        'b'). skip leaves sides out, paint {side or end: slot}, flag {side or end: flags} and lay {side or end: layer}
+        change one; normals point out of the solid. -> {side or end: (a point of it, its normal)} for mark()."""
+        n = len(ra)
+        rb = list(rb) if len(rb) == n else [tuple(rb[0])] * n
+        allp = [tuple(p) for p in ra] + [tuple(p) for p in rb]
+        c = [sum(p[k] for p in allp) / float(len(allp)) for k in range(3)]
+        todo = [(i, [ra[i], ra[(i + 1) % n], rb[(i + 1) % n], rb[i]]) for i in range(n)]
+        todo += [(e, list(r)) for e, r in (('a', ra), ('b', rb)) if e in cap]
+        planes = {}
+        for name, pts in todo:
+            pts = [tuple(float(v) for v in p) for i, p in enumerate(pts) if tuple(p) != tuple(pts[i - 1])]
+            if len(pts) < 3:
+                continue
+            fc = [sum(p[k] for p in pts) / float(len(pts)) for k in range(3)]
+            out = tuple(fc[k] - c[k] for k in range(3))
+            nrm = _newell(pts)
+            if _dot(nrm, out) < 0:
+                nrm = (-nrm[0], -nrm[1], -nrm[2])
+            planes[name] = (pts[0], nrm)
+            if name in skip:
+                continue
+            self.poly('%s %s' % (tag, name), pts, (paint or {}).get(name, slot), (lay or {}).get(name, layer), (flag or {}).get(name, 0),
+                      out=out)
+        return planes
+
     def mark(self, tag, plane, shape, slot, layer=L_MARK, flags=0, lift=1.0):
         """A patch lying on a face (lift units off it): plane is what prism() gave for the face; shape is (a0, a1, b0, b1) or
         a list of (a, b), in the two axes other than the one the face looks along, in x, y, z order."""
@@ -266,8 +302,41 @@ def eyes(f, plane, x, y0, y1, w, slot=INK, flags=MF_GLOW, lift=1.0):
         f.mark('eye', plane, (sx * x - w / 2.0, sx * x + w / 2.0, y0, y1), slot, L_MARK, flags, lift)
 
 
+# ---- the room versions' shapes: fewer faces, closed from every side the room cameras see ----
+def tri(x, y, z, hw, hd, back=False):
+    """Three corners across an upright limb at height y: two in front and one behind (back: two behind, one in front)."""
+    if back:
+        return [(x + hw, y, z - hd), (x - hw, y, z - hd), (x, y, z + hd)]
+    return [(x - hw, y, z + hd), (x + hw, y, z + hd), (x, y, z - hd)]
+
+
+def roof(x, y, z, hw, hh):
+    """Three corners across something that runs along z (a tail, a snout): two below and one on top. Side 0 is its left
+    slope, 1 its right one, 2 the underside, which no room camera sees (they all look down)."""
+    return [(x - hw, y - hh, z), (x, y + hh, z), (x + hw, y - hh, z)]
+
+
+def leg3(f, sx, xc, hip, slot, shoe=None, hw=10, hd=11, ankle=14, toe=6, foot=(0, 0), top=(0, 0)):
+    """leg() for the room cameras: three sides, so it is closed from every side with no inner face when the legs part;
+    the shoe the same below the ankle, or (shoe None) the leg down to the floor."""
+    x = sx * xc
+    up = tri(x + top[0], hip, top[1], hw, hd)
+    if shoe is None:
+        f.hull('leg', tri(x + foot[0], 0, foot[1], hw - 1, hd - 1), up, slot, L_LEG)
+        return
+    ank = tri(x + foot[0], ankle, foot[1], hw - 1, hd - 1)
+    f.hull('leg', ank, up, slot, L_LEG)
+    f.hull('shoe', tri(x + foot[0], 0, foot[1] + toe / 2.0, hw, hd - 1 + toe / 2.0), ank, shoe, L_SHOE)
+
+
+def ear3(f, x, y, z, hw, hd, tip, front, back, layer=L_EAR):
+    """A pointed ear of three faces: a base of three corners (two behind, one in front) on the head and a tip; the face
+    behind in `back`'s colour, the two in front in `front`'s."""
+    f.hull('ear', tri(x, y, z, hw, hd, back=True), [tip], front, layer, paint={0: back})
+
+
 # ---- the crew ----
-def rook():
+def rook(room=False):
     """ROOK, commander: a badger of about 55, the biggest aboard. White face, two black stripes over the eyes to small
     white-rimmed ears, grey at the back; a dark navy command coat with brass buttons and shoulder tabs, grey trousers,
     black boots. He stands square, a tin mug of tea held at his chest, the other arm behind his back."""
@@ -311,7 +380,7 @@ def rook():
     return f, pal
 
 
-def pip():
+def pip(room=False):
     """PIP, mechanic: a field mouse of 17, small and quick. Sandy brown, cream muzzle, big round ears pink inside, welding
     goggles pushed up on the forehead, an oil smudge on one cheek; orange overalls over a white tee, a tool belt too big for
     him. A big spanner over one shoulder, the other hand on the hip."""
@@ -359,7 +428,7 @@ def pip():
     return f, pal
 
 
-def nova():
+def nova(room=False):
     """NOVA, navigator: a barn owl of about 45, slim and upright. A heart-shaped white face with a golden-brown rim, large
     dark eyes behind thin brass glasses, a small beak, a round tawny head flecked with grey; a long deep-blue coat with a
     star pin, a cream scarf; her wings are her sleeves. A rolled chart under the left arm, the right hand at her glasses."""
@@ -403,7 +472,7 @@ def nova():
     return f, pal
 
 
-def dusty():
+def dusty(room=False):
     """DUSTY, driver: a coyote of about 35, lanky and tall. Sandy tan, cream muzzle and throat, big pointed ears (one
     notched), a sticking plaster across the muzzle, goggles on the forehead; a worn brown leather racing jacket with a
     yellow number 7 on the back, a red bandana, faded blue jeans, a bushy tail with a dark tip. A slouch: hands in the
@@ -446,7 +515,7 @@ def dusty():
     return f, pal
 
 
-def quill():
+def quill(room=False):
     """QUILL, archivist: a hedgehog of about 65, short and round. A cream face with a pointed snout and half-moon spectacles
     low on it, in a mantle of brown-grey spines that stands up in a spiky crest and runs down his back; a dark green
     waistcoat over a cream shirt, a burgundy bow tie, a watch chain. The station's ledger, a thick brown book, clasped to
@@ -496,7 +565,7 @@ def quill():
     return f, pal
 
 
-def juno():
+def juno(room=False):
     """JUNO, comms: a hare of about 35; with her ears the tallest silhouette aboard. Warm grey-brown, cream cheeks and
     muzzle, very long ears with dark tips (one bent at the tip), a headset; a mustard jumper with rolled sleeves, grey
     slacks. One hand raised to the headset's earpiece, the other relaxed."""
@@ -534,7 +603,7 @@ def juno():
     return f, pal
 
 
-def kestrel():
+def kestrel(room=False):
     """KESTREL, pilot: a kestrel of about 28, slim, compact and very upright. A slate crown and nape, a cream face with the
     falcon's dark stripe under each eye, a hooked beak yellow at the base; a black flight suit with rust-orange shoulder
     panels and a high collar, and on the chest a darker square where a patch was taken off; a long grey tail with a dark
@@ -582,7 +651,7 @@ def kestrel():
     return f, pal
 
 
-def sable():
+def sable(room=False):
     """SABLE, ground liaison: a sable of about 30, sleek, of medium height. Dark chocolate fur, a pale golden throat,
     rounded ears with pale rims; a belted cream trench coat, a burgundy silk scarf, dark trousers, a brown satchel strap
     across the chest, a long thick dark tail. One hand on the hip, the other holding a folder."""
@@ -627,10 +696,14 @@ def sable():
 
 
 # ---- the pilot ----
-def fox(pose=0):
+def fox(pose=0, room=False):
     """FOX, the pilot: a red fox of about 25, athletic. Orange stunt jacket with a white stripe and a dark collar, blue
     jeans, dark boots, driving gloves; pointed ears with black backs, a white muzzle, cheeks and chest, a bushy white-tipped
-    tail. Pose 0 stands, 1 and 2 are the two halves of his stride."""
+    tail. Pose 0 stands, 1 and 2 are the two halves of his stride.
+    room: the room cameras' Fox (38 faces): the jacket, its stripe front and back, the white face and muzzle, the ears with
+    their black backs and the white-tipped tail as they are; the legs, ears, tail and snout of three-sided pieces, the
+    shoulders one top over jacket and arms; no collar (the head sits on the jacket), gloves (the sleeves run to the hands),
+    boots (the jeans run to the floor, onto the dark patch under him), eyes, nose or chest (each a pixel or two there)."""
     FUR, WHITE, JACKET, JEANS, BOOT, EARB = 3, 4, 5, 6, 7, 8
     pal = dict(BASE)
     pal.update({FUR: tone((180, 74, 0), (213, 100, 8), (230, 115, 24), (246, 131, 32)),
@@ -641,8 +714,35 @@ def fox(pose=0):
     s = (0, 30, -30)[pose]             # the right foot's swing forward
     a = (0, 24, -24)[pose]             # the left hand's
     lean = 3 if pose else 0
+    hz0 = 2 + (4 if pose else 0)       # (striding, the head leads)
+    tx = (-8, -2, -14)[pose]
     f = Fig()
     shadow(f, 40, 38 if pose else 26)
+    if room:
+        for sx in (-1, 1):
+            leg3(f, sx, 15, 96, JEANS, hw=11, hd=12, foot=(0, s * sx))
+        body = f.prism('jacket', 'y', ((0, 96, 0), (25, 15)), ((0, 172, lean), (32, 15)), JACKET, L_BODY, ('y-', 'y+'),
+                       flag={'z+': MF_BACK, 'z-': MF_BACK})
+        # one top over the jacket and both shoulders (the arms are as deep as the jacket up there: no top of their own)
+        f.poly('shoulders', [(-46, 172, lean - 15), (46, 172, lean - 15), (46, 172, lean + 15), (-46, 172, lean + 15)], JACKET, L_BODY,
+               out=(0, 1, 0))
+        for side in ('z+', 'z-'):
+            f.mark('stripe', body[side], (-28.5, 28.5, 138, 150), WHITE, L_BADGE)
+        for sx in (-1, 1):
+            hz = -a * sx
+            f.prism('arm', 'y', ((sx * 41, 96, hz * 1.25 + 4), (6, 7)), ((sx * 39, 172, lean), (7, 15)), JACKET, L_ARM,
+                    ('y-', 'y+', 'x-' if sx > 0 else 'x+'))
+        head = f.prism('head', 'y', ((0, 172, hz0), (28, 22)), ((0, 228, hz0), (23, 21)), FUR, L_HEAD, ('y-',), flag={'z+': MF_BACK})
+        if os.environ.get('LODV', '') in ('B', 'D'):
+            eyes(f, head['z+'], 12, 207, 217, 10)
+        lo = 180.5 if os.environ.get('LODV', '') in ('C', 'D') else 172.5
+        f.mark('cheeks', head['z+'], [(-28, lo), (28, lo), (26, 200), (12, 206), (-12, 206), (-26, 200)], WHITE, L_MARK, MF_GLOW)
+        f.hull('muzzle', roof(0, 191, hz0 + 22, 11, 8), roof(0, 192, hz0 + 45, 5, 4), WHITE, L_SNOUT, skip=(2,), cap=('b',), paint={'b': INK})
+        for sx in (-1, 1):
+            ear3(f, sx * 14, 228, hz0 - 3, 10, 5, (sx * 18, 266, hz0 - 4), FUR, EARB)
+        f.hull('tail tip', roof(tx, 84, -54, 14, 13), [(tx * 1.5, 72, -82)], WHITE, L_TAIL, skip=(2,))
+        f.hull('tail', roof(0, 106, -16, 8, 9), roof(tx, 84, -54, 14, 13), FUR, L_TAIL, skip=(2,))
+        return f, pal
     for sx in (-1, 1):
         leg(f, sx, 15, 96, JEANS, BOOT, hw=11, hd=12, foot=(0, s * sx), inner=bool(pose))
     body = f.prism('jacket', 'y', ((0, 96, 0), (25, 15)), ((0, 172, lean), (32, 15)), JACKET, L_BODY, ('y-',), flag={'z+': MF_BACK, 'z-': MF_BACK})
@@ -656,14 +756,12 @@ def fox(pose=0):
         wrist = ((sx * 41, 112, hz + 2), (6, 7))
         f.prism('arm', 'y', wrist, ((sx * 39, 171, lean), (7, 8)), JACKET, L_ARM, ('y-', inner))
         f.prism('glove', 'y', ((sx * 41, 96, hz * 1.25 + 4), (6, 7)), wrist, BOOT, L_HAND, ('y+', 'y-', inner))
-    hz0 = 2 + (4 if pose else 0)       # (striding, the head leads)
     head = f.prism('head', 'y', ((0, 180, hz0), (28, 22)), ((0, 228, hz0), (23, 21)), FUR, L_HEAD, ('y-',), flag={'z+': MF_BACK})
     eyes(f, head['z+'], 12, 207, 217, 10)
     f.mark('cheeks', head['z+'], [(-28, 180.5), (28, 180.5), (26, 200), (12, 206), (-12, 206), (-26, 200)], WHITE, L_MARK, MF_GLOW)
     f.prism('muzzle', 'z', ((0, 191, hz0 + 23), (11, 8)), ((0, 192, hz0 + 45), (6, 5)), WHITE, L_SNOUT, ('z-', 'y-'), paint={'z+': INK})
     for sx in (-1, 1):
         f.prism('ear', 'y', ((sx * 14, 228, hz0 - 3), (10, 5)), ((sx * 18, 266, hz0 - 4), (2, 2)), FUR, L_EAR, ('y-', 'y+'), paint={'z-': EARB})
-    tx = (-8, -2, -14)[pose]
     f.prism('tail tip', 'z', ((tx * 1.5, 70, -80), (5, 5)), ((tx, 84, -54), (14, 14)), WHITE, L_TAIL, ('z+', 'y-'))
     f.prism('tail', 'z', ((tx, 84, -54), (14, 14)), ((0, 106, -16), (8, 9)), FUR, L_TAIL, ('z+', 'z-', 'y-'))
     return f, pal
@@ -671,15 +769,20 @@ def fox(pose=0):
 
 SCALE = {W.ROOK: 276, W.PIP: 205, W.NOVA: 252, W.DUSTY: 266, W.QUILL: 220, W.JUNO: 262, W.KESTREL: 250, W.SABLE: 248, W.FOX: 256}
 CREW = {W.ROOK: rook, W.PIP: pip, W.NOVA: nova, W.DUSTY: dusty, W.QUILL: quill, W.JUNO: juno, W.KESTREL: kestrel, W.SABLE: sable}
-_made, TAGS = {}, {}                   # (TAGS[who][pose]: each face's name, in the order of the parts' faces: for the pictures and the sort check)
+_made, TAGS, ROOM_TAGS = {}, {}, {}     # (TAGS[who][pose]: each face's name, in the order of the parts' faces: for the pictures and
+                                       # the sort check; ROOM_TAGS the same for the room versions)
 
 
 def figures():
     if not _made:
         for who in range(W.ROOK, W.FOX + 1):
-            built = [fox(p) for p in range(3)] if who == W.FOX else [CREW[who]()]
-            TAGS[who] = [[] for _ in built]
-            _made[who] = {'scale': SCALE[who], 'palette': built[0][1], 'poses': [b[0].parts(TAGS[who][i]) for i, b in enumerate(built)]}
+            def make(room):
+                return [fox(p, room) for p in range(3)] if who == W.FOX else [CREW[who](room)]
+            full, light = make(False), make(True)
+            assert all(b[1] == full[0][1] for b in full + light), '%s: one palette for every pose' % W.NAMES[who]
+            TAGS[who], ROOM_TAGS[who] = [[] for _ in full], [[] for _ in light]
+            _made[who] = {'scale': SCALE[who], 'palette': full[0][1], 'poses': [b[0].parts(TAGS[who][i]) for i, b in enumerate(full)],
+                          'room': [b[0].parts(ROOM_TAGS[who][i]) for i, b in enumerate(light)]}
     return _made
 
 
@@ -694,12 +797,22 @@ def check(figs=None):
         for slot, cols in fg['palette'].items():
             assert 0 < slot < 16 and slot not in (11, 13), '%s: slot %d' % (name, slot)
             assert len(cols) == 4 and all(len(c) == 3 and all(0 <= v <= 255 for v in c) for c in cols), name
-        for pose in fg['poses']:
-            assert 1 <= len(pose) <= MAX_PARTS, '%s: %d parts' % (name, len(pose))
+        assert len(fg['room']) == len(fg['poses']), '%s: a room version of every pose' % name
+        for key, k, pose in [('poses', k, p) for k, p in enumerate(fg['poses'])] + [('room', k, p) for k, p in enumerate(fg['room'])]:
+            where = '%s %s %d' % (name, key, k)
+            assert 1 <= len(pose) <= MAX_PARTS, '%s: %d parts' % (where, len(pose))
             nf = sum(len(fs) for vs, fs in pose)
-            assert nf <= MAX_FACES, '%s: %d faces' % (name, nf)
+            assert nf <= (ROOM_FACES if key == 'room' else MAX_FACES), '%s: %d faces' % (where, nf)
+            assert key != 'room' or sum(len(vs) for vs, fs in pose) <= ROOM_POINTS, '%s: %d points' % (where, sum(len(vs) for vs, fs in pose))
             ys = [p[1] for vs, fs in pose for p in vs]
-            assert min(ys) == 0 and max(ys) < 320, '%s: y %d..%d' % (name, min(ys), max(ys))
+            assert min(ys) == 0 and max(ys) < 320, '%s: y %d..%d' % (where, min(ys), max(ys))
+            if key == 'room':                  # (the same height and breadth as the whole figure: only the detail goes)
+                whole = [p for vs, fs in fg['poses'][k] for p in vs]
+                for i in range(3):
+                    lo, hi = min(p[i] for p in whole), max(p[i] for p in whole)
+                    got = [p[i] for vs, fs in pose for p in vs]
+                    assert lo - 4 <= min(got) and max(got) <= hi + 4 and (i == 2 or (min(got) <= lo + 12 and max(got) >= hi - 12)), \
+                        '%s: %s %d..%d, the whole figure %d..%d' % (where, 'xyz'[i], min(got), max(got), lo, hi)
             for vs, fs in pose:
                 assert len(vs) <= MAX_V and len(set(vs)) == len(vs), name
                 assert all(abs(c) < 400 for p in vs for c in p), name
