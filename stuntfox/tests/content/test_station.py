@@ -197,11 +197,24 @@ class Blob(unittest.TestCase):
     def check_parts(self, parts, where):
         for k, p in enumerate(parts):
             self.assertTrue(0 < p['nv'] <= G.MAX_V and p['nf'] > 0, '%s part %d' % (where, k))
+            self.assertEqual(len(set(tuple(v) for v in p['v'])), p['nv'], '%s part %d: a point twice' % (where, k))
+            self.assertEqual({i for f in p['f'] for i in f[3:3 + f[0]]}, set(range(p['nv'])), '%s part %d: a point no face has' % (where, k))
             for f, n in zip(p['f'], p['n']):
                 self.assertTrue(3 <= f[0] <= 6 and f[1] < 16, '%s part %d: face %r' % (where, k, f))
                 self.assertTrue(all(i < p['nv'] for i in f[3:3 + f[0]]), '%s part %d: face %r' % (where, k, f))
                 length = sum(c * c for c in n) ** 0.5
                 self.assertTrue(abs(length - 16384) < 400, '%s part %d: a normal of length %d' % (where, k, length))
+
+    def test_points_are_shared(self):
+        """A part's points go in once each (model_draw transforms a point once for all the faces that have it), in the order
+        they came, and a point no face has is left out; the faces keep their order and their corners'."""
+        vs = [(0, 0, 0), (10, 0, 0), (10, 10, 0), (0, 0, 0), (10, 10, 0), (5, 5, 5), (0, 10, 0)]
+        up = (0.0, 0.0, 1.0)
+        fs = [(3, 1, 0, [0, 1, 2], up), (4, 2, 1, [3, 4, 6, 3], up), (3, 1, 0, [6, 4, 0], up)]
+        pts, got = P.share_points(vs, fs)
+        self.assertEqual(pts, [(0, 0, 0), (10, 0, 0), (10, 10, 0), (0, 10, 0)])
+        self.assertEqual(got, [(3, 1, 0, [0, 1, 2], up), (4, 2, 1, [0, 2, 3, 0], up), (3, 1, 0, [3, 2, 0], up)])
+        self.assertEqual(P.share_points(pts, got), (pts, got), 'a part with nothing to share is packed as it was')
 
     def test_everybody_is_somewhere(self):
         """Whatever the story's state: each crew member's places have conditions of which one holds (one place always, or
@@ -426,14 +439,23 @@ class Blob(unittest.TestCase):
             self.assertEqual(f['npose'], 3 if who == W.FOX else 1, name)
             self.assertGreater(f['scale'], 0, name)
             self.assertTrue(f['off_pmap'] and f['off_pmap'] + 256 <= len(self.b), name)
-            for k, pose in enumerate(f['poses']):
-                self.assertTrue(0 < len(pose) <= P.MAX_POSE_PARTS, '%s pose %d' % (name, k))
-                self.assertLessEqual(sum(p['nf'] for p in pose), P.MAX_POSE_FACES, '%s pose %d' % (name, k))
-                self.check_parts(pose, '%s pose %d' % (name, k))
-                for p in pose:
-                    for (x, y, z) in p['v']:
-                        self.assertLessEqual(x * x + y * y + z * z, f['radius'] ** 2, '%s: outside its radius' % name)
-                self.assertGreaterEqual(min(y for p in pose for (x, y, z) in p['v']), -8, '%s pose %d: under the floor' % (name, k))
+            self.assertEqual(len(f['room']), f['npose'], '%s: a room version of each pose' % name)
+            for key, most, pset in (('pose', P.MAX_POSE_FACES, f['poses']), ('room pose', P.ROOM_POSE_FACES, f['room'])):
+                for k, pose in enumerate(pset):
+                    where = '%s %s %d' % (name, key, k)
+                    self.assertTrue(0 < len(pose) <= P.MAX_POSE_PARTS, where)
+                    self.assertLessEqual(sum(p['nf'] for p in pose), most, where)
+                    self.check_parts(pose, where)
+                    for p in pose:
+                        for (x, y, z) in p['v']:
+                            self.assertLessEqual(x * x + y * y + z * z, f['radius'] ** 2, '%s: outside its radius' % where)
+                    self.assertGreaterEqual(min(y for p in pose for (x, y, z) in p['v']), -8, '%s: under the floor' % where)
+            for k in range(f['npose']):                   # (a room version is the same pose made lighter, never the whole one again)
+                whole, light = f['poses'][k], f['room'][k]
+                self.assertLess(sum(p['nf'] for p in light), sum(p['nf'] for p in whole), '%s pose %d' % (name, k))
+                self.assertLess(sum(p['nv'] for p in light), sum(p['nv'] for p in whole), '%s pose %d' % (name, k))
+                tall = [max(y for p in ps for (x, y, z) in p['v']) for ps in (light, whole)]
+                self.assertLessEqual(abs(tall[0] - tall[1]), 4, '%s pose %d: the room version as tall as the whole figure %r' % (name, k, tall))
         self.assertEqual({r for r in range(len(h['figs'])) if h['figs'][r]['npose']}, set(range(W.ROOK, W.FOX + 1)))
         for r in self.rooms.values():                     # (whoever stands in a room has a figure)
             for c in r.crew:

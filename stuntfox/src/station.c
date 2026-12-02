@@ -193,6 +193,15 @@ static int speaker(const StRoom *rm)
     return -1;
 }
 
+/* the camera in use is the conversation shot (cam_goal's): from the press that starts a talk with somebody of this room to the one
+   that ends it, the frames on which the dialogue's panel comes and goes and the camera sets off. People are drawn whole while it
+   is (the picture then stands still and is kept), and in their lighter room versions under the room's own cameras: they change
+   from one to the other only there, never in a picture that is being watched */
+int st_shot(void)
+{
+    return speaker(st_room(stw.room)) >= 0;
+}
+
 /* the conversation shot's x. The camera looks straight along z from SHOT_BACK in front of the speaker, so the two stand apart in
    the picture by how far apart they stand across the room and, when the pilot stands nearer the camera than the speaker (he
    walked up to him from the camera's side) or farther, by parallax: the camera's x moves the nearer one more. Of the camera's
@@ -1459,7 +1468,7 @@ void st_hud(void)
    6 near 7 same 8 sprites hidden 9 the picture's hash 10 dialogue node 11 camera x 12 y 13 z 14 heard 0..31 15 heard 32..63 16 chat
    17 the keep's size of the state 18 cd | dwell << 8 19 sway | idle << 8 20 tab 21 story bytes 22 heard 64..95 23 heard 96..127
    24 the room's crew who are there now (bit i: its i-th record) 25 who is speaking 26 the camera's aim (height | depth << 16)
-   27 pan 28 the walker's yaw 29 the chapter the station hangs over), 34 go to room arg (from the hub; the hub from the hangar), 35 x := arg, 36 z := arg,
+   27 pan 28 the walker's yaw 29 the chapter the station hangs over 30 people drawn whole: the conversation shot), 34 go to room arg (from the hub; the hub from the hangar), 35 x := arg, 36 z := arg,
    37 talk to crew arg, 38 clear what is heard, 39 open terminal arg & 255 (the crew files: at file arg >> 8 & 15, page arg >> 12),
    40 blob numbers (arg 0: nent | nroom << 16, 1 nnode, 2 ntext, 3 look0, 4 nfile, 5 nfig, 6 size), 41 an entry's id and node
    (arg = index), 42 the entry the crew member arg would say now, 43 the cond arg as the campaign holds it, 44 set flag arg,
@@ -1508,6 +1517,7 @@ int st_dbg(int cmd, int arg)
         case 27: return stw.pan;
         case 28: return stw.yaw;
         case 29: return cur_chap();
+        case 30: return st_shot();
         }
         return -1;
     case 34:

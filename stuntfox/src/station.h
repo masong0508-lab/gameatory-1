@@ -22,7 +22,7 @@ enum { C_FOX = 9, C_VEX = 10, C_N };                                  /* after t
 enum { P_STATS = 1 };                                                 /* a file page's flag: the pilot's own record, written by the game */
 
 #define ST_MAGIC 0x314e5453        /* 'STN1' */
-#define ST_VER 2
+#define ST_VER 3
 #define ST_MAX_PARTS 8             /* parts a room (stgeo.py MAX_PARTS) */
 #define ST_FACE_TALK 48            /* a dialogue portrait's side, in pixels */
 #define ST_FACE_FILE 64            /* ... and a file's */
@@ -56,7 +56,15 @@ typedef struct { s16 x, z; u16 yaw; u8 crew, cond; } StCrew;                  /*
 typedef struct { s16 x0, y0, x1, y1; } StWin;                                 /* a hole in the back wall (z = hz): the sky shows */
 typedef struct { u8 speaker, flags; u16 text, next; u8 cond, act; } StNode;   /* flags bits 0..1: the speaker's mood (0 calm, 1 glad, 2 grave) */
 typedef struct { u8 crew, cond, flags, pad; u16 node, id; } StEnt;
-typedef struct { u16 scale; s16 radius; u8 npose, nparts[3]; u32 off_parts, off_pmap; } StFig;   /* a person: scale 256 the city's size; StPart records pose after pose; its own colours */
+typedef struct {                   /* 20 bytes: a person (scale 256 the city's size) in his own colours. Each pose twice: whole for the
+                                      conversation shot (nparts), lighter for the room cameras (nroom); StPart records pose after pose,
+                                      the whole ones first */
+    u16 scale;
+    s16 radius;
+    u8 npose, nparts[3];
+    u8 nroom[3], pad;
+    u32 off_parts, off_pmap;
+} StFig;
 typedef struct { u32 talk[3], file; } StFace;                                 /* portraits (palette indices, a byte a pixel): three moods of 48 x 48, the file's 64 x 64; 0 none */
 typedef struct { u16 title; u8 cond, flags; u16 text, lock; } StPage;         /* a file's page: what it says, or its lock text while cond does not hold */
 typedef struct { u8 who, cond; u16 sealed, name, role, kind, home; StPage page[3]; } StFile;
@@ -64,7 +72,7 @@ typedef struct { u16 w, h; u8 base, ntab; u16 pad; u32 off_row, off_run, off_col
 #ifdef __arm__
 _Static_assert(sizeof(StHead) == 60 && sizeof(StRoom) == 48 && sizeof(StMore) == 16 && sizeof(StPart) == 16 && sizeof(StCam) == 20 &&
                sizeof(StUse) == 16 && sizeof(StCrew) == 8 && sizeof(StWin) == 8 && sizeof(StNode) == 8 && sizeof(StEnt) == 8 &&
-               sizeof(StFig) == 16 && sizeof(StFace) == 16 && sizeof(StPage) == 8 && sizeof(StFile) == 36 && sizeof(StSky) == 20 &&
+               sizeof(StFig) == 20 && sizeof(StFace) == 16 && sizeof(StPage) == 8 && sizeof(StFile) == 36 && sizeof(StSky) == 20 &&
                sizeof(MFace) == 9, "the station blob's records");
 #endif
 
@@ -105,6 +113,8 @@ extern const char *const st_crew_name[9];                /* ROOK PIP NOVA DUSTY 
 u32 st_sig(void);                                       /* a hash of what the walker, the camera and the pages show */
 int st_cond(int cond);                                  /* a condition byte, as the campaign stands */
 int st_heard(int id);                                   /* the story talk with this id has been heard */
+int st_shot(void);                                      /* the camera is the conversation shot's (a crew member of this room speaks):
+                                                           people are drawn whole then, else in their room versions */
 
 /* ---- stationdraw.c ---- */
 void st_draw_room(void);                                /* the room, its windows, its crew and the walker in 3D, over a two-colour clear */

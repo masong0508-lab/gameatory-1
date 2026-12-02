@@ -29,24 +29,28 @@ static void parts_draw(const StPart *pt, int n, const Place *pl)
     }
 }
 
-/* somebody aboard (a crew number, or C_FOX), in one of his poses, in his own colours */
-static void figure(int who, int pose, int x, int z, int yaw)
+/* somebody aboard (a crew number, or C_FOX), in one of his poses, in his own colours: whole, or (room) in the lighter version
+   the room's cameras see */
+static void figure(int who, int pose, int x, int z, int yaw, int room)
 {
     const StHead *h = st_head();
     const StFig *f = (const StFig *)(st_blob + h->off_fig) + who;
     if (who >= h->nfig || !f->npose)
         return;
     const StPart *pt = (const StPart *)(st_blob + f->off_parts);
+    const u8 *np = room ? f->nroom : f->nparts;
     if (pose >= f->npose)
         pose = 0;
-    for (int i = 0; i < pose; i++)
+    for (int i = 0; room && i < f->npose; i++)           /* (the room versions' parts follow all the whole poses') */
         pt += f->nparts[i];
+    for (int i = 0; i < pose; i++)
+        pt += np[i];
     M3 m;
     Place pl;
     myaw(&m, yaw);
     r_pmap = st_blob + f->off_pmap;
     if (model_place(&pl, v3(x, 0, z), &m, f->scale * PSCALE >> 8, 0, f->radius))
-        parts_draw(pt, f->nparts[pose], &pl);
+        parts_draw(pt, np[pose], &pl);
 }
 
 /* the way a crew member faces now: toward the pilot when he is near or they are talking (one of 16 ways, so that the picture
@@ -121,10 +125,11 @@ void st_draw_room(void)
     if (model_place(&pl, v3(0, 0, 0), &id, 256, 0, 9000))
         parts_draw((const StPart *)(st_blob + rm->off_parts), rm->nparts < ST_MAX_PARTS ? rm->nparts : ST_MAX_PARTS, &pl);
     const StCrew *c = st_crews(rm);
+    int room = !st_shot();                               /* (whole in the conversation shot, lighter under the room's cameras) */
     for (int i = 0; i < rm->ncrew; i++)
         if (st_cond(c[i].cond))
-            figure(c[i].crew, 0, c[i].x, c[i].z, crew_yaw(&c[i]));
-    figure(C_FOX, stw.moving ? 1 + (stw.phase >> 3 & 1) : 0, stw.x, stw.z, stw.yaw);
+            figure(c[i].crew, 0, c[i].x, c[i].z, crew_yaw(&c[i]), room);
+    figure(C_FOX, stw.moving ? 1 + (stw.phase >> 3 & 1) : 0, stw.x, stw.z, stw.yaw, room);
     r_pmap = city;
     model_legs = M_ROAD;
     const StMore *mo = st_more(rm);

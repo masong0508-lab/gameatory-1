@@ -11,10 +11,11 @@ tools/content/station.py's parse), not from the tree. No savestates, no ROM modi
 Checked: the hangar hides Payback's sprites except for its pause menu; every room is entered and drawn and its picture
 settles when nothing moves; the walking frame rate (game frames a second, from key_calls, while the walker moves) is 30
 or more in every room; a talk with each crew member aboard runs to its end and sets its heard bit, one numbered below
-64 and one above; the conversation shot comes and goes; a talk cut short keeps nothing; every look that has a place
-opens, keeps nothing and closes; the crew files open from the quick menu and from the hub's console, turn files and
-pages, and hold a mashed button; Kestrel's file is sealed before her flag and open after; who stands where follows the
-campaign (the chapter the station hangs over, the flags). It prints each room's frame rates and writes screenshots of
+64 and one above; the conversation shot comes and goes; people are drawn whole in it and in their lighter room versions
+under the rooms' cameras (they change on the frames a talk begins and ends); a talk cut short keeps nothing; every look
+that has a place opens, keeps nothing and closes; the crew files open from the quick menu and from the hub's console,
+turn files and pages, and hold a mashed button; Kestrel's file is sealed before her flag and open after; who stands
+where follows the campaign (the chapter the station hangs over, the flags). It prints each room's frame rates and writes screenshots of
 every room, the talks, the looks and the files pages into --out, with report.json.
 
 Everybody and everything is walked up to on free ground the blob's own walls and boxes leave (found here by station.c's
@@ -257,12 +258,15 @@ class Station(Campaign):
             return None
         self.e.run(40)
         before = self.st()
+        light = self.dbg(33, 30)
         self.key("A", 12)
         s = self.st()
         number = s["talk"]
         self.check("%s: A starts a talk with them" % label, number != 0 and s["speaker"] == c["crew"], state=s)
         if not number:
             return None
+        self.check("%s: people in their room versions under the room's camera, whole from the talk's first frame" % label,
+                   light == 0 and self.dbg(33, 30) == 1, before=light)
         rests = False
         for _ in range(30):                      # (a campaign note that goes meanwhile changes the picture once: it rests again)
             self.e.run(10)
@@ -281,6 +285,7 @@ class Station(Campaign):
             pages += 1
         s = self.st()
         self.check("%s: the talk ends (%d pages)" % (label, pages - 1), s["talk"] == 0, state=s)
+        self.check("%s: people in their room versions again as it ends" % label, s["talk"] or self.dbg(33, 30) == 0)
         self.e.run(30)
         if self.st()["term"]:
             if shot:
