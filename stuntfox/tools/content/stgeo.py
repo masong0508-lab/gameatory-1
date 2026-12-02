@@ -609,11 +609,11 @@ def hub():
         m.floor_mark(min(sx * hx, sx * (hx - 240)), max(sx * hx, sx * (hx - 240)), -340, pier, col)
         r.use(U_DOOR, to, sx * hx, -220, 180, label=label, ly=700, sx=sx * (hx - 440), sz=-230)
     # Sable's bay: a dark panel with the station's mark behind her
-    m.on_wall(40, 540, 0, 600, c.dark)
-    m.poly([(290 + 110 * math.cos(i * math.pi / 3), 400 + 110 * math.sin(i * math.pi / 3), hz - 2 * LAYER) for i in range(6)],
+    m.on_wall(40, 540, 0, 690, c.dark)
+    m.poly([(290 + 90 * math.cos(i * math.pi / 3), 600 + 90 * math.sin(i * math.pi / 3), hz - 2 * LAYER) for i in range(6)],
            c.shop, FRONT, G, O_TOP)
     r.person(W.SABLE, 290, -40)
-    r.term(T_FILES, -10, -170, 'CREW FILES', r=124, ly=560)
+    r.term(T_FILES, -10, -170, 'CREW FILES', r=124, ly=700)        # (over the doors' names: REST's ran into it)
     r.look('hub_desk', 640, -170, r=100, ly=380)
     # on the piers: the directory (a line in each room's colour) and the roster
     r.look('hub_lockers', -1800, -170, r=100, ly=600)
