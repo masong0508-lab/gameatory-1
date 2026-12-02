@@ -11,13 +11,14 @@ stpal.standin(), so the checks run with no ROM (the numbers then mean nothing, t
 
 Layout, version 2 (little-endian, every table 4-aligned, offsets from the blob's start, no pointers; station.h has the
 same records and must agree):
-    StHead  60 bytes  magic 'STN1', ver, nroom, nnode, nent, ntext, nfig, nfile, look0 (the first look's entry), then the
-                      offsets of the rooms, nodes, entries, texts, figures, faces, files and the sky, size, crc32 of all
-                      that follows the header
-    StRoom  60 bytes  each, nroom of them (room 0, the hangar, is all zeros: it is the old docked view): counts, the
+    StHead  60 bytes  magic 'STN1', ver, nroom, nnode, nent, ntext, nfig, then the offsets of the rooms, nodes, entries,
+                      texts, figures, faces, files and the sky, size, crc32 of all that follows the header, nfile,
+                      look0 (the first look's entry)
+    StRoom  48 bytes  each, nroom of them (room 0, the hangar, is all zeros: it is the old docked view): counts, the
                       clear's two colours (palette indices), the walls, the title, the offsets of its parts, boxes,
-                      cameras, uses, crew, windows and its 256-byte colour map (shared by the rooms of one scheme),
-                      the part of the sky its windows show, where the pilot's ship stands (scale 0: nowhere)
+                      cameras, uses, crew, windows, its 256-byte colour map (shared by the rooms of one scheme) and
+                      its StMore
+    StMore  16 bytes  a room's: the part of the sky its windows show, where the pilot's ship stands (scale 0: nowhere)
     ... a room's data: StPart 16 bytes {nv, nf, off_v, off_f, off_n}, vertices 3 x s16, faces 9 bytes {n, slot, flags,
         6 indices}, normals 3 x s16 (1.14), boxes 4 x s16, StCam 20 bytes (10 x s16: the tenth is follow), StUse 16
         bytes {x, z, sx, sz; r / 4, kind, arg, flags; ly; label}, StCrew 8 bytes {x, z, yaw; crew, cond}, windows
@@ -64,7 +65,7 @@ import stpal                                        # noqa: E402
 MAGIC = 0x314e5453                                  # 'STN1'
 VER = 2
 NROOM = G.DECK + 1
-HEAD, ROOM, PART, CAM, USE, CREW, NODE, ENT, FIG, FACE, FILE, SKY = 60, 60, 16, 20, 16, 8, 8, 8, 16, 16, 36, 20
+HEAD, ROOM, MORE, PART, CAM, USE, CREW, NODE, ENT, FIG, FACE, FILE, SKY = 60, 48, 16, 16, 20, 16, 8, 8, 8, 16, 16, 36, 20
 TALK_W, TALK_ROWS = 29, 3                           # the dialogue panel beside the portrait
 LOOK_W, LOOK_ROWS = 36, 3                           # ... and with no portrait
 MSG_W, MSG_ROWS = 36, 4                             # a message, a log entry
@@ -210,11 +211,11 @@ def pack_room(r, out, pool, near, maps, look_no):
     win_at = out.add(b''.join(struct.pack('<4h', *w) for w in r.windows))
     ship = r.ship or (0, 0, 0, 0, 0)
     assert r.ship is None or 0 < ship[4] < 2048, '%s: the ship' % r.name
-    rr = struct.pack('<8B3hH7I2h3h2HH', len(r.mesh.parts), len(r.mesh.boxes), len(r.cams), len(r.uses), len(r.crew), len(r.windows),
+    more_at = out.add(struct.pack('<5h3H', r.sky[0], r.sky[1], ship[0], ship[1], ship[2], ship[3] & 0xffff, ship[4], 0))
+    rr = struct.pack('<8B3hH8I', len(r.mesh.parts), len(r.mesh.boxes), len(r.cams), len(r.uses), len(r.crew), len(r.windows),
                      near(*scheme[r.ceil_c[0]][r.ceil_c[1]]), near(*scheme[r.floor_c[0]][r.floor_c[1]]),
                      r.hx, r.hz, r.zmin, pool.add(check_text(r.title, '%s: the title' % r.name, 20)),
-                     parts_at, box_at, cam_at, use_at, crew_at, win_at, maps[r.scheme],
-                     r.sky[0], r.sky[1], ship[0], ship[1], ship[2], ship[3] & 0xffff, ship[4], 0)
+                     parts_at, box_at, cam_at, use_at, crew_at, win_at, maps[r.scheme], more_at)
     assert len(rr) == ROOM
     return rr
 
@@ -389,9 +390,9 @@ def pack(pal=None, rooms=None):
     body = b''.join(recs) + bytes(out.b)
     body += bytes(-len(body) % 4)
     size = HEAD + len(body)
-    head = struct.pack('<I8H9I', MAGIC, VER, NROOM, len(nodes), len(ents), len(pool.s), nfig, nfile, look0,
+    head = struct.pack('<I6H9I', MAGIC, VER, NROOM, len(nodes), len(ents), len(pool.s), nfig,
                        HEAD, off_node, off_ent, off_text, off_fig, off_face, off_file, off_sky, size)
-    head += struct.pack('<I', zlib.crc32(body) & 0xffffffff)
+    head += struct.pack('<I2H', zlib.crc32(body) & 0xffffffff, nfile, look0)
     assert len(head) == HEAD
     return head + body
 
@@ -417,14 +418,16 @@ def parse(b):
             out.append(p)
         return out
 
-    h = rec('<I8H10I', 'magic ver nroom nnode nent ntext nfig nfile look0 off_room off_node off_ent off_text off_fig off_face '
-            'off_file off_sky size crc', 0)
+    h = rec('<I6H10I2H', 'magic ver nroom nnode nent ntext nfig off_room off_node off_ent off_text off_fig off_face '
+            'off_file off_sky size crc nfile look0', 0)
     h['crc_ok'] = zlib.crc32(b[HEAD:]) & 0xffffffff == h['crc']
     h['texts'] = [text(i) for i in range(h['ntext'])]
     rooms = []
     for k in range(h['nroom']):
-        r = rec('<8B3hH7I2h3h2HH', 'nparts nbox ncam nuse ncrew nwin ceilc floorc hx hz zmin title off_parts off_box off_cam off_use '
-                'off_crew off_win off_pmap skyx skyy shx shy shz shyaw shscale pad', h['off_room'] + ROOM * k)
+        r = rec('<8B3hH8I', 'nparts nbox ncam nuse ncrew nwin ceilc floorc hx hz zmin title off_parts off_box off_cam off_use '
+                'off_crew off_win off_pmap off_more', h['off_room'] + ROOM * k)
+        if r['off_more']:
+            r.update(rec('<5h3H', 'skyx skyy shx shy shz shyaw shscale pad', r['off_more']))
         r['parts'] = parts(r['off_parts'], r['nparts'])
         r['boxes'] = [struct.unpack_from('<4h', b, r['off_box'] + 8 * i) for i in range(r['nbox'])]
         r['cams'] = [rec('<10h', 'px py pz ty tz x0 x1 z0 z1 follow', r['off_cam'] + CAM * i) for i in range(r['ncam'])]

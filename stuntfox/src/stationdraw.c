@@ -80,7 +80,7 @@ static void windows(const StRoom *rm)
         x0 = x0 < 0 ? 0 : x0, x1 = x1 > 240 ? 240 : x1;
         y0 = y0 < 0 ? 0 : y0, y1 = y1 > 160 ? 160 : y1;
         if (x1 > x0 && y1 > y0)
-            st_sky(x0, y0, x1, y1, rm->skyx, rm->skyy);
+            st_sky(x0, y0, x1, y1, st_more(rm)->skyx, st_more(rm)->skyy);
     }
 }
 
@@ -109,9 +109,10 @@ void st_draw_room(void)
     figure(C_FOX, stw.moving ? 1 + (stw.phase >> 3 & 1) : 0, stw.x, stw.z, stw.yaw);
     r_pmap = city;
     model_legs = M_ROAD;
-    if (rm->shscale) {                                   /* the pilot's own ship, in its paint and the city's colours */
-        myaw(&id, rm->shyaw);
-        if (model_place(&pl, v3(rm->shx, rm->shy, rm->shz), &id, rm->shscale, 0, mdl_arwing.radius)) {
+    const StMore *mo = st_more(rm);
+    if (mo->shscale) {                                   /* the pilot's own ship, in its paint and the city's colours */
+        myaw(&id, mo->shyaw);
+        if (model_place(&pl, v3(mo->shx, mo->shy, mo->shz), &id, mo->shscale, 0, mdl_arwing.radius)) {
             sg_paint();
             model_draw(&mdl_arwing, &pl);
         }
@@ -140,8 +141,8 @@ void st_draw_labels(void)
     if (stw.dent) {                                      /* a talk: no names, and the speaker's portrait in the left end of the dialogue's panel */
         if (stw.dcrew) {
             int y = ST_TALK_Y(cp_note_visible());
-            d_fill(0, y, 56, 54, COLOR(M_ROAD, 0, 0));
-            st_face(stw.dcrew, st_node(stw.dnode)->flags & 3, 4, y + 3);
+            d_fill(0, y, 56, 56, COLOR(M_ROAD, 0, 0));
+            st_face(stw.dcrew, st_node(stw.dnode)->flags & 3, 4, y + 4);
         }
         return;
     }
