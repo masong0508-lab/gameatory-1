@@ -45,69 +45,287 @@ static const MFace arwing_f[] = {
     F4(M_CAR, MF_TWO, 17, 18, 19, 20), F4(M_CAR, MF_TWO, 21, 22, 23, 24),
 };
 
-/* The station's hub: a flat deck you can land on, with a pad, lit windows and a mast, and the
-   docking bay's mouth in its front (+z) face. */
-#define HX HUB_HX
-#define HY HUB_HY
-#define HZ HUB_HZ
-#define BX BAY_HX
-#define B0 BAY_Y0
-#define B1 BAY_Y1
-#define BZ BAY_Z0
+/* The station's sizes are physics.h's (the hub's box, the bay in it, what stands out of it); its tables below were made
+   for these (by a design script, from boxes and patches: each face's corners run counter-clockwise seen from where it
+   faces, MF_WIND) */
+_Static_assert(HUB_HX == 1600 && HUB_HY == 500 && HUB_HZ == 1600 && BAY_HX == 800 && BAY_Y0 == -420 && BAY_Y1 == 140 &&
+               BAY_Z0 == -900 && BAY_PAD_Z == 250, "models.c's station was made for physics.h's hub and bay");
+_Static_assert(ST_TOWER_R == 1000 && ST_TOWER_Y == 1110 && ST_MAST_Y == 2450 && ST_WING_X == 3500 && ST_WING_Z == 430 &&
+               ST_KEEL_Y == -780 && ST_KEEL_Z0 == -1500 && ST_KEEL_Z1 == -980, "... and for what stands out of the hub");
+
+/* ---- the station: Fox Station from outside, and its hangar. space.c draws it in parts, by where the camera is:
+   mdl_ring (and its spokes: it turns), mdl_hub (from afar: one box, the bay's mouth a lit panel in its front, the solar
+   wings flat), mdl_tower (the drum on the deck: its top storey is the observation deck's glass), mdl_mast (and its
+   beacon, steady), mdl_keel (the module under the hub); near, mdl_hubn (the hub with its mouth open and a band of windows
+   round it) and the details drawn before what they lie on (mdl_hubd, mdl_towerd, mdl_ringd); in front of the mouth and
+   inside, the hangar: mdl_bay (its shell, its back wall and ceiling), mdl_bayw (its side walls' panels and lights),
+   mdl_bayf (the pad and the lines on its floor); spacegame.c's hangar_draw puts mdl_cart, mdl_pump and mdl_case on its
+   floor. In a model the smaller faces come first: of two faces in one bucket the first drawn ends on top, and a face
+   that carries others is MF_BACK (sorted by its farthest corner). */
+/* hub: 30 corners, 13 faces, radius 3600 */
 static const MVert hub_v[] = {
-    {-HX, -HY, -HZ}, {HX, -HY, -HZ}, {HX, -HY, HZ}, {-HX, -HY, HZ},
-    {-HX, HY, -HZ}, {HX, HY, -HZ}, {HX, HY, HZ}, {-HX, HY, HZ},
-    {-800, HY + 4, -800}, {800, HY + 4, -800}, {800, HY + 4, 800}, {-800, HY + 4, 800},
-    {-HX - 4, -120, -1300}, {-HX - 4, -120, 1300}, {-HX - 4, 120, 1300}, {-HX - 4, 120, -1300},
-    {HX + 4, -120, -1300}, {HX + 4, -120, 1300}, {HX + 4, 120, 1300}, {HX + 4, 120, -1300},
-    {-1300, -120, -HZ - 4}, {1300, -120, -HZ - 4}, {1300, 120, -HZ - 4}, {-1300, 120, -HZ - 4},
-    {-BX, B0, HZ}, {BX, B0, HZ}, {BX, B1, HZ}, {-BX, B1, HZ},
-    {1200, HY, 1200}, {1450, HY, 1200}, {1325, HY, 1450}, {1325, HY + 1600, 1325},
+    {-1600, -500, -1600}, {1600, -500, -1600}, {1600, -500, 1600}, {-1600, -500, 1600}, {-1600, 500, -1600},
+    {1600, 500, -1600}, {1600, 500, 1600}, {-1600, 500, 1600}, {-1600, 220, 1600}, {1600, 220, 1600},
+    {-800, -500, 1600}, {-800, 220, 1600}, {800, -500, 1600}, {800, 220, 1600}, {1600, 500, -430}, {3500, 500, -430},
+    {3500, 500, 430}, {1600, 500, 430}, {-3500, 500, -430}, {-1600, 500, -430}, {-1600, 500, 430}, {-3500, 500, 430},
+    {1600, 420, -430}, {3500, 420, -430}, {3500, 420, 430}, {1600, 420, 430}, {-3500, 420, -430}, {-1600, 420, -430},
+    {-1600, 420, 430}, {-3500, 420, 430},
 };
 static const MFace hub_f[] = {
-    F4(M_STEEL, 0, 0, 1, 2, 3), F4(M_CONCRETE, 0, 4, 5, 6, 7), F4(M_SHIP, 0, 0, 3, 7, 4),
-    F4(M_SHIP, 0, 1, 2, 6, 5), F4(M_SHIP, 0, 0, 1, 5, 4),
-    F4(M_SHIP, 0, 7, 6, 26, 27), F4(M_STEEL, 0, 3, 2, 25, 24), F4(M_SHIP, 0, 3, 24, 27, 7),
-    F4(M_SHIP, 0, 2, 6, 26, 25),                                                  /* the front, round the mouth */
-    F4(M_ACCENT, 0, 8, 9, 10, 11), F4(M_GLOW, MF_GLOW, 12, 13, 14, 15), F4(M_GLOW, MF_GLOW, 16, 17, 18, 19),
-    F4(M_GLOW, MF_GLOW, 20, 21, 22, 23),
-    F3(M_STUNT, MF_TWO, 28, 29, 31), F3(M_STUNT, MF_TWO, 29, 30, 31), F3(M_STUNT, MF_TWO, 30, 28, 31),
+    /* under, the deck, the sides and the back */
+    F4(M_SHIP, MF_BACK | MF_WIND, 0, 1, 2, 3), F4(M_CONCRETE, MF_BACK | MF_WIND, 4, 7, 6, 5),
+    F4(M_SHIP, MF_WIND, 0, 3, 7, 4), F4(M_SHIP, MF_WIND, 1, 5, 6, 2), F4(M_SHIP, MF_WIND, 0, 4, 5, 1),
+    /* the front: the hull over the bay, the dark band, the mouth lit in it */
+    F4(M_SHIP, MF_WIND, 8, 9, 6, 7), F4(M_STEEL, MF_WIND, 3, 10, 11, 8),
+    F4(M_CREAM, MF_GLOW | MF_WIND, 10, 12, 13, 11), F4(M_STEEL, MF_WIND, 12, 2, 9, 13),
+    /* the solar wings: their tops, their undersides */
+    F4(M_CAR, MF_WIND, 14, 17, 16, 15), F4(M_CAR, MF_WIND, 18, 21, 20, 19), F4(M_STEEL, MF_WIND, 22, 23, 24, 25),
+    F4(M_STEEL, MF_WIND, 26, 27, 28, 29),
 };
-
-/* The docking bay inside the hub: a hangar you fly into through the mouth, with a landing pad,
-   strip lights, a lit sign at the back and lights round the mouth. */
-#define PZ BAY_PAD_Z
+/* hubn: 56 corners, 30 faces, radius 3600 */
+static const MVert hubn_v[] = {
+    {-800, -500, -900}, {800, -500, -900}, {800, -500, 1600}, {-800, -500, 1600}, {-1600, -500, -1600},
+    {-800, -500, -1600}, {-1600, -500, 1600}, {800, -500, -1600}, {1600, -500, -1600}, {1600, -500, 1600},
+    {-800, 500, -900}, {800, 500, -900}, {800, 500, 1600}, {-800, 500, 1600}, {-1600, 500, -1600}, {-800, 500, -1600},
+    {-1600, 500, 1600}, {800, 500, -1600}, {1600, 500, -1600}, {1600, 500, 1600}, {-1600, 110, -1600},
+    {-1600, 110, 1600}, {-1600, -110, -1600}, {-1600, 110, -520}, {-1600, -110, -520}, {-1600, 110, 520},
+    {-1600, -110, 520}, {-1600, -110, 1600}, {1600, 110, -1600}, {1600, 110, 1600}, {1600, -110, -1600},
+    {1600, 110, -520}, {1600, -110, -520}, {1600, 110, 520}, {1600, -110, 520}, {1600, -110, 1600},
+    {-520, -110, -1600}, {-520, 110, -1600}, {520, -110, -1600}, {520, 110, -1600}, {-1600, 220, 1600},
+    {1600, 220, 1600}, {-800, 220, 1600}, {800, 220, 1600}, {-800, 140, 1600}, {800, 140, 1600}, {800, -420, 1600},
+    {-800, -420, 1600}, {1600, 500, -430}, {3500, 500, -430}, {3500, 500, 430}, {1600, 500, 430}, {-3500, 500, -430},
+    {-1600, 500, -430}, {-1600, 500, 430}, {-3500, 500, 430},
+};
+static const MFace hubn_f[] = {
+    /* under and the deck, each in four: the part right over (under) the bay, its two sides, the part behind it (so the bay, seen through the mouth, sorts behind the part that covers it) */
+    F4(M_SHIP, MF_WIND, 0, 1, 2, 3), F4(M_SHIP, MF_BACK | MF_WIND, 4, 5, 3, 6),
+    F4(M_SHIP, MF_BACK | MF_WIND, 7, 8, 9, 2), F4(M_SHIP, MF_BACK | MF_WIND, 5, 7, 1, 0),
+    F4(M_CONCRETE, MF_BACK | MF_WIND, 10, 13, 12, 11), F4(M_CONCRETE, MF_BACK | MF_WIND, 14, 16, 13, 15),
+    F4(M_CONCRETE, MF_BACK | MF_WIND, 17, 12, 19, 18), F4(M_CONCRETE, MF_BACK | MF_WIND, 15, 10, 11, 17),
+    /* the left side, the right side, the back: hull, glass, a lit stretch, glass, hull */
+    F4(M_SHIP, MF_WIND, 20, 21, 16, 14), F4(M_ROAD, MF_WIND, 22, 24, 23, 20),
+    F4(M_ACCENT, MF_GLOW | MF_WIND, 24, 26, 25, 23), F4(M_ROAD, MF_WIND, 26, 27, 21, 25),
+    F4(M_SHIP, MF_WIND, 4, 6, 27, 22), F4(M_SHIP, MF_WIND, 28, 18, 19, 29), F4(M_ROAD, MF_WIND, 30, 28, 31, 32),
+    F4(M_ACCENT, MF_GLOW | MF_WIND, 32, 31, 33, 34), F4(M_ROAD, MF_WIND, 34, 33, 29, 35),
+    F4(M_SHIP, MF_WIND, 8, 30, 35, 9), F4(M_SHIP, MF_WIND, 20, 14, 18, 28), F4(M_ROAD, MF_WIND, 22, 20, 37, 36),
+    F4(M_ACCENT, MF_GLOW | MF_WIND, 36, 37, 39, 38), F4(M_ROAD, MF_WIND, 38, 39, 28, 30),
+    F4(M_SHIP, MF_WIND, 4, 22, 30, 8),
+    /* the front, round the mouth */
+    F4(M_SHIP, MF_WIND, 40, 41, 19, 16), F4(M_STEEL, MF_WIND, 6, 3, 42, 40), F4(M_STEEL, MF_WIND, 2, 9, 41, 43),
+    F4(M_STEEL, MF_BACK | MF_WIND, 44, 45, 43, 42), F4(M_STEEL, MF_BACK | MF_WIND, 3, 2, 46, 47),
+    /* the wings' tops (they carry their frames) */
+    F4(M_CAR, MF_BACK | MF_WIND, 48, 51, 50, 49), F4(M_CAR, MF_BACK | MF_WIND, 52, 55, 54, 53),
+};
+/* hubd: 40 corners, 14 faces, radius 3600 */
+static const MVert hubd_v[] = {
+    {-700, 165, 1604}, {700, 165, 1604}, {700, 195, 1604}, {-700, 195, 1604}, {-700, -475, 1604}, {700, -475, 1604},
+    {700, -445, 1604}, {-700, -445, 1604}, {1640, 503, -14}, {3460, 503, -14}, {3460, 503, 14}, {1640, 503, 14},
+    {2536, 503, -400}, {2564, 503, -400}, {2564, 503, 400}, {2536, 503, 400}, {-3460, 503, -14}, {-1640, 503, -14},
+    {-1640, 503, 14}, {-3460, 503, 14}, {-2564, 503, -400}, {-2536, 503, -400}, {-2536, 503, 400}, {-2564, 503, 400},
+    {1600, 420, 430}, {3500, 420, 430}, {3500, 500, 430}, {1600, 500, 430}, {1600, 420, -430}, {3500, 420, -430},
+    {3500, 500, -430}, {1600, 500, -430}, {-3500, 420, 430}, {-1600, 420, 430}, {-1600, 500, 430}, {-3500, 500, 430},
+    {-3500, 420, -430}, {-1600, 420, -430}, {-1600, 500, -430}, {-3500, 500, -430},
+};
+static const MFace hubd_f[] = {
+    /* the lights over and under the mouth */
+    F4(M_GLOW, MF_GLOW | MF_WIND, 0, 1, 2, 3), F4(M_GLOW, MF_GLOW | MF_WIND, 4, 5, 6, 7),
+    /* the wings' frames (on their tops) */
+    F4(M_SHIP, MF_WIND, 8, 11, 10, 9), F4(M_SHIP, MF_WIND, 12, 15, 14, 13), F4(M_SHIP, MF_WIND, 16, 19, 18, 17),
+    F4(M_SHIP, MF_WIND, 20, 23, 22, 21),
+    /* the wings' edges and undersides */
+    F4(M_KERB, MF_WIND, 24, 25, 26, 27), F4(M_KERB, MF_WIND, 28, 31, 30, 29), F4(M_KERB, MF_WIND, 29, 30, 26, 25),
+    F4(M_STEEL, MF_WIND, 28, 29, 25, 24), F4(M_KERB, MF_WIND, 32, 33, 34, 35), F4(M_KERB, MF_WIND, 36, 39, 38, 37),
+    F4(M_KERB, MF_WIND, 36, 32, 35, 39), F4(M_STEEL, MF_WIND, 36, 37, 33, 32),
+};
+/* tower: 18 corners, 13 faces, radius 1600 */
+static const MVert tower_v[] = {
+    {500, 500, 866}, {1000, 500, 0}, {1000, 930, 0}, {500, 930, 866}, {500, 500, -866}, {500, 930, -866},
+    {-500, 500, -866}, {-500, 930, -866}, {-1000, 500, 0}, {-1000, 930, 0}, {-500, 500, 866}, {-500, 930, 866},
+    {1000, 1110, 0}, {500, 1110, 866}, {500, 1110, -866}, {-500, 1110, -866}, {-1000, 1110, 0}, {-500, 1110, 866},
+};
+static const MFace tower_f[] = {
+    /* the drum: six walls */
+    F4(M_SHIP, MF_WIND, 0, 1, 2, 3), F4(M_SHIP, MF_WIND, 1, 4, 5, 2), F4(M_SHIP, MF_WIND, 4, 6, 7, 5),
+    F4(M_SHIP, MF_WIND, 6, 8, 9, 7), F4(M_SHIP, MF_WIND, 8, 10, 11, 9), F4(M_SHIP, MF_WIND, 10, 0, 3, 11),
+    /* the observation deck's glass (it carries the lit stretches: mdl_towerd) */
+    F4(M_ROAD, MF_BACK | MF_WIND, 3, 2, 12, 13), F4(M_ROAD, MF_BACK | MF_WIND, 2, 5, 14, 12),
+    F4(M_ROAD, MF_BACK | MF_WIND, 5, 7, 15, 14), F4(M_ROAD, MF_BACK | MF_WIND, 7, 9, 16, 15),
+    F4(M_ROAD, MF_BACK | MF_WIND, 9, 11, 17, 16), F4(M_ROAD, MF_BACK | MF_WIND, 11, 3, 13, 17),
+    /* the roof */
+    F6(M_SHIP, MF_BACK | MF_WIND, 13, 12, 14, 15, 16, 17),
+};
+/* towerd: 24 corners, 6 faces, radius 1600 */
+static const MVert towerd_v[] = {
+    {678, 980, 565}, {828, 980, 305}, {828, 1060, 305}, {678, 1060, 565}, {891, 980, -197}, {616, 980, -673},
+    {616, 1060, -673}, {891, 1060, -197}, {150, 980, -870}, {-150, 980, -870}, {-150, 1060, -870}, {150, 1060, -870},
+    {-616, 980, -673}, {-891, 980, -197}, {-891, 1060, -197}, {-616, 1060, -673}, {-828, 980, 305}, {-678, 980, 565},
+    {-678, 1060, 565}, {-828, 1060, 305}, {-275, 980, 870}, {275, 980, 870}, {275, 1060, 870}, {-275, 1060, 870},
+};
+static const MFace towerd_f[] = {
+    F4(M_ACCENT, MF_GLOW | MF_WIND, 0, 1, 2, 3), F4(M_ACCENT, MF_GLOW | MF_WIND, 4, 5, 6, 7),
+    F4(M_ACCENT, MF_GLOW | MF_WIND, 8, 9, 10, 11), F4(M_ACCENT, MF_GLOW | MF_WIND, 12, 13, 14, 15),
+    F4(M_ACCENT, MF_GLOW | MF_WIND, 16, 17, 18, 19), F4(M_ACCENT, MF_GLOW | MF_WIND, 20, 21, 22, 23),
+};
+/* mast: 14 corners, 6 faces, radius 2500 */
+static const MVert mast_v[] = {
+    {-80, 1110, 80}, {80, 1110, 80}, {36, 2250, 36}, {-36, 2250, 36}, {80, 1110, -80}, {36, 2250, -36},
+    {-80, 1110, -80}, {-36, 2250, -36}, {0, 2450, 0}, {110, 2340, 0}, {0, 2230, 0}, {-110, 2340, 0}, {0, 2340, 110},
+    {0, 2340, -110},
+};
+static const MFace mast_f[] = {
+    /* the mast */
+    F4(M_KERB, MF_WIND, 0, 1, 2, 3), F4(M_KERB, MF_WIND, 1, 4, 5, 2), F4(M_KERB, MF_WIND, 4, 6, 7, 5),
+    F4(M_KERB, MF_WIND, 6, 0, 3, 7),
+    /* the beacon: two lit diamonds across each other */
+    F4(M_STUNT, MF_TWO | MF_GLOW, 8, 9, 10, 11), F4(M_STUNT, MF_TWO | MF_GLOW, 8, 12, 10, 13),
+};
+/* ringd: 32 corners, 8 faces, radius 6700 */
+static const MVert ringd_v[] = {
+    {3514, 822, 5121}, {5121, 822, 3514}, {5121, 878, 3514}, {3514, 878, 5121}, {5121, 822, -3514},
+    {3514, 822, -5121}, {3514, 878, -5121}, {5121, 878, -3514}, {-3514, 822, -5121}, {-5121, 822, -3514},
+    {-5121, 878, -3514}, {-3514, 878, -5121}, {-5121, 822, 3514}, {-3514, 822, 5121}, {-3514, 878, 5121},
+    {-5121, 878, 3514}, {2851, 755, 5780}, {5780, 755, 2851}, {5780, 945, 2851}, {2851, 945, 5780},
+    {5780, 755, -2851}, {2851, 755, -5780}, {2851, 945, -5780}, {5780, 945, -2851}, {-2851, 755, -5780},
+    {-5780, 755, -2851}, {-5780, 945, -2851}, {-2851, 945, -5780}, {-5780, 755, 2851}, {-2851, 755, 5780},
+    {-2851, 945, 5780}, {-5780, 945, 2851},
+};
+static const MFace ringd_f[] = {
+    F4(M_ACCENT, MF_GLOW | MF_WIND, 0, 1, 2, 3), F4(M_ACCENT, MF_GLOW | MF_WIND, 4, 5, 6, 7),
+    F4(M_ACCENT, MF_GLOW | MF_WIND, 8, 9, 10, 11), F4(M_ACCENT, MF_GLOW | MF_WIND, 12, 13, 14, 15),
+    F4(M_ROAD, MF_BACK | MF_WIND, 16, 17, 18, 19), F4(M_ROAD, MF_BACK | MF_WIND, 20, 21, 22, 23),
+    F4(M_ROAD, MF_BACK | MF_WIND, 24, 25, 26, 27), F4(M_ROAD, MF_BACK | MF_WIND, 28, 29, 30, 31),
+};
+/* keel: 12 corners, 6 faces, radius 1900 */
+static const MVert keel_v[] = {
+    {-220, -784, -1390}, {220, -784, -1390}, {220, -784, -1090}, {-220, -784, -1090}, {-650, -780, -1500},
+    {-650, -780, -980}, {-650, -500, -980}, {-650, -500, -1500}, {650, -780, -1500}, {650, -780, -980},
+    {650, -500, -980}, {650, -500, -1500},
+};
+static const MFace keel_f[] = {
+    /* the light */
+    F4(M_CREAM, MF_GLOW | MF_WIND, 0, 1, 2, 3),
+    /* the module */
+    F4(M_STEEL, MF_WIND, 4, 5, 6, 7), F4(M_STEEL, MF_WIND, 8, 11, 10, 9), F4(M_STEEL, MF_BACK | MF_WIND, 4, 8, 9, 5),
+    F4(M_STEEL, MF_WIND, 4, 7, 11, 8), F4(M_STEEL, MF_WIND, 5, 9, 10, 6),
+};
+/* bay: 40 corners, 13 faces, radius 2100 */
 static const MVert bay_v[] = {
-    {-BX, B0, BZ}, {BX, B0, BZ}, {BX, B0, HZ}, {-BX, B0, HZ},
-    {-BX, B1, BZ}, {BX, B1, BZ}, {BX, B1, HZ}, {-BX, B1, HZ},
-    {-430, B0 + 3, PZ - 430}, {430, B0 + 3, PZ - 430}, {430, B0 + 3, PZ + 430}, {-430, B0 + 3, PZ + 430},
-    {-300, B0 + 6, PZ - 300}, {300, B0 + 6, PZ - 300}, {300, B0 + 6, PZ + 300}, {-300, B0 + 6, PZ + 300},
-    {-BX + 4, -20, BZ + 250}, {-BX + 4, -20, HZ - 120}, {-BX + 4, 30, HZ - 120}, {-BX + 4, 30, BZ + 250},
-    {BX - 4, -20, BZ + 250}, {BX - 4, -20, HZ - 120}, {BX - 4, 30, HZ - 120}, {BX - 4, 30, BZ + 250},
-    {-180, B1 - 4, -500}, {180, B1 - 4, -500}, {180, B1 - 4, -100}, {-180, B1 - 4, -100},
-    {-180, B1 - 4, 500}, {180, B1 - 4, 500}, {180, B1 - 4, 900}, {-180, B1 - 4, 900},
-    {-420, -230, BZ + 4}, {420, -230, BZ + 4}, {420, 30, BZ + 4}, {-420, 30, BZ + 4},
-    {-BX, B1, HZ + 4}, {BX, B1, HZ + 4}, {BX, B1 + 50, HZ + 4}, {-BX, B1 + 50, HZ + 4},
-    {-BX, B0 - 50, HZ + 4}, {BX, B0 - 50, HZ + 4}, {BX, B0, HZ + 4}, {-BX, B0, HZ + 4},
+    {-560, -420, -890}, {-300, -420, -890}, {-300, -130, -890}, {-560, -130, -890}, {-590, -130, -890},
+    {-270, -130, -890}, {-270, -95, -890}, {-590, -95, -890}, {150, -110, -890}, {640, -110, -890}, {640, 30, -890},
+    {150, 30, -890}, {-700, 70, -895}, {700, 70, -895}, {700, 100, -895}, {-700, 100, -895}, {-800, -215, -893},
+    {800, -215, -893}, {800, -185, -893}, {-800, -185, -893}, {-800, -420, -895}, {800, -420, -895},
+    {800, -215, -895}, {-800, -215, -895}, {-170, 135, -560}, {170, 135, -560}, {170, 135, -160}, {-170, 135, -160},
+    {-170, 135, 520}, {170, 135, 520}, {170, 135, 920}, {-170, 135, 920}, {-800, -420, -900}, {800, -420, -900},
+    {800, -420, 1600}, {-800, -420, 1600}, {-800, 140, -900}, {800, 140, -900}, {800, 140, 1600}, {-800, 140, 1600},
 };
-#define IN (MF_IN | MF_BACK)
 static const MFace bay_f[] = {
-    F4(M_CONCRETE, IN, 0, 1, 2, 3), F4(M_ROAD, IN, 4, 5, 6, 7), F4(M_STEEL, IN, 0, 3, 7, 4),
-    F4(M_STEEL, IN, 1, 2, 6, 5), F4(M_SHIP, IN, 0, 1, 5, 4),
-    F4(M_ACCENT, IN, 8, 9, 10, 11), F4(M_ROAD, IN, 12, 13, 14, 15),
-    F4(M_GLOW, IN | MF_GLOW, 16, 17, 18, 19), F4(M_GLOW, IN | MF_GLOW, 20, 21, 22, 23),
-    F4(M_CREAM, IN | MF_GLOW, 24, 25, 26, 27), F4(M_CREAM, IN | MF_GLOW, 28, 29, 30, 31),
-    F4(M_STUNT, IN | MF_GLOW, 32, 33, 34, 35),
-    F4(M_GLOW, MF_GLOW, 36, 37, 38, 39), F4(M_GLOW, MF_GLOW, 40, 41, 42, 43),
+    /* the back wall: the door and its light, the booth window, the light strip, the stripe, the dado */
+    F4(M_ROAD, MF_WIND, 0, 1, 2, 3), F4(M_CREAM, MF_GLOW | MF_WIND, 4, 5, 6, 7),
+    F4(M_TEAL, MF_GLOW | MF_WIND, 8, 9, 10, 11), F4(M_CREAM, MF_GLOW | MF_WIND, 12, 13, 14, 15),
+    F4(M_GLOW, MF_WIND, 16, 17, 18, 19), F4(M_STEEL, MF_BACK | MF_WIND, 20, 21, 22, 23),
+    /* the ceiling lights */
+    F4(M_CREAM, MF_GLOW | MF_WIND, 24, 25, 26, 27), F4(M_CREAM, MF_GLOW | MF_WIND, 28, 29, 30, 31),
+    /* the shell: floor, ceiling, left, right, back */
+    F4(M_ROAD, MF_BACK | MF_WIND, 32, 35, 34, 33), F4(M_ROAD, MF_BACK | MF_WIND, 36, 37, 38, 39),
+    F4(M_SHIP, MF_BACK | MF_WIND, 32, 36, 39, 35), F4(M_SHIP, MF_BACK | MF_WIND, 33, 34, 38, 37),
+    F4(M_SHIP, MF_BACK | MF_WIND, 32, 33, 37, 36),
+};
+/* bayw: 40 corners, 10 faces, radius 2100 */
+static const MVert bayw_v[] = {
+    {-795, 70, -800}, {-795, 100, -800}, {-795, 100, 1500}, {-795, 70, 1500}, {-795, -130, -720}, {-795, 10, -720},
+    {-795, 10, 180}, {-795, -130, 180}, {-795, -130, 380}, {-795, 10, 380}, {-795, 10, 1280}, {-795, -130, 1280},
+    {-793, -215, -900}, {-793, -185, -900}, {-793, -185, 1600}, {-793, -215, 1600}, {-795, -420, -900},
+    {-795, -215, -900}, {-795, -215, 1600}, {-795, -420, 1600}, {795, 70, -800}, {795, 100, -800}, {795, 100, 1500},
+    {795, 70, 1500}, {795, -130, -720}, {795, 10, -720}, {795, 10, 180}, {795, -130, 180}, {795, -130, 380},
+    {795, 10, 380}, {795, 10, 1280}, {795, -130, 1280}, {793, -215, -900}, {793, -185, -900}, {793, -185, 1600},
+    {793, -215, 1600}, {795, -420, -900}, {795, -215, -900}, {795, -215, 1600}, {795, -420, 1600},
+};
+static const MFace bayw_f[] = {
+    /* left: the light strip, two panels, the stripe, the dado */
+    F4(M_CREAM, MF_GLOW | MF_WIND, 0, 1, 2, 3), F4(M_KERB, MF_WIND, 4, 5, 6, 7), F4(M_KERB, MF_WIND, 8, 9, 10, 11),
+    F4(M_GLOW, MF_WIND, 12, 13, 14, 15), F4(M_STEEL, MF_BACK | MF_WIND, 16, 17, 18, 19),
+    /* right: the light strip, two panels, the stripe, the dado */
+    F4(M_CREAM, MF_GLOW | MF_WIND, 20, 23, 22, 21), F4(M_KERB, MF_WIND, 24, 27, 26, 25),
+    F4(M_KERB, MF_WIND, 28, 31, 30, 29), F4(M_GLOW, MF_WIND, 32, 35, 34, 33),
+    F4(M_STEEL, MF_BACK | MF_WIND, 36, 39, 38, 37),
+};
+/* bayf: 24 corners, 5 faces, radius 1900 */
+static const MVert bayf_v[] = {
+    {0, -410, 680}, {372, -410, 465}, {372, -410, 35}, {0, -410, -180}, {-372, -410, 35}, {-372, -410, 465},
+    {0, -415, 725}, {411, -415, 488}, {411, -415, 13}, {0, -415, -225}, {-411, -415, 12}, {-411, -415, 488},
+    {-330, -415, 820}, {-306, -415, 820}, {-306, -415, 1540}, {-330, -415, 1540}, {306, -415, 820}, {330, -415, 820},
+    {330, -415, 1540}, {306, -415, 1540}, {-760, -415, 1540}, {760, -415, 1540}, {760, -415, 1580},
+    {-760, -415, 1580},
+};
+static const MFace bayf_f[] = {
+    /* the pad: its top, its lit rim (a bigger one under it) */
+    F6(M_STEEL, MF_BACK | MF_WIND, 0, 1, 2, 3, 4, 5), F6(M_GLOW, MF_GLOW | MF_BACK | MF_WIND, 6, 7, 8, 9, 10, 11),
+    /* the way out: two lines to the mouth, the sill */
+    F4(M_KERB, MF_WIND, 12, 15, 14, 13), F4(M_KERB, MF_WIND, 16, 19, 18, 17), F4(M_GLOW, MF_WIND, 20, 23, 22, 21),
+};
+/* cart: 24 corners, 14 faces, radius 150 */
+static const MVert cart_v[] = {
+    {-80, 20, -50}, {-80, 20, 50}, {-80, 95, 50}, {-80, 95, -50}, {80, 20, -50}, {80, 20, 50}, {80, 95, 50},
+    {80, 95, -50}, {-70, 0, -40}, {-70, 0, 40}, {-70, 20, 40}, {-70, 20, -40}, {70, 0, -40}, {70, 0, 40},
+    {70, 20, 40}, {70, 20, -40}, {-55, 95, -30}, {-55, 95, 30}, {-55, 135, 30}, {-55, 135, -30}, {5, 95, -30},
+    {5, 95, 30}, {5, 135, 30}, {5, 135, -30},
+};
+static const MFace cart_f[] = {
+    F4(M_GLOW, MF_WIND, 0, 1, 2, 3), F4(M_GLOW, MF_WIND, 4, 7, 6, 5), F4(M_KERB, MF_WIND, 3, 2, 6, 7),
+    F4(M_GLOW, MF_WIND, 0, 3, 7, 4), F4(M_GLOW, MF_WIND, 1, 5, 6, 2), F4(M_ROAD, MF_WIND, 8, 9, 10, 11),
+    F4(M_ROAD, MF_WIND, 12, 15, 14, 13), F4(M_ROAD, MF_WIND, 8, 11, 15, 12), F4(M_ROAD, MF_WIND, 9, 13, 14, 10),
+    F4(M_STEEL, MF_WIND, 16, 17, 18, 19), F4(M_STEEL, MF_WIND, 20, 23, 22, 21),
+    F4(M_CONCRETE, MF_WIND, 19, 18, 22, 23), F4(M_STEEL, MF_WIND, 16, 19, 23, 20),
+    F4(M_STEEL, MF_WIND, 17, 21, 22, 18),
+};
+/* pump: 26 corners, 11 faces, radius 700 */
+static const MVert pump_v[] = {
+    {64, 150, -40}, {64, 190, -40}, {64, 190, 40}, {64, 150, 40}, {60, 0, -70}, {60, 0, 70}, {60, 230, 70},
+    {60, 230, -70}, {-60, 230, -70}, {-60, 230, 70}, {-60, 0, -70}, {-60, 0, 70}, {55, 0, 90}, {55, 0, 300},
+    {55, 150, 300}, {55, 150, 90}, {-55, 150, 90}, {-55, 150, 300}, {-55, 0, 90}, {-55, 0, 300}, {60, 6, -14},
+    {300, 6, -14}, {300, 6, 14}, {60, 6, 14}, {620, 6, 70}, {620, 6, 98},
+};
+static const MFace pump_f[] = {
+    /* the gauge (on the front) */
+    F4(M_TEAL, MF_GLOW | MF_WIND, 0, 1, 2, 3),
+    /* the cabinet */
+    F4(M_KERB, MF_BACK | MF_WIND, 4, 7, 6, 5), F4(M_CONCRETE, MF_WIND, 8, 9, 6, 7), F4(M_KERB, MF_WIND, 10, 8, 7, 4),
+    F4(M_KERB, MF_WIND, 11, 5, 6, 9),
+    /* the tank */
+    F4(M_CREAM, MF_WIND, 12, 15, 14, 13), F4(M_CREAM, MF_WIND, 16, 17, 14, 15), F4(M_CREAM, MF_WIND, 18, 16, 15, 12),
+    F4(M_CREAM, MF_WIND, 19, 13, 14, 17),
+    /* the hose: along the floor */
+    F4(M_GLOW, MF_WIND, 20, 23, 22, 21), F4(M_GLOW, MF_WIND, 21, 22, 25, 24),
+};
+/* case: 16 corners, 7 faces, radius 200 */
+static const MVert case_v[] = {
+    {-100, 55, 62}, {100, 55, 62}, {100, 85, 62}, {-100, 85, 62}, {-100, 55, -62}, {100, 55, -62}, {100, 85, -62},
+    {-100, 85, -62}, {-100, 0, -60}, {-100, 0, 60}, {-100, 140, 60}, {-100, 140, -60}, {100, 0, -60}, {100, 0, 60},
+    {100, 140, 60}, {100, 140, -60},
+};
+static const MFace case_f[] = {
+    /* its band (round the two long sides) */
+    F4(M_GLOW, MF_WIND, 0, 1, 2, 3), F4(M_GLOW, MF_WIND, 4, 7, 6, 5),
+    /* the case */
+    F4(M_CONCRETE, MF_WIND, 8, 9, 10, 11), F4(M_CONCRETE, MF_WIND, 12, 15, 14, 13),
+    F4(M_KERB, MF_WIND, 11, 10, 14, 15), F4(M_CONCRETE, MF_BACK | MF_WIND, 8, 11, 15, 12),
+    F4(M_CONCRETE, MF_BACK | MF_WIND, 9, 13, 14, 10),
 };
 
-/* The ring around the hub, built at start-up: 8 sides, and 4 spokes. Inside Payback (RAM is short) that
+/* ---- end of the station */
+
+/* The ring around the hub, built at start-up: 8 sides (the outer wall hull, the windows of the inner wall lit orange,
+   the roof and the floor orange) and 4 box spokes from the tower's roof (a ridge on top). Over the deck and the bay's
+   mouth: from in front, a little above or below, the lit mouth shows under it. Inside Payback (RAM is short) that
    start-up ran at build time, on this computer (tools/mkconst.py, the host build marked NORMALS_HOST): the
    ring's and the race gate's corners and faces are ROM const there, bit for bit what the code gives. */
 #define RING_N 8
-#define RING_Y 400
-#define RING_NV (RING_N * 4 + 16)
-#define RING_NF (RING_N * 4 + 4)
+#define RING_RO 6600               /* its outer wall's corners, from the middle */
+#define RING_RI 5900               /* its inner wall's */
+#define RING_Y0 700                /* its floor */
+#define RING_Y1 1000               /* its roof */
+#define RING_NV (RING_N * 4 + 24)
+#define RING_NF (RING_N * 4 + 12)
 #if defined(MERGE) && !defined(NORMALS_HOST)
 #define CONST_TABLES
 extern const MVert gen_ring_v[RING_NV], gen_gate_v[16];
@@ -260,7 +478,7 @@ extern const N3 gen_nbuf[];
 #define nbuf ((N3 *)gen_nbuf)
 #define model_init(md)
 #else
-static N3 nbuf[200] EWRAM_BSS;
+static N3 nbuf[360] EWRAM_BSS;
 #endif
 #if defined(MERGE) && !defined(NORMALS_HOST)
 /* the models too are ROM const: each one's normals are the next N(faces) of gen_nbuf, in this order (tests/s2/models.py
@@ -270,18 +488,21 @@ enum {
     O_ROCK = O_RING + RING_NF, O_PED = O_ROCK + N(rock_f), O_HELI = O_PED + N(ped_f), O_BAY = O_HELI + N(heli_f),
     O_RAIDER = O_BAY + N(bay_f), O_CARRIER = O_RAIDER + N(raider_f), O_POD = O_CARRIER + N(carrier_f),
     O_MEDAL = O_POD + N(pod_f), O_CRATE = O_MEDAL + N(medal_f), O_GATE = O_CRATE + N(crate_f), O_BEACON = O_GATE + 8,
-    O_BOOM = O_BEACON + N(beacon_f)
+    O_BOOM = O_BEACON + N(beacon_f), O_HUBN = O_BOOM + N(boom_f), O_HUBD = O_HUBN + N(hubn_f), O_TOWER = O_HUBD + N(hubd_f),
+    O_TOWERD = O_TOWER + N(tower_f), O_MAST = O_TOWERD + N(towerd_f), O_RINGD = O_MAST + N(mast_f),
+    O_KEEL = O_RINGD + N(ringd_f), O_BAYW = O_KEEL + N(keel_f), O_BAYF = O_BAYW + N(bayw_f), O_CART = O_BAYF + N(bayf_f),
+    O_PUMP = O_CART + N(cart_f), O_CASE = O_PUMP + N(pump_f)
 };
-_Static_assert(O_BOOM + N(boom_f) == GEN_NBUF_N, "models.c's list and tools/mkconst.py's differ in length");
+_Static_assert(O_CASE + N(case_f) == GEN_NBUF_N, "models.c's list and tools/mkconst.py's differ in length");
 #define MODEL(m, v, nv, f, nf, r, o) const Model m = {v, f, nv, nf, r, nbuf + (o)}
 MODEL(mdl_car, car_v, N(car_v), car_f, N(car_f), 300, O_CAR);
 MODEL(mdl_arwing, arwing_v, N(arwing_v), arwing_f, N(arwing_f), 450, O_ARWING);
-MODEL(mdl_hub, hub_v, N(hub_v), hub_f, N(hub_f), 2400, O_HUB);
+MODEL(mdl_hub, hub_v, N(hub_v), hub_f, N(hub_f), 3600, O_HUB);
 MODEL(mdl_ring, ring_v, RING_NV, ring_f, RING_NF, 6700, O_RING);
 MODEL(mdl_rock, rock_v, N(rock_v), rock_f, N(rock_f), 270, O_ROCK);
 MODEL(mdl_ped, ped_v, N(ped_v), ped_f, N(ped_f), 130, O_PED);
 MODEL(mdl_heli, heli_v, N(heli_v), heli_f, N(heli_f), 560, O_HELI);
-MODEL(mdl_bay, bay_v, N(bay_v), bay_f, N(bay_f), 2000, O_BAY);
+MODEL(mdl_bay, bay_v, N(bay_v), bay_f, N(bay_f), 2100, O_BAY);
 MODEL(mdl_raider, raider_v, N(raider_v), raider_f, N(raider_f), 420, O_RAIDER);
 MODEL(mdl_carrier, carrier_v, N(carrier_v), carrier_f, N(carrier_f), 1800, O_CARRIER);
 MODEL(mdl_pod, pod_v, N(pod_v), pod_f, N(pod_f), 160, O_POD);
@@ -290,10 +511,23 @@ MODEL(mdl_crate, crate_v, N(crate_v), crate_f, N(crate_f), 170, O_CRATE);
 MODEL(mdl_gate, gate_v, 16, gate_f, 8, 710, O_GATE);
 MODEL(mdl_beacon, beacon_v, N(beacon_v), beacon_f, N(beacon_f), 1700, O_BEACON);
 MODEL(mdl_boom, boom_v, N(boom_v), boom_f, N(boom_f), 260, O_BOOM);
+MODEL(mdl_hubn, hubn_v, N(hubn_v), hubn_f, N(hubn_f), 3600, O_HUBN);
+MODEL(mdl_hubd, hubd_v, N(hubd_v), hubd_f, N(hubd_f), 3600, O_HUBD);
+MODEL(mdl_tower, tower_v, N(tower_v), tower_f, N(tower_f), 1600, O_TOWER);
+MODEL(mdl_towerd, towerd_v, N(towerd_v), towerd_f, N(towerd_f), 1600, O_TOWERD);
+MODEL(mdl_mast, mast_v, N(mast_v), mast_f, N(mast_f), 2500, O_MAST);
+MODEL(mdl_ringd, ringd_v, N(ringd_v), ringd_f, N(ringd_f), 6700, O_RINGD);
+MODEL(mdl_keel, keel_v, N(keel_v), keel_f, N(keel_f), 1900, O_KEEL);
+MODEL(mdl_bayw, bayw_v, N(bayw_v), bayw_f, N(bayw_f), 2100, O_BAYW);
+MODEL(mdl_bayf, bayf_v, N(bayf_v), bayf_f, N(bayf_f), 1900, O_BAYF);
+MODEL(mdl_cart, cart_v, N(cart_v), cart_f, N(cart_f), 150, O_CART);
+MODEL(mdl_pump, pump_v, N(pump_v), pump_f, N(pump_f), 700, O_PUMP);
+MODEL(mdl_case, case_v, N(case_v), case_f, N(case_f), 200, O_CASE);
 void models_init(void) {}
 #else
 Model mdl_car, mdl_arwing, mdl_hub, mdl_ring, mdl_rock, mdl_ped, mdl_heli;
 Model mdl_bay, mdl_raider, mdl_carrier, mdl_pod, mdl_medal, mdl_crate, mdl_gate, mdl_beacon, mdl_boom;
+Model mdl_hubn, mdl_hubd, mdl_tower, mdl_towerd, mdl_mast, mdl_ringd, mdl_keel, mdl_bayw, mdl_bayf, mdl_cart, mdl_pump, mdl_case;
 
 static void setup(Model *md, const MVert *v, int nv, const MFace *f, int nf, int radius, N3 **nb)
 {
@@ -310,33 +544,38 @@ static void setup(Model *md, const MVert *v, int nv, const MFace *f, int nf, int
 #ifndef CONST_TABLES
 static void tables_init(void)
 {
+    /* corners: the outer wall's top and bottom, the inner wall's top and bottom (8 each), then the spokes (6 each) */
     for (int i = 0; i < RING_N; i++) {
         s32 a = i * 65536 / RING_N + 4096, c = fcos(a), s = fsin(a);
-        s32 ro = 6600, ri = 5900, h = RING_Y + 260, l = RING_Y - 260;   /* (above the bay's mouth) */
-        ring_v[i] = (MVert){(s16)((ro * s) >> 14), (s16)h, (s16)((ro * c) >> 14)};
-        ring_v[RING_N + i] = (MVert){(s16)((ro * s) >> 14), (s16)l, (s16)((ro * c) >> 14)};
-        ring_v[2 * RING_N + i] = (MVert){(s16)((ri * s) >> 14), (s16)h, (s16)((ri * c) >> 14)};
-        ring_v[3 * RING_N + i] = (MVert){(s16)((ri * s) >> 14), (s16)l, (s16)((ri * c) >> 14)};
+        ring_v[i] = (MVert){(s16)((RING_RO * s) >> 14), RING_Y1, (s16)((RING_RO * c) >> 14)};
+        ring_v[RING_N + i] = (MVert){(s16)((RING_RO * s) >> 14), RING_Y0, (s16)((RING_RO * c) >> 14)};
+        ring_v[2 * RING_N + i] = (MVert){(s16)((RING_RI * s) >> 14), RING_Y1, (s16)((RING_RI * c) >> 14)};
+        ring_v[3 * RING_N + i] = (MVert){(s16)((RING_RI * s) >> 14), RING_Y0, (s16)((RING_RI * c) >> 14)};
     }
     int nf = 0;
     for (int i = 0; i < RING_N; i++) {
-        int j = (i + 1) % RING_N;
-        ring_f[nf++] = (MFace)F4(M_SHIP, 0, i, j, RING_N + j, RING_N + i);                         /* outside */
-        ring_f[nf++] = (MFace)F4(M_GLOW, MF_GLOW | MF_TWO, 2 * RING_N + i, 2 * RING_N + j, 3 * RING_N + j,
-                                 3 * RING_N + i);                                                   /* windows */
-        ring_f[nf++] = (MFace)F4(i & 1 ? M_STUNT : M_STEEL, 0, i, j, 2 * RING_N + j, 2 * RING_N + i);
-        ring_f[nf++] = (MFace)F4(M_STEEL, 0, RING_N + i, RING_N + j, 3 * RING_N + j, 3 * RING_N + i);
+        int j = (i + 1) % RING_N, ot = 0, ob = RING_N, it = 2 * RING_N, ib = 3 * RING_N;
+        /* (the outer wall carries mdl_ringd's windows: sorted by its farthest corner) */
+        ring_f[nf++] = (MFace)F4(M_SHIP, MF_BACK | MF_WIND, ot + i, ob + i, ob + j, ot + j);
+        ring_f[nf++] = (MFace)F4(M_GLOW, MF_GLOW | MF_WIND, it + i, it + j, ib + j, ib + i);      /* the windows */
+        ring_f[nf++] = (MFace)F4(M_GLOW, MF_WIND, ot + i, ot + j, it + j, it + i);
+        ring_f[nf++] = (MFace)F4(M_GLOW, MF_WIND, ob + i, ib + i, ib + j, ob + j);
     }
+    /* the spokes: from the tower's roof (over its middle, as they turn) down to the inner wall, a ridge along the top */
     int nv = 4 * RING_N;
-    for (int k = 0; k < 4; k++) {                                                                  /* spokes */
-        s32 a = k * 16384, c = fcos(a), s = fsin(a), px = (c * 120) >> 14, pz = (-s * 120) >> 14;
-        s32 x0 = (s * 1600) >> 14, z0 = (c * 1600) >> 14, x1 = (s * 5900) >> 14, z1 = (c * 5900) >> 14;
-        ring_v[nv] = (MVert){(s16)(x0 + px), RING_Y, (s16)(z0 + pz)};
-        ring_v[nv + 1] = (MVert){(s16)(x1 + px), RING_Y, (s16)(z1 + pz)};
-        ring_v[nv + 2] = (MVert){(s16)(x1 - px), RING_Y, (s16)(z1 - pz)};
-        ring_v[nv + 3] = (MVert){(s16)(x0 - px), RING_Y, (s16)(z0 - pz)};
-        ring_f[nf++] = (MFace)F4(M_STEEL, MF_TWO, nv, nv + 1, nv + 2, nv + 3);
-        nv += 4;
+    for (int k = 0; k < 4; k++) {
+        s32 a = k * 16384, c = fcos(a), s = fsin(a);
+        static const s16 at[6][3] = {          /* (from the middle, across, up) */
+            {880, -110, ST_TOWER_Y + 10}, {880, 110, ST_TOWER_Y + 10}, {RING_RI, 110, RING_Y1 - 150},
+            {RING_RI, -110, RING_Y1 - 150}, {880, 0, ST_TOWER_Y + 140}, {RING_RI, 0, RING_Y1 - 20},
+        };
+        for (int n = 0; n < 6; n++)
+            ring_v[nv + n] = (MVert){(s16)((s * at[n][0] + c * at[n][1]) >> 14), at[n][2],
+                                     (s16)((c * at[n][0] - s * at[n][1]) >> 14)};
+        ring_f[nf++] = (MFace)F4(M_STEEL, MF_WIND, nv, nv + 1, nv + 2, nv + 3);
+        ring_f[nf++] = (MFace)F4(M_SHIP, MF_WIND, nv + 1, nv + 4, nv + 5, nv + 2);
+        ring_f[nf++] = (MFace)F4(M_SHIP, MF_WIND, nv, nv + 3, nv + 5, nv + 4);
+        nv += 6;
     }
     for (int i = 0; i < 8; i++) {
         s32 a = i * 8192, c = fcos(a), s = fsin(a);
@@ -356,12 +595,12 @@ void models_init(void)
     N3 *nb = nbuf;
     setup(&mdl_car, car_v, sizeof car_v / sizeof car_v[0], car_f, sizeof car_f / sizeof car_f[0], 300, &nb);
     setup(&mdl_arwing, arwing_v, sizeof arwing_v / sizeof arwing_v[0], arwing_f, sizeof arwing_f / sizeof arwing_f[0], 450, &nb);
-    setup(&mdl_hub, hub_v, sizeof hub_v / sizeof hub_v[0], hub_f, sizeof hub_f / sizeof hub_f[0], 2400, &nb);
+    setup(&mdl_hub, hub_v, N(hub_v), hub_f, N(hub_f), 3600, &nb);
     setup(&mdl_ring, ring_v, RING_NV, ring_f, RING_NF, 6700, &nb);
     setup(&mdl_rock, rock_v, sizeof rock_v / sizeof rock_v[0], rock_f, sizeof rock_f / sizeof rock_f[0], 270, &nb);
     setup(&mdl_ped, ped_v, sizeof ped_v / sizeof ped_v[0], ped_f, sizeof ped_f / sizeof ped_f[0], 130, &nb);
     setup(&mdl_heli, heli_v, sizeof heli_v / sizeof heli_v[0], heli_f, sizeof heli_f / sizeof heli_f[0], 560, &nb);
-    setup(&mdl_bay, bay_v, N(bay_v), bay_f, N(bay_f), 2000, &nb);
+    setup(&mdl_bay, bay_v, N(bay_v), bay_f, N(bay_f), 2100, &nb);
     setup(&mdl_raider, raider_v, N(raider_v), raider_f, N(raider_f), 420, &nb);
     setup(&mdl_carrier, carrier_v, N(carrier_v), carrier_f, N(carrier_f), 1800, &nb);
     setup(&mdl_pod, pod_v, N(pod_v), pod_f, N(pod_f), 160, &nb);
@@ -370,5 +609,17 @@ void models_init(void)
     setup(&mdl_gate, gate_v, 16, gate_f, 8, 710, &nb);
     setup(&mdl_beacon, beacon_v, N(beacon_v), beacon_f, N(beacon_f), 1700, &nb);
     setup(&mdl_boom, boom_v, N(boom_v), boom_f, N(boom_f), 260, &nb);
+    setup(&mdl_hubn, hubn_v, N(hubn_v), hubn_f, N(hubn_f), 3600, &nb);
+    setup(&mdl_hubd, hubd_v, N(hubd_v), hubd_f, N(hubd_f), 3600, &nb);
+    setup(&mdl_tower, tower_v, N(tower_v), tower_f, N(tower_f), 1600, &nb);
+    setup(&mdl_towerd, towerd_v, N(towerd_v), towerd_f, N(towerd_f), 1600, &nb);
+    setup(&mdl_mast, mast_v, N(mast_v), mast_f, N(mast_f), 2500, &nb);
+    setup(&mdl_ringd, ringd_v, N(ringd_v), ringd_f, N(ringd_f), 6700, &nb);
+    setup(&mdl_keel, keel_v, N(keel_v), keel_f, N(keel_f), 1900, &nb);
+    setup(&mdl_bayw, bayw_v, N(bayw_v), bayw_f, N(bayw_f), 2100, &nb);
+    setup(&mdl_bayf, bayf_v, N(bayf_v), bayf_f, N(bayf_f), 1900, &nb);
+    setup(&mdl_cart, cart_v, N(cart_v), cart_f, N(cart_f), 150, &nb);
+    setup(&mdl_pump, pump_v, N(pump_v), pump_f, N(pump_f), 700, &nb);
+    setup(&mdl_case, case_v, N(case_v), case_f, N(case_f), 200, &nb);
 }
 #endif
