@@ -198,21 +198,88 @@ void stars_draw(s32 alt)
     }
 }
 
+static s32 iabs(s32 v) { return v < 0 ? -v : v; }
+
+/* the station's parts (models.c) */
+extern MODEL_ROM Model mdl_hubn, mdl_hubd, mdl_tower, mdl_towerd, mdl_mast, mdl_ringd, mdl_keel, mdl_bayw, mdl_bayf;
+#define ST_NEAR 7000               /* nearer than this along every axis: the details, the mouth open on the hangar */
+#define ST_HUB_R 3600              /* the hub and what stands on it, round its middle (the wings reach 3500) */
+#define ST_BAY_SEEN 5000           /* in front of the mouth nearer than this: what is on the bay's walls and floor */
+
+/* Fox Station: from afar a box with its mouth lit, the tower, the mast, the keel and the ring round them; near, the
+   details too, and in front of the mouth the hangar in it; inside, the hangar and the ring alone. A part the hub hides
+   from where the camera is (the tower from under the deck, unless far enough out to see over its edge) is left out.
+   (Of the faces in one bucket the first drawn ends on top: what stands on another part goes first.) */
+static void station_draw(V3 d, s32 far)
+{
+    static const M3 still = {{ONE, 0, 0}, {0, ONE, 0}, {0, 0, ONE}};
+    Place pl;
+    s32 cx = -d.x, cy = -d.y, cz = -d.z;           /* the camera, from the station's middle */
+    int near = !far && iabs(cx) < ST_NEAR && iabs(cy) < ST_NEAR && iabs(cz) < ST_NEAR;
+    int inside = iabs(cx) < HUB_HX && iabs(cy) < HUB_HY && iabs(cz) < HUB_HZ;
+    model_body = M_CAR;                            /* (the solar wings: M_CAR's own blues) */
+    /* (from the back of the bay, the docked camera, the ring is behind the bay's ceiling) */
+    if (!(inside && cz < 0) && model_place(&pl, station_pos, &ring_m, 256, far, mdl_ring.radius)) {
+        if (near && !inside)
+            model_draw(&mdl_ringd, &pl);
+        model_draw(&mdl_ring, &pl);
+    }
+    if (!model_place(&pl, station_pos, &still, 256, far, ST_HUB_R))
+        return;
+    if (inside) {                                  /* in the hangar, or flying through its mouth */
+        model_draw(&mdl_bayf, &pl);
+        model_draw(&mdl_bayw, &pl);
+        model_draw(&mdl_bay, &pl);
+        return;
+    }
+    s32 span = iabs(cx) + iabs(cz);                /* (at least as far out as the camera is) */
+    int above = cy > HUB_HY;
+    /* over the deck's edge (the hub's half width out) to the tower's roof, the mast's top; under the hub's to the keel */
+    int tower = above || (ST_TOWER_Y - cy) * (HUB_HX - ST_TOWER_R) <= (ST_TOWER_Y - HUB_HY) * (span - ST_TOWER_R);
+    int mast = above || (ST_MAST_Y - cy) * HUB_HX <= (ST_MAST_Y - HUB_HY) * span;
+    int keel = cy < -HUB_HY || (cy + HUB_HY) * (HUB_HX + ST_KEEL_Z0) <= (-HUB_HY - ST_KEEL_Y) * (span - HUB_HX);
+    if (above) {
+        if (mast)
+            model_draw(&mdl_mast, &pl);
+        if (near)
+            model_draw(&mdl_towerd, &pl);
+        model_draw(&mdl_tower, &pl);
+    } else if (keel)
+        model_draw(&mdl_keel, &pl);
+    if (near) {
+        model_draw(&mdl_hubd, &pl);
+        model_draw(&mdl_hubn, &pl);
+    } else
+        model_draw(&mdl_hub, &pl);
+    if (above) {
+        if (keel)
+            model_draw(&mdl_keel, &pl);
+    } else {
+        if (tower) {
+            if (near)
+                model_draw(&mdl_towerd, &pl);
+            model_draw(&mdl_tower, &pl);
+        }
+        if (mast)
+            model_draw(&mdl_mast, &pl);
+    }
+    if (near && cz > HUB_HZ) {                     /* the hangar, seen through its mouth (what is on its walls and floor */
+        if (cz < HUB_HZ + ST_BAY_SEEN) {          /* only from nearer: further out the mouth is a few pixels high) */
+            model_draw(&mdl_bayf, &pl);
+            model_draw(&mdl_bayw, &pl);
+        }
+        model_draw(&mdl_bay, &pl);
+    }
+}
+
 void space_draw(void)
 {
     if (cam.pos.y < 6000)
         return;
-    static M3 still = {{ONE, 0, 0}, {0, ONE, 0}, {0, 0, ONE}};
     Place pl;
     V3 d = vsub(station_pos, cam.pos);
     s32 far = (d.x > 40000 || d.x < -40000 || d.y > 40000 || d.y < -40000 || d.z > 40000 || d.z < -40000) ? 2 : 0;
-    if (model_place(&pl, station_pos, &still, 256, far, mdl_hub.radius)) {
-        model_draw(&mdl_hub, &pl);
-        if (!far)
-            model_draw(&mdl_bay, &pl);                 /* the hangar, seen through its mouth */
-    }
-    if (model_place(&pl, station_pos, &ring_m, 256, far, mdl_ring.radius))
-        model_draw(&mdl_ring, &pl);
+    station_draw(d, far);
     for (int i = 0; i < nrocks; i++) {
         V3 e = vsub(rocks[i].c, cam.pos);
         if (e.x > 30000 || e.x < -30000 || e.y > 30000 || e.y < -30000 || e.z > 30000 || e.z < -30000)
