@@ -56,8 +56,9 @@ def ground(x, y):
     lit = nx * SUN[0] + ny * SUN[1] + nz * SUN[2]
     land = math.sin(11 * nx + 0.8) * math.cos(8 * nz - 0.4) + 0.5 * math.sin(19 * nz + 5 * nx) + 0.35 * math.sin(23 * nx - 7 * nz + 1)
     cloud = math.sin(31 * nz + 5 * math.sin(4 * nx + 0.5)) + 0.6 * math.sin(13 * nx + 23 * nz + 2)
-    if lit < 0:                                             # night: the land is known only by its lights
-        if land > 0.5 and (x * 7 + y * 13 + (x * y) % 11) % 23 == 0:
+    if lit < 0:                                             # night: the land is known only by its lights, the traffic on its
+        u = x // 6                                          # roads in short streaks (a streak is one run: the hub's window
+        if land > 0.5 and (u * 7 + y * 13 + (u * y) % 11) % 23 == 0:    # shows a band of them, and every run costs)
             return WARM
         return NIGHT
     dusk = lit < 0.07

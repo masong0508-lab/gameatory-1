@@ -552,9 +552,10 @@ DOOR_C = {OPS: (189, 197, 246), WORKSHOP: (255, 131, 0), NAV: (41, 90, 222), LOU
 
 def hub():
     """The hub, a tall concourse: seven doors in the bays between its piers, each in its room's colour, one long window
-    over them all (the night sky), the hangar's door in the west end and the lift in the east end, and Sable's bay in the
-    middle: her console, her desk. (The hub is the dearest room to draw: tall polygons cost the renderer by their rows. The
-    piers are flat and stop under the window, which runs on unbroken; the window shows the stars, whose rows have few runs.)"""
+    over them all (the world turning below, its night side and the city's lights at the east end), the hangar's door in the
+    west end and the lift in the east end, and Sable's bay in the middle: her console, her desk. (The hub is the dearest
+    room to draw: tall polygons cost the renderer by their rows. The piers are flat and stop under the window, which runs
+    on unbroken over them.)"""
     c = Slots('hub', pier=(213, 213, 205), wall=(98, 107, 140), floor=(156, 156, 156), dark=(49, 49, 57), ops=DOOR_C[OPS],
               shop=DOOR_C[WORKSHOP], nav=DOOR_C[NAV], rest=DOOR_C[LOUNGE], hall=DOOR_C[TROPHY], comms=DOOR_C[COMMS],
               bunks=DOOR_C[QUARTERS], cream=(255, 255, 222), wood=(164, 115, 74), green=(41, 131, 49), screen=(98, 131, 230),
@@ -567,7 +568,7 @@ def hub():
     r.zmin, r.top, r.scheme = zf, top, c.name
     r.ceil_c, r.floor_c = (c.wall, 0), (c.floor, 3)
     r.window(-2260, 700, 2260, top)
-    r.sky = (180, 2)
+    r.sky = (240, 196)
     m = r.mesh
     m.back_wall(hx, hz, [(0, 700, c.wall)], r.windows)
     m.on_wall(-hx, hx, 690, 716, c.steel)                 # (the window's sill: it covers the sky box's two rows of slack)
@@ -702,7 +703,8 @@ def workshop():
     m = r.mesh
     console(m, -1350, -1130, c.dark, c.steel, c.amber)
     # Pip's bench and the board over it: an outline painted under every tool, and three of them empty
-    for (x, y, w, h, col) in ((-1060, 480, 40, 130, c.paper), (-995, 530, 100, 50, c.red)):
+    for (x, y, w, h, col) in ((-1065, 470, 36, 140, c.paper), (-1010, 540, 90, 44, c.red), (-1000, 400, 70, 34, c.paper),
+                              (-900, 450, 34, 150, c.paper)):
         m.wall_mark(x, x + w, y, y + h, FL + D - 24, col, G if col == c.paper else 0)
     m.box(-1090, -830, 0, 260, FL, FL + D - 20, top=c.steel, front=c.frame, side=c.frame)
     m.wall_mark(-1090, -830, 260, 660, FL + D - 20, c.board, 0, O_PROP)
@@ -795,6 +797,7 @@ def lounge():
     furniture(r)
     m = r.mesh
     m.floor_mark(300, 940, -390, RUG, c.rug)
+    m.on_wall(90, 124, 440, 462, c.cream)                    # (the nose print on the glass, at Pip's height)
     console(m, -1160, -920, c.dark, c.wood, c.amber)
     # the bet board
     for i in range(3):
