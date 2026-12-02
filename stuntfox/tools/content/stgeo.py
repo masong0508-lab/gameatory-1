@@ -984,9 +984,9 @@ def deck():
         m.floor_mark(x, x + 70, FL + 40, FL + 90, c.dent, 0, O_MARK, y=121)
     m.box(-960, -640, 0, 120, FL, FL + 120, top=c.bench, front=c.dark, side=c.dark)
     # the telescope, low on its post, turned down at the city
-    tube(m, (752, 318, FL - 6), (776, 308, FL + 12), 36, c.dark, c.dark)
-    tube(m, (776, 308, FL + 12), (990, 215, FL + 180), 76, c.brass, c.brass)
-    m.box(932, 976, 0, 185, FL + 130, FL + 174, front=c.frame, side=c.frame)
+    tube(m, (750, 318, FL - 8), (772, 310, FL + 10), 30, c.dark, c.dark)
+    tube(m, (772, 310, FL + 10), (1000, 222, FL + 170), 58, c.brass, c.brass)
+    m.box(872, 896, 0, 236, FL + 84, FL + 108, front=c.frame, side=c.frame)
     # the rail
     for x in (-1100, -660, -220, 220, 660, 1100):
         m.wall_mark(x - 10, x + 10, 0, 290, 200, c.rail, 0, O_PROP)
