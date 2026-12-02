@@ -826,7 +826,7 @@ def lounge():
     r.term(T_RECAP, -1040, UZ, 'RECAP', r=124, ly=600)
     r.look('lounge_bets', -740, UZ, r=100, ly=720)
     r.look('lounge_window', 60, UZ, r=120, ly=640)
-    r.look('lounge_plate', 620, UZ, r=140, ly=560)
+    r.look('lounge_plate', 620, UZ, r=140, ly=640)            # (over the plate's top from the right end too, not over its 7)
     r.look('lounge_snacks', 980, UZ, r=112, ly=640)
     return r
 
@@ -878,7 +878,8 @@ def trophy():
 def comms():
     """Comms: dark green-grey, banks of green and amber screens, the two consoles, the board of birthday cards, the old
     radio with its taped dial, the brass bell from the El."""
-    c = Slots('comms', wall=(41, 57, 49), panel=(82, 90, 82), floor=(106, 115, 106), dark=(33, 41, 33), lamp=LAMP,
+    # (the floor an olive grey: a plain grey one is drawn in the very grey of Juno's slacks, and she stood on nothing)
+    c = Slots('comms', wall=(41, 57, 49), panel=(82, 90, 82), floor=(123, 131, 106), dark=(33, 41, 33), lamp=LAMP,
               green=(65, 205, 65), amber=(255, 180, 65), brass=(205, 172, 57), cork=(172, 131, 82), paper=(255, 255, 238),
               red=(205, 49, 49), pink=(238, 156, 148), blue=(98, 131, 230), steel=(148, 148, 148), body=(57, 65, 57))
     hx, hz = 1300, 600
@@ -976,7 +977,7 @@ def deck():
     r.scheme = c.name
     r.ceil_c, r.floor_c = (c.dark, 0), (c.floor, 2)
     r.window(-1140, 150, 1140, 1100)
-    r.sky = (100, 100)
+    r.sky = (130, 100)                                       # (the moon at the screen's x 170, clear of the credits on the top row)
     shell(r, c.wall, c.panel, c.dark, dado=150)
     window_frame(r, c.frame, t=24, mullions=(-570, 0, 570), top=False)
     front(r, c.dark, c.lamp)
@@ -1001,7 +1002,8 @@ def deck():
     r.person(W.ROOK, -330, ZC, cond=W.FF)
     r.look('deck_bench', -800, UZ, r=120, ly=260)
     r.look('deck_rail', 130, UZ, r=120, ly=420)
-    r.look('deck_light', 470, UZ, r=100, ly=560)
+    r.look('deck_light', 470, UZ, r=100, ly=0)               # (no mark: the light is in the sky, which stands still while
+                                                             # the camera follows; a mark in front of the glass would point wide)
     r.look('deck_scope', 860, UZ, r=120, ly=420)
     return r
 
