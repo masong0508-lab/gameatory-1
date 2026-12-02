@@ -970,7 +970,8 @@ void st_draw(void)
 
 u32 st_sig(void)
 {
-    u32 h = stw.room ^ stw.node << 4 ^ stw.term << 8 ^ stw.cur << 13 ^ stw.top << 17 ^ stw.page << 21 ^ stw.confirm << 24 ^ stw.near << 27;
+    u32 h = stw.room ^ stw.node << 4 ^ stw.term << 8 ^ stw.cur << 13 ^ stw.top << 17 ^ stw.page << 21 ^ stw.confirm << 24;
+    h = h * 0x01000193 ^ stw.near;                       /* (all eight bits: shifted up with the rest, a talk and a console of one number were one) */
     h = h * 0x01000193 ^ (u16)stw.x ^ (u32)(u16)stw.z << 16;
     h = h * 0x01000193 ^ (u16)stw.bx ^ (u32)(u16)stw.by << 16;
     h = h * 0x01000193 ^ (u16)stw.bz ^ (u32)(u16)stw.bty << 16;
