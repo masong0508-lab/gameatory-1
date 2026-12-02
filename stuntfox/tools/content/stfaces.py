@@ -430,7 +430,8 @@ def pip(c, mood, big):
         elif mood == 1:
             for (y, x0, x1) in ((31, 29, 37), (32, 29, 37), (33, 30, 37), (34, 31, 36), (35, 32, 35)):
                 c.rect(x0, y, x1, y + 1, (123, 24, 24))
-            c.rect(32, 31, 36, 33, WHITE)
+            c.rect(31, 31, 36, 33, WHITE)                                                               # two front teeth
+            c.rect(33, 31, 34, 33, teed)
             c.rect(32, 34, 35, 36, pinkd)
             c.line([(27.5, 29.5), (28.5, 30.5), (37.5, 30.5), (38.5, 29.5)], ink)
         else:
@@ -667,7 +668,8 @@ def quill(c, mood, big):
             c.poly([(8, 42.5), (11, 41.2), (12, 70), (7, 70)], vestd)
             c.poly([(35, 40.5), (39, 42.5), (41, 70), (37, 70)], vestl)
             c.line([(24.5, 52), (24.5, 70)], vestd)
-            c.line([(12.5, 49.5), (17, 52.2), (23.5, 51.6)], gold, smooth=True)                          # the watch chain
+            if big:
+                c.line([(12.5, 47.2), (17, 49.8), (23.5, 49.2)], gold, smooth=True)                      # the watch chain
             c.poly([(19, 39.5), (24, 41.6), (19.5, 45.5)], tie)                                         # the bow tie
             c.poly([(30.5, 39.2), (25.5, 41.6), (30.5, 45.2)], tie)
             c.poly([(19, 42.5), (24, 41.6), (19.5, 45.5)], tied)
