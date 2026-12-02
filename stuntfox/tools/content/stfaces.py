@@ -3,48 +3,986 @@ here from shapes so that nothing but this text is kept in the repository. statio
 screen's colours (the nearest Payback's palette has: see stpal.py), and station.c draws them.
 
 portraits() -> {who: {'talk': [calm, glad, grave], 'file': picture}}
-    who       stwords.ROOK .. SABLE, FOX, VEX (the pilot and the pirate captain have a file picture; 'talk' may be [])
+    who       stwords.ROOK .. SABLE, FOX, VEX (the pilot and the pirate captain have a file picture only: 'talk' is [])
     picture   rows of (r, g, b), 8 bits a channel: 48 rows of 48 for the dialogue, 64 rows of 64 for the files; no holes
-Flat colours (the screen has 232 of them and no blending), at most about 24 a picture.
+Flat colours (the screen has 232 of them and no blending), at most MAX_COLORS a picture.
 
-THIS IS A STAND-IN: a plain face on the crew member's colour. The real portraits replace it.
+How a picture is made: a person is a function that draws shapes (polygons, ellipses, smooth closed curves, lines) on a
+Pic in "units" (48 units = the side of a dialogue portrait; a file portrait is a wider window on the same drawing, so it
+shows more of the shoulders). A Pic samples every pixel SS x SS times and gives it the colour most of its samples have:
+no blending, so an edge is a clean step and a picture keeps to the few flat colours it was drawn with. Thin lines and
+dots are snapped to whole pixels. `group` draws a dark line round everything drawn inside it (the head's outline),
+`clip` keeps what is drawn inside a shape (the shade on a cheek, an eye under its lid), `at` turns or moves a part (ears
+that droop, a head that tilts).
+
+A look at home: python3 tools/content/stfaces.py OUTDIR writes sheets of every face at 1x and 4x; with
+STATION_PALETTE=<json> (see stpal.py) they show the colours the screen will really use.
 """
+import math
 import os
 import sys
+from contextlib import contextmanager
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import stwords as W                    # noqa: E402
 
-BACK = {W.ROOK: (30, 40, 90), W.PIP: (180, 80, 50), W.NOVA: (30, 50, 130), W.DUSTY: (120, 80, 50), W.QUILL: (40, 90, 50),
-        W.JUNO: (170, 140, 50), W.KESTREL: (60, 60, 70), W.SABLE: (150, 130, 100), W.FOX: (200, 100, 30), W.VEX: (40, 10, 50)}
-FUR = {W.ROOK: (210, 210, 210), W.PIP: (200, 160, 120), W.NOVA: (235, 220, 180), W.DUSTY: (210, 180, 130), W.QUILL: (225, 205, 175),
-       W.JUNO: (180, 160, 140), W.KESTREL: (190, 120, 80), W.SABLE: (100, 70, 50), W.FOX: (235, 125, 45), W.VEX: (20, 20, 30)}
+SS = 4                                 # samples a side in a pixel
+MAX_COLORS = 24                        # the most colours one picture may use
+TALK, FILE = 48, 64                    # the side of a dialogue portrait and of a file portrait, in pixels
 
 
-def face(who, n, mood):
-    c = n / 2
-    rows = []
-    for y in range(n):
-        row = []
-        for x in range(n):
-            dx, dy = (x + 0.5 - c) / (n * 0.34), (y + 0.5 - c * 1.05) / (n * 0.40)
-            px = BACK[who]
-            if dx * dx + dy * dy <= 1:
-                px = FUR[who]
-                ex, ey = abs(x + 0.5 - c) / n, (y + 0.5) / n
-                if 0.10 < ex < 0.17 and 0.40 < ey < 0.47 + (0.02 if mood == 1 else 0):
-                    px = (20, 16, 16)
-                my = 0.70 + (-0.03 if mood == 1 else 0.03 if mood == 2 else 0) * (1 - 6 * ex)
-                if ex < 0.12 and abs(ey - my) < 0.02:
-                    px = (60, 30, 30)
-            row.append(px)
-        rows.append(row)
-    return rows
+# ---- curves ----
+def spline(pts, closed=True, steps=6):
+    """A smooth curve through the points (Catmull-Rom), as a list of points. A point written (x, y, 1) is a corner."""
+    n = len(pts)
+    out = []
+    for i in range(n if closed else n - 1):
+        p1, p2 = pts[i], pts[(i + 1) % n]
+        p0 = p1 if len(p1) > 2 or (not closed and i == 0) else pts[(i - 1) % n]
+        p3 = p2 if len(p2) > 2 or (not closed and i == n - 2) else pts[(i + 2) % n]
+        for s in range(steps):
+            t = s / steps
+            t2, t3 = t * t, t * t * t
+            out.append(tuple(0.5 * (2 * p1[k] + (p2[k] - p0[k]) * t + (2 * p0[k] - 5 * p1[k] + 4 * p2[k] - p3[k]) * t2 +
+                                    (3 * p1[k] - p0[k] - 3 * p2[k] + p3[k]) * t3) for k in (0, 1)))
+    if not closed:
+        out.append(tuple(pts[-1][:2]))
+    return out
+
+
+def oval(cx, cy, rx, ry, rot=0.0, n=28, a0=0.0, a1=360.0):
+    """An ellipse (or the arc of one from a0 to a1 degrees, clockwise on the screen from 3 o'clock) as points."""
+    cr, sr = math.cos(math.radians(rot)), math.sin(math.radians(rot))
+    out = []
+    full = a1 - a0 >= 360
+    for i in range(n if full else n + 1):
+        a = math.radians(a0 + (a1 - a0) * i / n)
+        x, y = rx * math.cos(a), ry * math.sin(a)
+        out.append((cx + x * cr - y * sr, cy + x * sr + y * cr))
+    return out
+
+
+# ---- the picture ----
+class Pic:
+    def __init__(self, n=TALK, win=(0.0, 0.0, 48.0)):
+        """n pixels a side, showing the square of the drawing whose corner is (win[0], win[1]) and whose side is win[2] units."""
+        self.n, self.m = n, n * SS
+        k = self.m / win[2]
+        self.px = n / win[2]                           # pixels a unit
+        self.tf = [(k, 0.0, 0.0, k, -win[0] * k, -win[1] * k)]
+        self.buf = [bytearray(self.m) for _ in range(self.m)]
+        self.rgb = [None]                              # colour number -> (r, g, b); 0 is "nothing drawn yet"
+        self.ids = {}
+        self.rec = None                                # the spans of the group being drawn
+        self.mask = None                               # the clip: for each sample row, the runs that may be drawn
+
+    # -- plumbing --
+    def _id(self, col):
+        i = self.ids.get(col)
+        if i is None:
+            assert len(col) == 3 and all(isinstance(v, int) and 0 <= v <= 255 for v in col), col
+            i = self.ids[col] = len(self.rgb)
+            self.rgb.append(col)
+            assert i < 256
+        return i
+
+    def _pt(self, p):
+        a, b, c, d, e, f = self.tf[-1]
+        return (a * p[0] + c * p[1] + e, b * p[0] + d * p[1] + f)
+
+    def _span(self, j, i0, i1, cid):
+        if self.mask is not None:
+            for (a, b) in self.mask[j]:
+                if a < i1 and b > i0:
+                    self._put(j, max(a, i0), min(b, i1), cid)
+        else:
+            self._put(j, i0, i1, cid)
+
+    def _put(self, j, i0, i1, cid):
+        if self.rec is not None:
+            self.rec.append((j, i0, i1, cid))
+        else:
+            self.buf[j][i0:i1] = bytes((cid,)) * (i1 - i0)
+
+    def _runs(self, pts):
+        """The sample runs of a polygon (even-odd): {row: [(i0, i1), ...]}; pts are in samples."""
+        m = self.m
+        cross = {}
+        for k in range(len(pts)):
+            (x0, y0), (x1, y1) = pts[k - 1], pts[k]
+            if y0 > y1:
+                x0, y0, x1, y1 = x1, y1, x0, y0
+            j0, j1 = max(0, math.ceil(y0 - 0.5)), min(m, math.ceil(y1 - 0.5))
+            if j0 >= j1:
+                continue
+            s = (x1 - x0) / (y1 - y0)
+            x = x0 + (j0 + 0.5 - y0) * s
+            for j in range(j0, j1):
+                cross.setdefault(j, []).append(x)
+                x += s
+        runs = {}
+        for j, xs in cross.items():
+            xs.sort()
+            row = []
+            for k in range(0, len(xs) - 1, 2):
+                i0, i1 = max(0, math.ceil(xs[k] - 0.5)), min(m, math.ceil(xs[k + 1] - 0.5))
+                if i0 < i1:
+                    row.append((i0, i1))
+            if row:
+                runs[j] = row
+        return runs
+
+    def _pixel(self, x, y, cid):
+        """A whole pixel (if its middle is inside the clip)."""
+        if not (0 <= x < self.n and 0 <= y < self.n):
+            return
+        if self.mask is not None:
+            mid = x * SS + SS // 2
+            if not any(a <= mid < b for (a, b) in self.mask[y * SS + SS // 2]):
+                return
+        for j in range(y * SS, y * SS + SS):
+            self._put(j, x * SS, x * SS + SS, cid)
+
+    # -- shapes --
+    def poly(self, pts, col):
+        cid = self._id(col)
+        for j, row in self._runs([self._pt(p) for p in pts]).items():
+            for (i0, i1) in row:
+                self._span(j, i0, i1, cid)
+
+    def ell(self, cx, cy, rx, ry, col, rot=0.0):
+        self.poly(oval(cx, cy, rx, ry, rot), col)
+
+    def blob(self, pts, col, steps=6):
+        self.poly(spline(pts, True, steps), col)
+
+    def rect(self, x0, y0, x1, y1, col):
+        self.poly([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], col)
+
+    def dot(self, x, y, col):
+        """The one pixel under a point of the drawing."""
+        sx, sy = self._pt((x, y))
+        self._pixel(int(sx // SS), int(sy // SS), self._id(col))
+
+    def line(self, pts, col, w=1.0, smooth=False, closed=False):
+        """A line through the points, w units wide. Up to a pixel and a half wide it is drawn pixel by pixel, one pixel
+        thick with no doubled corners; wider, as a filled band with round ends."""
+        if smooth and len(pts) > 2:
+            pts = spline(pts, closed, 8)
+            closed = False if not closed else True
+        if closed:
+            pts = list(pts) + [pts[0]]
+        if w * self.px < 1.5:
+            cid = self._id(col)
+            path = []
+            sp = [self._pt(p) for p in pts]
+            for k in range(len(sp) - 1):
+                (x0, y0), (x1, y1) = sp[k], sp[k + 1]
+                n = max(1, int(max(abs(x1 - x0), abs(y1 - y0)) / (SS / 4.0)) + 1)
+                for s in range(n + 1):
+                    q = (int((x0 + (x1 - x0) * s / n) // SS), int((y0 + (y1 - y0) * s / n) // SS))
+                    if not path or path[-1] != q:
+                        path.append(q)
+            k = 1
+            while k < len(path) - 1:                   # no L-shaped corners: drop the pixel in the elbow
+                (ax, ay), (bx, by), (cx, cy) = path[k - 1], path[k], path[k + 1]
+                if abs(ax - cx) == 1 and abs(ay - cy) == 1 and (bx == ax or bx == cx) and (by == ay or by == cy):
+                    del path[k]
+                else:
+                    k += 1
+            for (x, y) in path:
+                self._pixel(x, y, cid)
+            return
+        r = w / 2.0
+        for k in range(len(pts) - 1):
+            (x0, y0), (x1, y1) = pts[k][:2], pts[k + 1][:2]
+            d = math.hypot(x1 - x0, y1 - y0)
+            if d > 1e-6:
+                nx, ny = -(y1 - y0) / d * r, (x1 - x0) / d * r
+                self.poly([(x0 + nx, y0 + ny), (x1 + nx, y1 + ny), (x1 - nx, y1 - ny), (x0 - nx, y0 - ny)], col)
+            self.poly(oval(x0, y0, r, r, n=10), col)
+        self.poly(oval(pts[-1][0], pts[-1][1], r, r, n=10), col)
+
+    # -- contexts --
+    @contextmanager
+    def at(self, rot=0.0, about=(0.0, 0.0), dx=0.0, dy=0.0, sx=1.0, sy=1.0):
+        """Inside, the drawing is scaled by (sx, sy) and turned rot degrees (clockwise on the screen) about a point, then moved."""
+        cr, sr = math.cos(math.radians(rot)), math.sin(math.radians(rot))
+        la, lb, lc, ld = cr * sx, sr * sx, -sr * sy, cr * sy
+        le, lf = about[0] + dx - la * about[0] - lc * about[1], about[1] + dy - lb * about[0] - ld * about[1]
+        a, b, c, d, e, f = self.tf[-1]
+        self.tf.append((a * la + c * lb, b * la + d * lb, a * lc + c * ld, b * lc + d * ld, a * le + c * lf + e, b * le + d * lf + f))
+        try:
+            yield
+        finally:
+            self.tf.pop()
+
+    @contextmanager
+    def clip(self, *shapes):
+        """Inside, only what falls in the shapes (lists of points; within the clip already set, if any) is drawn."""
+        new = [[] for _ in range(self.m)]
+        for pts in shapes:
+            for j, row in self._runs([self._pt(p) for p in pts]).items():
+                if self.mask is None:
+                    new[j].extend(row)
+                else:
+                    for (i0, i1) in row:
+                        new[j].extend((max(a, i0), min(b, i1)) for (a, b) in self.mask[j] if a < i1 and b > i0)
+        old, self.mask = self.mask, new
+        try:
+            yield
+        finally:
+            self.mask = old
+
+    @contextmanager
+    def group(self, ink):
+        """Inside, everything drawn is one cut-out: a one-pixel line of `ink` is drawn round it, under it."""
+        assert self.rec is None
+        self.rec = []
+        try:
+            yield
+        finally:
+            spans, self.rec = self.rec, None
+            n, m = self.n, self.m
+            tmp = [bytearray(m) for _ in range(m)]
+            for (j, i0, i1, cid) in spans:
+                tmp[j][i0:i1] = b'\1' * (i1 - i0)
+            half = SS * SS // 2
+            inside = [[sum(tmp[y * SS + a][x * SS:x * SS + SS].count(1) for a in range(SS)) >= half for x in range(n)] for y in range(n)]
+            cid = self._id(ink)
+            for y in range(n):
+                for x in range(n):
+                    if not inside[y][x] and ((x and inside[y][x - 1]) or (x + 1 < n and inside[y][x + 1]) or
+                                             (y and inside[y - 1][x]) or (y + 1 < n and inside[y + 1][x])):
+                        for j in range(y * SS, y * SS + SS):
+                            self.buf[j][x * SS:x * SS + SS] = bytes((cid,)) * SS
+            for (j, i0, i1, cid) in spans:
+                self.buf[j][i0:i1] = bytes((cid,)) * (i1 - i0)
+
+    # -- the result --
+    def rows(self):
+        """The picture: n rows of n (r, g, b). Every pixel takes the colour most of its samples have."""
+        n, buf, rgb = self.n, self.buf, self.rgb
+        full = SS * SS
+        mid = [SS * (SS // 2 - 1) + SS // 2 - 1, SS * (SS // 2 - 1) + SS // 2, SS * (SS // 2) + SS // 2 - 1, SS * (SS // 2) + SS // 2]
+        out = []
+        for y in range(n):
+            rs = buf[y * SS:y * SS + SS]
+            row = []
+            for x in range(n):
+                b = b''.join(r[x * SS:x * SS + SS] for r in rs)
+                c = b[0]
+                if b.count(c) != full:
+                    # the most samples; then the most of the four in the middle; then the colour made last
+                    c = max(set(b), key=lambda v: (b.count(v), sum(b[i] == v for i in mid), v))
+                assert c, 'a hole at %d, %d' % (x, y)
+                row.append(rgb[c])
+            out.append(row)
+        return out
+
+
+# ---- parts every face shares ----
+INK = (32, 24, 16)                     # the line round a head
+BLACK, WHITE = (8, 8, 8), (255, 255, 255)
+
+
+def cut(pts, px, py, nx, ny):
+    """The part of a convex polygon on the side of the line through (px, py) that its normal (nx, ny) points to."""
+    out = []
+    for k in range(len(pts)):
+        a, b = pts[k - 1], pts[k]
+        da, db = (a[0] - px) * nx + (a[1] - py) * ny, (b[0] - px) * nx + (b[1] - py) * ny
+        if da >= 0:
+            out.append(a)
+        if (da < 0) != (db < 0):
+            t = da / (da - db)
+            out.append((a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t))
+    return out
+
+
+def eye(c, x, y, rx, ry, iris, look=(0.0, 0.0), top=0.0, bot=0.0, slant=0.0, white=WHITE, pupil=BLACK, ir=None, pr=None,
+        lash=INK, lw=1.0, glint=(1.0, -1.0), rot=0.0, under=None):
+    """An eye. The opening is an oval cut by the lids: top and bot say how far the upper and the lower lid have closed
+    (0 open .. 1 shut), slant turns the upper lid (degrees; positive lowers its right end). look moves the iris."""
+    o = oval(x, y, rx, ry, rot, 20)
+    s = math.radians(slant)
+    if top > 0:
+        o = cut(o, x, y - ry + 2 * ry * top, -math.sin(s), math.cos(s))
+    if bot > 0:
+        o = cut(o, x, y + ry - 2 * ry * bot, 0.0, -1.0)
+    if len(o) < 3:
+        return
+    if lash:
+        c.poly([(px, py - lw) for (px, py) in o], lash)
+    if under:
+        c.poly([(px, py + 0.8) for (px, py) in o], under)
+    c.poly(o, white)
+    ir = ir or min(rx, ry) * 0.8
+    with c.clip(o):
+        c.ell(x + look[0], y + look[1], ir, ir, iris)
+        if pupil and pr != 0:
+            c.ell(x + look[0], y + look[1], pr or ir * 0.55, pr or ir * 0.55, pupil)
+        if glint:
+            c.dot(x + look[0] + glint[0], y + look[1] + glint[1], WHITE)
+
+
+def backdrop(c, lo, hi, kind='disc', at=(24.0, 22.0), r=21.0):
+    """The two tones behind a head: a light disc on a darker field, or a slanted or level split."""
+    c.rect(-30, -30, 80, 90, lo)
+    if kind == 'disc':
+        c.ell(at[0], at[1], r, r, hi)
+    elif kind == 'slant':
+        c.poly([(-30, -30), (80, -30), (80, at[1] - 16), (-30, at[1] + 22)], hi)
+    elif kind == 'band':
+        c.rect(-30, -30, 80, at[1], hi)
+
+
+# ---- the crew ----
+def pip(c, mood, big):
+    fur, furd, furl = (205, 139, 90), (172, 115, 74), (230, 164, 115)
+    cream, creamd = (255, 230, 205), (230, 190, 160)
+    pink, pinkd = (246, 172, 172), (213, 123, 123)
+    tee, teed = (246, 246, 246), (197, 197, 197)
+    ov, ovd = (222, 100, 16), (172, 65, 0)
+    ink = (65, 40, 24)
+    backdrop(c, (41, 90, 222), (74, 115, 222))
+    droop = (0, 0, 0)[mood] if mood != 2 else 38
+    # shoulders
+    with c.group(ink):
+        body = spline([(6, 64), (7.5, 46), (13, 41), (20, 39.5), (29, 39.5), (35, 41), (40.5, 46), (42, 64)])
+        c.poly(body, tee)
+        with c.clip(body):
+            c.poly([(6, 64), (7.5, 46), (13, 41), (15, 40.5), (12, 47), (11, 64)], teed)
+            c.poly([(13.5, 41.5), (18, 39.5), (20, 64), (15, 64)], ov)
+            c.poly([(29.5, 39.5), (33.5, 40.5), (33, 64), (28.5, 64)], ov)
+            c.rect(17, 45.5, 31, 64, ov)
+            c.poly([(13.5, 41.5), (15, 41), (17, 64), (15, 64)], ovd)
+            c.rect(20, 45.5, 28.5, 46.5, ovd)
+    # head
+    with c.group(ink):
+        with c.at(rot=droop, about=(31.5, 16)):
+            c.ell(35, 11.5, 6.2, 6.8, fur)
+            c.ell(35.3, 11.8, 3.9, 4.5, pink)
+        head = spline([(24, 13.5), (31.5, 15), (36.5, 20.5), (38.5, 27), (37.5, 33.5), (32, 38), (24, 39.5), (16, 38), (11, 33.5), (10, 26.5), (12, 19.5), (17, 14.8)])
+        c.poly(head, fur)
+        with c.clip(head):
+            c.blob([(9, 24), (13, 26), (14.5, 31), (18, 35.5), (24, 37.5), (30, 37.5), (36, 35), (38, 36), (30, 41), (18, 41), (9, 36)], furd)
+            c.blob([(20, 13), (27, 13.5), (32, 16), (29, 17.5), (22, 16.5)], furl)
+        with c.at(rot=-droop, about=(15, 19)):
+            c.ell(10.5, 13.5, 8, 8.2, fur)
+            c.ell(10.2, 13.6, 5.6, 5.8, pink)
+            with c.clip(oval(10.2, 13.6, 5.6, 5.8)):
+                c.ell(8.2, 15.6, 5.6, 5.8, pinkd)
+            c.line(oval(10.5, 13.5, 8, 8.2, a0=-38, a1=62, n=10), ink)
+        # the muzzle
+        c.blob([(26, 28), (31, 26), (36, 26.5), (39, 29.5), (37.5, 33.5), (32.5, 37), (27, 36.5), (24.5, 32.5)], cream)
+        with c.clip(head):
+            c.blob([(25, 33), (29, 35.5), (34, 35.5), (38, 32.5), (38, 37), (30, 39), (24.5, 37)], creamd)
+        # the goggles, pushed up
+        c.line([(11.5, 20.5), (17, 17.6), (25, 16.8), (32, 17), (37, 19.5)], (82, 57, 32), w=2.2, smooth=True)
+        for (gx, gy, rx, ry) in ((19, 17.2, 4.3, 3.6), (30.3, 16.6, 3.5, 3.3)):
+            c.ell(gx, gy, rx, ry, (205, 172, 57))
+            c.ell(gx, gy, rx - 1, ry - 1, (24, 49, 16))
+            c.dot(gx + 0.6, gy - 1.2, (106, 213, 106))
+        # eyes
+        top, bot, sl = ((0.0, 0.0, 0), (0.0, 0.34, 0), (0.28, 0.0, 14))[mood]
+        eye(c, 19.5, 26, 3.1, 3.7, (57, 32, 16), look=(0.5, 0.2), top=top, bot=bot, slant=-sl, lash=ink)
+        eye(c, 30.6, 25.2, 2.4, 3.4, (57, 32, 16), look=(0.4, 0.2), top=top, bot=bot, slant=sl, lash=ink)
+        # nose and mouth
+        c.ell(36.6, 28.2, 2.1, 1.6, (238, 120, 120))
+        if mood == 0:
+            c.line([(36, 30), (35.5, 32), (33.5, 33.6), (30.5, 33.2)], ink, smooth=True)
+        elif mood == 1:
+            mouth = spline([(28.5, 31.2), (32, 32.3), (36.4, 30.6), (36.2, 34), (33, 36.6), (29.6, 35.2)])
+            c.poly(mouth, (131, 24, 24))
+            with c.clip(mouth):
+                c.ell(32.5, 36.6, 2.6, 1.6, (238, 120, 120))
+                c.rect(32.2, 31, 35.2, 33.5, WHITE)
+            c.line([(33.7, 32), (33.7, 33.2)], (197, 197, 197))
+            c.line([(28.5, 31.2), (32, 32.3), (36.4, 30.6)], ink, smooth=True)
+        else:
+            c.line([(36, 30), (35.6, 31.6)], ink)
+            c.ell(34, 33.2, 1.3, 1.0, ink)
+        c.blob([(14, 30.5), (16.5, 30), (17, 31.8), (15, 32.6)], (98, 74, 57))
+
+def rook(c, mood, big):
+    wht, whtd, whtdd = (246, 246, 246), (205, 205, 205), (164, 164, 164)
+    blk, blkl = (24, 24, 24), (74, 74, 74)
+    gry, gryd = (123, 123, 123), (90, 90, 90)
+    navy, navyd, navyl = (0, 32, 98), (0, 24, 74), (0, 41, 139)
+    brass, brassd = (222, 197, 82), (189, 139, 41)
+    backdrop(c, (115, 123, 98), (139, 139, 115))
+    with c.group(INK):
+        body = spline([(-8, 70), (-5, 46), (2, 41), (11, 37.5), (21, 35.5), (32, 36), (41, 38), (49, 41.5), (54, 47), (56, 70)])
+        c.poly(body, navy)
+        with c.clip(body):
+            c.poly([(-8, 70), (-5, 46), (2, 41), (9, 38.5), (6, 47), (7, 70)], navyd)
+            c.poly([(40, 38), (49, 41.5), (54, 47), (56, 70), (47, 70), (45, 46)], navyl)
+            c.poly([(10, 39), (12.5, 31), (22, 35), (31, 36.5), (37.5, 33), (39.5, 39.5), (31.5, 42.5), (21, 42)], navyl)   # the collar
+            c.line([(10, 39), (21, 42), (31.5, 42.5), (39.5, 39.5)], navyd)
+            c.line([(31.3, 36.5), (31.5, 42.5), (31, 70)], navyd)
+            c.poly([(1, 41.8), (9, 38.4), (10.2, 40.6), (2.2, 44.2)], brass)
+            c.poly([(41, 38.4), (48.5, 41.6), (47.5, 44), (40, 40.6)], brass)
+            for by in (46.5, 52.5, 58.5):
+                c.rect(33.5, by, 35.5, by + 2, brass)
+    with c.group(INK):
+        c.ell(32.2, 8.4, 3.5, 3.5, wht)
+        c.ell(32.4, 8.9, 2.0, 2.0, blk)
+        head = spline([(22, 8.5), (29, 9.5), (34.5, 13.5), (37.8, 19), (41, 23.6), (42.8, 27.4), (41.2, 31.2), (36, 33.6), (30, 35.6), (22, 36.2), (14, 34.2), (9, 28.8), (7.5, 21), (10, 13.5), (15.5, 9.6)])
+        c.poly(head, wht)
+        with c.clip(head):
+            c.blob([(4, 8), (14, 7), (12, 15), (10.5, 23), (13.5, 30.5), (19, 37), (10, 39), (3, 30)], gry)
+            c.blob([(4, 20), (9.5, 22), (11.5, 29), (16.5, 35), (12, 39), (3, 32)], gryd)
+            c.blob([(15, 31), (22, 33), (30, 33), (37, 31.4), (42, 31.6), (37, 37), (22, 38.5), (13, 36)], whtd)
+            # the two stripes
+            c.blob([(39.6, 24.9), (35, 22.3), (30, 19.3), (26, 15.2), (22.5, 11.2), (17.5, 8.8), (12, 8.6), (9.6, 12), (10.6, 16.5), (13, 21), (17.5, 25), (24, 27), (31, 27.4), (36.5, 27.6), (40, 27.2)], blk)
+            c.blob([(40.6, 23.9), (37, 21), (33.6, 16.8), (31.2, 12.2), (30.4, 8), (36, 8), (41, 17), (43, 23.5)], blk)
+            c.blob([(13, 13), (17, 11), (21, 13.5), (24, 17), (19, 15.5)], blkl)
+        c.ell(11.6, 10.4, 4.3, 4.3, wht)
+        c.ell(12, 10.9, 2.6, 2.6, blk)
+        # eyes under heavy brows
+        top, bot, sl = ((0.22, 0.0, 0), (0.15, 0.28, 0), (0.42, 0.0, 16))[mood]
+        eye(c, 22.6, 20.8, 2.6, 2.1, (90, 57, 24), top=top, bot=bot, slant=sl, lash=None, look=(0.6, 0.0), glint=None, pr=0.9)
+        eye(c, 35, 19.8, 1.8, 1.9, (90, 57, 24), top=top, bot=bot, slant=-sl, lash=None, look=(0.4, 0.0), glint=None, pr=0.8)
+        b0, b1 = ((0.0, 0.0), (-0.9, -0.5), (-0.4, 1.5))[mood]
+        c.poly([(18, 17.3 + b0), (27.2, 17.0 + b1), (27.4, 19.0 + b1), (18.4, 18.9 + b0)], whtd)
+        c.poly([(32.2, 16.6 + b1), (37, 16.9 + b0), (37.4, 18.3 + b0), (32.2, 18.5 + b1)], whtd)
+        # nose and mouth
+        c.blob([(40.2, 25.4), (42.6, 25), (44, 26.8), (43.2, 28.8), (40.8, 28.6)], blk)
+        c.dot(42.2, 25.8, blkl)
+        if mood == 0:
+            c.line([(41.6, 30.6), (37, 31.4), (32, 31.2)], INK, smooth=True)
+        elif mood == 1:
+            c.line([(41.6, 30.6), (37, 31.6), (32.6, 31), (30.6, 29.4)], INK, smooth=True)
+        else:
+            c.line([(41.6, 30.6), (37, 31.2), (32.4, 31.6), (30.8, 33)], INK, smooth=True)
+            c.line([(26.5, 30.5), (27, 33.5)], whtdd)
+
+
+def nova(c, mood, big):
+    wht, whtd = (255, 255, 255), (213, 213, 213)
+    taw, tawd, tawl = (205, 172, 57), (172, 106, 24), (222, 197, 82)
+    rim = (148, 82, 8)
+    coat, coatd, coatl = (0, 49, 172), (0, 41, 139), (0, 65, 213)
+    scarf, scarfd = (255, 238, 222), (230, 205, 180)
+    brass = (255, 238, 90)
+    backdrop(c, (0, 24, 74), (0, 32, 115))
+    for (sx, sy) in ((4, 5), (42, 4), (45, 17), (3, 27), (9, 14), (38, 30), (50, 8), (-2, 12), (49, 33)):
+        c.dot(sx, sy, (255, 255, 189))
+    with c.group(INK):
+        body = spline([(0, 70), (2, 49), (7, 43.5), (15, 40), (24, 38.5), (33, 39.5), (40, 43), (44.5, 49), (46, 70)])
+        c.poly(body, coat)
+        with c.clip(body):
+            c.poly([(0, 70), (2, 49), (7, 43.5), (12, 41), (10, 50), (10, 70)], coatd)
+            c.poly([(36, 41), (40, 43), (44.5, 49), (46, 70), (40, 70), (39, 50)], coatl)
+            c.blob([(13, 41.5), (15, 36), (24, 38), (33, 37), (36.5, 40.5), (33, 44.5), (24, 46), (16, 45)], scarf)
+            c.blob([(13, 43), (16, 43.5), (24, 45), (32, 43.5), (33, 45.5), (24, 47.5), (15, 46.5)], scarfd)
+            c.line([(22, 46.5), (20.5, 70)], coatd)
+            c.rect(10.5, 48.5, 13.5, 49.5, brass)          # the star pin
+            c.rect(11.5, 47.5, 12.5, 50.5, brass)
+    tilt = (0, 7, 0)[mood]
+    narrow = (1.0, 1.0, 0.88)[mood]
+    with c.group(INK), c.at(rot=tilt, about=(25, 38)), c.at(sx=narrow, about=(26, 22)):
+        head = spline([(23, 7.5), (30, 8.5), (36, 12.5), (39.5, 19.5), (39, 26.5), (35.5, 32), (30, 35.5), (26, 37), (20, 35.5), (13, 31.5), (8.5, 25), (7.5, 17.5), (10.5, 11.5), (16, 8.5)])
+        c.poly(head, taw)
+        with c.clip(head):
+            c.blob([(6, 16), (10, 18), (11, 25), (15, 31), (21, 35.5), (26, 38), (14, 38), (5, 28)], tawd)
+            c.blob([(18, 8), (26, 7.5), (33, 10), (28, 10.5), (20, 10.5)], tawl)
+            for (fx, fy) in ((14, 12), (19, 9.5), (25, 9), (11, 16.5), (31, 10.5), (10.5, 21.5)):
+                c.dot(fx, fy, (164, 164, 164))
+        heart = [(28, 13.5), (32, 10.8), (36, 12.2), (38.2, 17), (37.8, 23), (35, 29), (31, 33.5), (28, 35.6, 1), (24, 33.5), (18, 29.5), (13.5, 24), (12.5, 17.5), (15.5, 12.6), (20.5, 10.8), (25, 11.6)]
+        with c.at(sx=1.1, sy=1.08, about=(26, 22)):
+            c.blob(heart, rim)
+        face = spline(heart)
+        c.poly(face, wht)
+        with c.clip(face):
+            c.blob([(11, 20), (15, 25), (20, 30.5), (27, 34.5), (33, 31), (38, 24), (38, 36), (12, 36)], whtd)
+        # the eyes, behind round glasses
+        top = (0.0, 0.5, 0.0)[mood]
+        grow = (0.0, 0.0, 0.5)[mood]
+        iris = (57, 32, 16)
+        for (ex, ey, rx, ry) in ((20.6, 21, 3.5, 3.7), (33, 20.6, 2.6, 3.5)):
+            if mood == 2:
+                eye(c, ex, ey, rx + grow, ry + grow, iris, top=top, ir=rx - 0.5, pr=rx - 0.5, lash=INK, glint=(0.8, -1.2))
+            else:
+                eye(c, ex, ey, rx, ry, iris, top=top, ir=rx + 1, pr=rx + 1, lash=INK, glint=(0.8, -1.2))
+        if mood == 2:
+            c.line([(16.5, 15.2), (20.5, 14), (24, 14.8)], INK, smooth=True)
+            c.line([(30.4, 14.6), (33.4, 13.8), (36, 15)], INK, smooth=True)
+        c.poly([(26.6, 22.6), (29.4, 22.4), (29.8, 26), (28.4, 29.8), (27, 26.6)], (255, 205, 172))
+        c.line([(28.4, 29.8), (27, 26.6)], (213, 139, 98))
+        c.line(oval(20.6, 21, 5.6, 5.6), brass, closed=True)
+        c.line(oval(33.2, 20.6, 4.4, 5.3), brass, closed=True)
+        c.line([(26.2, 20.2), (28.8, 20)], brass)
+        c.line([(15, 20.4), (9.5, 18.6)], brass)
+
+
+def dusty(c, mood, big):
+    fur, furd, furl = (172, 148, 115), (131, 106, 74), (205, 180, 156)
+    cream, creamd = (255, 238, 230), (230, 205, 180)
+    jac, jacd, jacl = (106, 82, 49), (74, 57, 32), (139, 98, 57)
+    red, redd = (230, 0, 0), (172, 0, 0)
+    ink = (41, 32, 16)
+    backdrop(c, (106, 8, 8), (139, 32, 32))
+    back = (0, 0, 50)[mood]
+    with c.group(ink):
+        body = spline([(-4, 70), (-2, 50), (4, 45), (13, 41.5), (22, 40), (32, 40.5), (40, 43.5), (46, 49), (48, 70)])
+        c.poly(body, jac)
+        with c.clip(body):
+            c.poly([(-4, 70), (-2, 50), (4, 45), (10, 42.5), (8, 52), (8, 70)], jacd)
+            c.poly([(38, 43), (46, 49), (48, 70), (42, 70), (41, 52)], jacl)
+            c.blob([(15, 42), (17, 36), (24, 38), (31, 38), (34, 41.5), (30, 46), (22, 46.5)], red)       # the bandana
+            c.blob([(15, 43.5), (22, 45), (30, 44.5), (31, 46.5), (22, 48)], redd)
+            c.poly([(24, 45.5), (29, 45.5), (27, 52), (25.5, 52)], red)
+            c.poly([(8, 41.5), (15.5, 40.2), (14.5, 46.5), (11, 50)], jacl)                               # the collar
+            c.poly([(34, 40.8), (40, 43.5), (39.5, 50), (35, 46.5)], jacl)
+            c.rect(3, 52, 11, 60, (255, 238, 90))                                                       # the patch: number 7
+            c.line([(5, 54), (9, 54), (6.5, 58.5)], ink)
+    with c.group(ink):
+        # ears
+        with c.at(rot=back * 0.6, about=(28, 15)):
+            c.poly(spline([(24.5, 15), (27.5, 8), (30.8, 2, 1), (33, 9.5), (32.5, 18)]), fur)
+            c.poly(spline([(26.6, 14), (28.6, 8.2), (30.4, 5, 1), (31.4, 10.5), (30.8, 15.5)]), creamd)
+        head = spline([(21, 13), (27, 13), (31.5, 16), (34.2, 20), (38.5, 23.6), (43.2, 26), (45.2, 28.6), (43.6, 31.6), (38, 33.2), (33, 35.8), (27, 38.2), (20, 37.6), (14.5, 35.5), (10.5, 33.5, 1), (11.5, 29.5), (9, 27, 1), (10.5, 23), (12.5, 17), (16, 14)])
+        c.poly(head, fur)
+        with c.clip(head):
+            c.blob([(8, 20), (12, 24), (13, 30), (17, 34.5), (22, 37), (14, 40), (7, 32)], furd)
+            c.blob([(30, 27.4), (36, 26.4), (42, 27.4), (45.5, 29.6), (43.4, 32.4), (38, 33.6), (33, 36.2), (27, 39), (20.5, 38), (18, 33.5), (22.5, 30.2)], cream)
+            c.blob([(19, 34.5), (24, 36), (30, 35), (36, 32.5), (36, 36), (27, 40), (19, 39)], creamd)
+            c.blob([(22, 12.5), (28, 13), (33, 17), (36, 21.5), (33, 20.5), (27, 16)], furl)
+        with c.at(rot=-back, about=(16, 17)):
+            c.poly([(11.6, 19.6), (10.2, 13), (12.6, 11.4), (10.4, 9), (11, 1.5), (16.6, 7.2), (20.6, 14.6)], fur)
+            c.poly(spline([(13, 16.2), (12.4, 9), (12.6, 5, 1), (16, 9.6), (18, 14.4)]), creamd)
+            c.line([(11.6, 19.6), (16, 16.2), (20.6, 14.6)], furd)
+        # the goggles
+        c.line([(11.8, 19), (17, 17), (25, 16), (33, 17.6)], (74, 57, 32), w=2.0, smooth=True)
+        for (gx, gy, rx, ry) in ((19.6, 15.4, 4.2, 3.1), (28.8, 15.2, 3.2, 2.8)):
+            c.ell(gx, gy, rx, ry, (74, 57, 32))
+            c.ell(gx, gy, rx - 1, ry - 1, (156, 180, 238))
+            c.dot(gx + 0.8, gy - 0.6, WHITE)
+        # eyes
+        top, bot, sl, look = ((0.45, 0.0, 0, (0.6, 0.3)), (0.12, 0.42, 0, (0.4, 0.0)), (0.3, 0.0, -12, (-1.0, 0.6)))[mood]
+        amber = (255, 172, 82)
+        eye(c, 23.6, 23.4, 3.1, 2.8, amber, look=look, top=top, bot=bot, slant=sl, lash=ink, ir=2.2, pr=1.0, glint=None)
+        eye(c, 32.4, 22.4, 2.0, 2.5, amber, look=look, top=top, bot=bot, slant=-sl, lash=ink, ir=1.8, pr=0.9, glint=None)
+        # the plaster, nose, mouth
+        c.poly([(35.6, 21.4), (38.8, 22.8), (37.4, 27.8), (34.4, 26.4)], (255, 205, 180))
+        c.poly([(36.2, 23.4), (37.8, 24), (37.2, 26), (35.6, 25.4)], (238, 164, 164))
+        c.blob([(42.4, 26.2), (44.6, 26), (46, 27.8), (45, 29.6), (42.8, 29.2)], BLACK)
+        if mood == 0:
+            c.line([(44, 31.2), (39, 32.6), (34, 32.8), (31.4, 30.8)], ink, smooth=True)
+            c.poly([(36.4, 32.8), (38.2, 32.6), (37.5, 35)], WHITE)
+        elif mood == 1:
+            mouth = spline([(30.8, 30.6), (36, 32), (44, 31), (41, 34.5), (35.5, 37), (31.5, 35.5)])
+            c.poly(mouth, (106, 8, 8))
+            with c.clip(mouth):
+                c.rect(32, 30, 45, 32.8, WHITE)
+                c.ell(36, 37, 3, 1.8, (238, 120, 120))
+            c.line([(30.8, 30.6), (36, 32), (44, 31)], ink, smooth=True)
+            c.poly([(36.4, 32.4), (38.2, 32.2), (37.5, 34.8)], WHITE)
+        else:
+            c.line([(44, 31.2), (39, 32.4), (34, 32.6), (31.8, 33.8)], ink, smooth=True)
+            c.poly([(36.4, 32.6), (38.2, 32.4), (37.5, 34.6)], WHITE)
+
+
+def quill(c, mood, big):
+    face, faced = (255, 230, 205), (230, 164, 115)
+    sp, spd, spl = (131, 106, 90), (98, 74, 57), (180, 156, 131)
+    shirt, shirtd = (255, 255, 222), (205, 180, 156)
+    vest, vestd, vestl = (41, 82, 32), (24, 49, 16), (57, 115, 49)
+    tie, tied = (139, 32, 32), (98, 8, 8)
+    gold = (255, 238, 90)
+    ink = (57, 32, 16)
+    backdrop(c, (189, 139, 41), (222, 197, 82), at=(24, 23))
+    with c.group(ink):
+        body = spline([(-3, 70), (-1, 49), (5, 43.5), (14, 39.5), (24, 38.5), (33, 39.5), (40, 43), (45, 49), (47, 70)])
+        c.poly(body, shirt)
+        with c.clip(body):
+            c.poly([(-3, 70), (-1, 49), (5, 43.5), (9, 41.5), (7, 52), (7, 70)], shirtd)
+            c.poly([(8, 42.5), (15, 39.5), (22, 47), (25, 60), (27, 47), (33, 39.5), (39, 42.5), (41, 70), (7, 70)], vest)
+            c.poly([(8, 42.5), (11, 41.2), (12, 70), (7, 70)], vestd)
+            c.poly([(35, 40.5), (39, 42.5), (41, 70), (37, 70)], vestl)
+            c.line([(24.5, 52), (24.5, 70)], vestd)
+            c.line([(13, 55), (18, 57.5), (24, 57)], gold, smooth=True)                                 # the watch chain
+            c.poly([(19, 39.5), (24, 41.6), (19.5, 45.5)], tie)                                         # the bow tie
+            c.poly([(30.5, 39.2), (25.5, 41.6), (30.5, 45.2)], tie)
+            c.poly([(19, 42.5), (24, 41.6), (19.5, 45.5)], tied)
+            c.rect(23.4, 40.4, 26.2, 43.2, tied)
+    with c.group(ink):
+        # the spines: a crest that sweeps back from the forehead
+        pts = []
+        for k in range(11):
+            a = math.radians(-58 - k * 19)
+            b = math.radians(-58 - k * 19 - 9.5)
+            pts.append((22 + 21.5 * math.cos(a), 24.5 + 21.5 * math.sin(a)))
+            pts.append((22 + 16.5 * math.cos(b), 24.5 + 16.5 * math.sin(b)))
+        crest = pts[:-1] + [(15, 37), (24, 24), (31, 15)]
+        c.poly(crest, sp)
+        with c.clip(crest):
+            c.blob([(0, 14), (8, 17), (9, 26), (13, 34), (10, 42), (0, 36)], spd)
+            inner = []
+            for k in range(10):
+                a = math.radians(-66 - k * 19)
+                b = math.radians(-66 - k * 19 - 9.5)
+                inner.append((22 + 16.2 * math.cos(a), 24.5 + 16.2 * math.sin(a)))
+                inner.append((22 + 12 * math.cos(b), 24.5 + 12 * math.sin(b)))
+            c.poly(inner[:-1] + [(16, 36), (24, 24), (30, 16)], spl)
+        head = spline([(22, 15), (29, 15.2), (33.5, 18.6), (37, 22.6), (42.6, 25.4), (43.4, 27.4), (41, 29.6), (36, 31.6), (32, 35), (25, 37.6), (18, 36.6), (13.5, 32.4), (12.5, 25.6), (15, 19.4)])
+        c.poly(head, face)
+        with c.clip(head):
+            c.blob([(11, 24), (14, 27), (15.5, 32), (20, 35.5), (27, 36), (33, 33.5), (33, 39), (11, 39)], faced)
+        c.ell(13.8, 22.6, 2.9, 3.1, face)                                                            # an ear
+        c.ell(14, 22.9, 1.5, 1.8, (213, 123, 123))
+        c.ell(43.4, 25.4, 1.7, 1.6, BLACK)                                                            # the nose
+        # eyes: over the half-moon spectacles
+        if mood == 1:
+            c.line([(21.4, 23.4), (23.4, 21.8), (25.6, 23.2)], ink, smooth=True)
+            c.line([(30, 22.2), (31.6, 20.8), (33.2, 22)], ink, smooth=True)
+        else:
+            top, sl = ((0.0, 0), (0, 0), (0.3, 14))[mood]
+            eye(c, 23.6, 22.6, 2.3, 2.3, BLACK, look=(0.5, -0.5), top=top, slant=sl, lash=ink, ir=1.7, pupil=None, glint=(0.5, -0.9))
+            eye(c, 31.6, 21.6, 1.7, 2.1, BLACK, look=(0.4, -0.5), top=top, slant=-sl, lash=ink, ir=1.4, pupil=None, glint=(0.4, -0.8))
+        # the bushy brows
+        up, d0 = ((-1.8, 0.0), (-0.6, 0.0), (0.4, 1.6))[mood]
+        c.blob([(18.6, 19.6 + up), (22, 16.8 + up), (26.6, 17.4 + up + d0), (28, 19.4 + up + d0), (24.6, 19.6 + up + d0 / 2), (21, 20.8 + up)], WHITE)
+        up2 = (0.0, -0.6, 0.4)[mood]
+        c.blob([(29.6, 18.8 + up2 + d0), (32.4, 16.6 + up2), (35.4, 17.6 + up2), (35.6, 19.2 + up2), (32.6, 18.8 + up2 + d0 / 2)], WHITE)
+        # the spectacles
+        glass = (213, 222, 255)
+        for (x0, x1, y0, dep) in ((25.4, 31.6, 25.4, 3.6), (33.2, 37.4, 24.7, 3.0)):
+            mx = (x0 + x1) / 2
+            lens = [(x0, y0)] + oval(mx, y0, (x1 - x0) / 2, dep, a0=180, a1=0, n=10)[1:-1] + [(x1, y0 - 0.15)]
+            c.poly(lens, glass)
+            c.line(lens, gold, closed=True)
+        c.line([(31.6, 25.3), (33.2, 24.8)], gold)
+        c.line([(25.4, 25.4), (15.5, 23.2)], gold)
+        if mood == 0:
+            c.line([(40.4, 30.4), (37.4, 31.4), (35, 31.2)], ink, smooth=True)
+        elif mood == 1:
+            c.line([(40.6, 30.2), (38, 31.6), (35.4, 31.2), (34, 29.8)], ink, smooth=True)
+        else:
+            c.line([(40.6, 30.6), (34.6, 31.4)], ink)
+
+
+def juno(c, mood, big):
+    fur, furd, furl = (148, 123, 106), (115, 98, 74), (172, 148, 123)
+    cream, creamd = (255, 238, 222), (230, 190, 160)
+    tip = (82, 57, 32)
+    inner = (238, 164, 164)
+    set_, setl = (32, 32, 32), (115, 115, 115)
+    jum, jumd, juml = (205, 172, 57), (172, 106, 24), (222, 197, 82)
+    ink = (41, 32, 16)
+    backdrop(c, (41, 82, 32), (57, 115, 49), at=(24, 24))
+    with c.group(ink):
+        body = spline([(-2, 70), (0, 52), (6, 47), (14, 44), (24, 43), (33, 44), (40, 47), (45, 52), (47, 70)])
+        c.poly(body, jum)
+        with c.clip(body):
+            c.poly([(-2, 70), (0, 52), (6, 47), (10, 45.5), (8, 55), (8, 70)], jumd)
+            c.blob([(15, 44.5), (17, 40), (24, 41.5), (31, 40), (33.5, 44.5), (30, 47.5), (24, 48.4), (18, 47.5)], juml)   # the roll neck
+            for kx in (19, 22, 25, 28, 31):
+                c.line([(kx, 42), (kx - 0.4, 47.6)], jumd)
+    lean = (0, -6, 52)[mood]
+    with c.group(ink):
+        # the ears
+        with c.at(rot=-lean * 0.9, about=(27.5, 20)):
+            far = [(25, 20.5), (25.6, 12), (27.4, 6.5), (30, 4.6), (34.6, 6.6), (35.8, 9, 1), (31.6, 9), (31, 13), (30.8, 21)]
+            c.blob(far, fur)
+            with c.clip(spline(far)):
+                c.rect(20, 0, 40, 9.4, tip)
+        head = spline([(22, 18), (28, 18.2), (33, 20.5), (36, 24.5), (38.6, 29), (39, 32.6), (36.5, 36), (31.5, 38.8), (25, 40), (18.5, 38.8), (14, 35.5), (12, 30.5), (12.5, 24.5), (16, 20)])
+        c.poly(head, fur)
+        with c.clip(head):
+            c.blob([(10, 26), (13.5, 28), (15, 33.5), (20, 37.5), (26, 39), (26, 42), (10, 40)], furd)
+            c.blob([(24, 30.5), (29, 28.6), (34, 28.4), (38.5, 29.4), (40, 33), (37, 37), (31, 40), (24, 40.5), (19.5, 38), (20, 34)], cream)
+            c.blob([(20, 36.5), (25, 38), (31, 37.6), (36, 35.2), (38, 37.5), (30, 41.5), (20, 41)], creamd)
+        with c.at(rot=-lean, about=(18.5, 20)):
+            near = [(15, 21.5), (12.6, 14), (12, 7), (13.6, 1.5, 1), (17.6, 5.5), (20.4, 12.5), (21.4, 19.5)]
+            c.blob(near, fur)
+            with c.clip(spline(near)):
+                c.rect(8, 0, 24, 6.2, tip)
+                c.blob([(15.6, 19), (14.4, 12), (14.8, 7.6), (17.4, 10), (19, 15), (19.4, 19)], inner)
+            c.line([(15, 21.5), (18.4, 20.2), (21.4, 19.5)], furd)
+        # the headset
+        c.line([(14, 27.5), (15.5, 22), (19.5, 18.6), (24, 17.6)], set_, w=2.0, smooth=True)
+        c.ell(13.8, 28.6, 3.2, 3.6, set_)
+        c.ell(13.6, 28.6, 1.4, 1.8, setl)
+        c.line([(14.6, 31.6), (18, 36.6), (24, 39), (30.4, 38.2)], set_, smooth=True)
+        c.ell(31.2, 37.8, 1.4, 1.2, set_)
+        # the eyes
+        top, bot, sl, look = ((0.1, 0.0, 0, (0.5, 0.0)), (0.0, 0.36, 0, (0.4, 0.0)), (0.28, 0.0, 12, (0.6, 0.7)))[mood]
+        brown = (123, 82, 49)
+        eye(c, 21.6, 27.4, 2.8, 3.3, brown, look=look, top=top, bot=bot, slant=sl, lash=ink, ir=2.3, pr=1.2)
+        eye(c, 31.4, 26.9, 2.1, 3.0, brown, look=look, top=top, bot=bot, slant=-sl, lash=ink, ir=1.9, pr=1.0)
+        if mood == 2:
+            c.line([(18.4, 22.6), (22, 22.4), (24.8, 23.8)], ink, smooth=True)
+            c.line([(29.6, 23.4), (31.6, 22), (34, 22.2)], ink, smooth=True)
+        # nose and mouth
+        c.poly([(36.4, 30.2), (39.2, 30.2), (37.8, 32.2)], (213, 123, 123))
+        c.line([(37.8, 32.2), (37.6, 33.6)], ink)
+        if mood == 0:
+            c.line([(37.6, 33.6), (35, 35.2), (32, 34.6)], ink, smooth=True)
+        elif mood == 1:
+            c.line([(38.6, 33), (37.6, 34.4), (34.6, 36.2), (31, 35.4), (29.4, 33.4)], ink, smooth=True)
+        else:
+            c.line([(37.6, 33.8), (35.4, 34.8), (33.4, 34.8)], ink, smooth=True)
+
+
+def kestrel(c, mood, big):
+    slate, slated, slatel = (115, 115, 115), (74, 74, 74), (156, 156, 156)
+    cream, creamd = (255, 238, 222), (205, 180, 156)
+    dark = (41, 32, 16)
+    yel, yeld = (255, 238, 90), (205, 172, 57)
+    suit, suitd, suitl = (32, 32, 32), (16, 16, 16), (65, 65, 65)
+    rust, rustd, rustl = (180, 74, 0), (148, 49, 0), (213, 106, 8)
+    backdrop(c, (131, 156, 230), (189, 197, 246), at=(24, 22))
+    with c.group(INK):
+        body = spline([(-2, 70), (0, 48), (6, 42.5), (15, 38.5), (24, 37), (33, 38), (41, 42), (46, 48), (48, 70)])
+        c.poly(body, suit)
+        with c.clip(body):
+            c.poly([(-2, 70), (0, 48), (6, 42.5), (10, 40.5), (8, 50), (8, 70)], suitd)
+            c.poly([(-2, 48), (6, 42.5), (14, 39), (13, 46), (4, 52), (-2, 56)], rust)                  # shoulder panels
+            c.poly([(-2, 48), (6, 42.5), (8, 41.6), (5, 48), (-2, 54)], rustd)
+            c.poly([(34, 38.4), (41, 42), (46, 48), (48, 56), (42, 51), (35, 45)], rust)
+            c.poly([(38, 40.5), (41, 42), (46, 48), (48, 56), (45, 52), (40, 45)], rustl)
+            c.poly([(15, 39.5), (17, 33), (24, 35.5), (31, 34.5), (34, 39), (30, 42.5), (23, 43), (17, 42)], suitl)   # the high collar
+            c.line([(15, 39.5), (17, 42), (23, 43), (30, 42.5), (34, 39)], suitd)
+            c.line([(26.5, 36), (26, 43), (25.5, 70)], suitd)
+            c.rect(13, 50, 20, 56, suitd)                                                             # where a patch was
+    low = (0, 0, 2.4)[mood]
+    nod = (-5, -3, 9)[mood]
+    with c.group(INK), c.at(rot=nod, about=(22, 30), dy=low):
+        head = spline([(20, 9.5), (27, 9), (32.5, 11.5), (35.6, 16), (36.6, 20), (36.4, 25.5), (34.6, 28), (31, 31.5), (25, 34.5), (18.5, 34), (13.5, 30), (11.5, 23), (12.5, 16), (15.5, 11.5)])
+        c.poly(head, slate)
+        with c.clip(head):
+            c.blob([(9, 18), (13, 20), (14, 27), (18, 32), (24, 34), (24, 38), (9, 36)], slated)
+            c.blob([(18, 9.5), (26, 8.5), (32, 11), (27, 11.5), (20, 12)], slatel)
+            c.blob([(19, 22.5), (25, 23.4), (31, 22), (37.5, 19.5), (38, 27), (33, 32), (25, 36), (17, 33.5), (16.5, 27)], cream)
+            c.blob([(17, 30), (22, 32.5), (28, 32), (33, 28.5), (36, 30), (27, 37), (16, 36)], creamd)
+            c.blob([(26.8, 23), (30.2, 22.6), (30, 27.5), (28, 32, 1), (26.6, 27.5)], dark)             # the stripe under the eye
+            c.poly([(34.2, 22.4), (35.6, 22.2), (35, 28.5)], dark)
+        # the beak
+        gape = (0, 9, 0)[mood]
+        with c.at(rot=gape, about=(35.6, 25.4)):
+            c.poly([(35.4, 25.2), (39.6, 25.2), (41, 26.6), (38.6, 27.8), (35.2, 27.6)], yeld)
+        if gape:
+            c.poly([(35.8, 25.3), (40, 25.5), (40.6, 27)], (98, 8, 8))
+        beak = spline([(35.4, 18.8), (39.8, 19.6), (42.9, 22.8), (43, 28.6, 1), (41.4, 25.8), (39, 25.2), (35.6, 25.4)])
+        c.poly(beak, yel)
+        with c.clip(beak):
+            c.poly([(40.2, 18), (46, 18), (46, 30), (42, 30), (40.6, 24.5)], dark)
+        c.dot(38.2, 21.4, dark)
+        # the eyes
+        top, bot = ((0.2, 0.0), (0.22, 0.3), (0.34, 0.0))[mood]
+        look = ((-0.5, 0.0), (0.2, 0.0), (0.5, 0.2))[mood]
+        for (ex, ey, rx, ry) in ((24.4, 19.6, 3.0, 2.8), (33.8, 19.4, 1.5, 2.3)):
+            c.ell(ex, ey, rx + 1, ry + 1, yel)
+            eye(c, ex, ey, rx, ry, (57, 32, 16), look=look, top=top, bot=bot, slant=8 if ex < 30 else -8, lash=None, ir=min(rx, 2.3), glint=(0.8, -0.8))
+        bd = (0.0, 0.3, 1.2)[mood]
+        c.poly([(19.2, 15.8), (28.8, 17 + bd), (28.8, 18.6 + bd), (19.2, 17.2)], slated)               # the brow ridge
+        c.poly([(31.8, 17.2 + bd), (35.6, 16.4), (35.8, 17.6), (31.8, 18.6 + bd)], slated)
+
+
+def sable(c, mood, big):
+    fur, furd, furl = (98, 74, 49), (65, 49, 24), (139, 98, 57)
+    gold, goldd = (255, 213, 140), (230, 164, 115)
+    coat, coatd = (255, 230, 205), (205, 180, 156)
+    scarf, scarfd, scarfl = (139, 32, 32), (98, 8, 8), (172, 65, 65)
+    strap = (131, 98, 57)
+    ink = (32, 24, 8)
+    backdrop(c, (180, 123, 123), (213, 123, 123), at=(24, 23))
+    with c.group(ink):
+        body = spline([(-3, 70), (-1, 50), (5, 44.5), (14, 41), (24, 40), (33, 41), (41, 44.5), (46, 50), (48, 70)])
+        c.poly(body, coat)
+        with c.clip(body):
+            c.poly([(-3, 70), (-1, 50), (5, 44.5), (9, 43), (7, 53), (7, 70)], coatd)
+            c.poly([(9, 42.8), (16, 40.5), (21, 48), (17, 56), (12, 50)], coatd)                         # lapels
+            c.poly([(32, 40.8), (38.5, 43.4), (36, 51), (31, 56), (28, 48)], coatd)
+            c.line([(16, 40.5), (21, 48), (17, 56)], ink)
+            c.line([(32, 40.8), (28, 48), (31, 56)], ink)
+            c.blob([(16.5, 41), (18, 36), (24, 38.5), (30, 37), (32.5, 40.6), (29, 46.5), (24.5, 49.5), (20, 46.5)], scarf)   # the scarf
+            c.blob([(18, 42.5), (22, 45), (27, 44.6), (30.5, 42), (29, 46.5), (24.5, 49.5), (20, 46.5)], scarfd)
+            c.line([(19, 39.6), (23, 41), (28.6, 39.4)], scarfl, smooth=True)
+            c.poly([(4, 45.4), (7.4, 43.8), (27, 70), (22, 70)], strap)                                 # the satchel strap
+    with c.group(ink):
+        c.ell(31.2, 9.8, 3.7, 4.5, fur, rot=12)
+        c.ell(31.4, 10.4, 2.0, 2.8, furd, rot=12)
+        c.line(oval(31.2, 9.8, 3.7, 4.5, rot=12, a0=180, a1=360, n=8), gold)
+        head = spline([(21, 11.5), (28, 12), (33, 15), (36, 19.5), (39.6, 24), (42.2, 27.2), (40.6, 30.2), (36, 32.2), (31.5, 35.5), (25, 37.2), (18.5, 36), (13, 32), (10.5, 26), (11, 19.5), (15, 14)])
+        c.poly(head, fur)
+        with c.clip(head):
+            c.blob([(8, 22), (12, 24), (13.5, 30), (18, 34.5), (24, 36.5), (24, 40), (8, 38)], furd)
+            c.blob([(27, 26.5), (33, 25.4), (39, 25.6), (43, 27.6), (41, 31), (36, 32.8), (31.5, 36), (27, 34), (25, 30)], furl)
+            c.blob([(22, 12), (28, 12.5), (33, 16), (30, 16.5), (24, 14.5)], furl)
+            c.blob([(19, 33), (24, 34.4), (30, 33.6), (34, 31.6), (34, 37), (25, 39), (18, 38)], gold)       # the throat patch
+        c.ell(13.4, 12.4, 4.7, 5.4, fur, rot=-18)
+        c.ell(13.6, 13.2, 2.7, 3.4, furd, rot=-18)
+        c.line(oval(13.4, 12.4, 4.7, 5.4, rot=-18, a0=170, a1=350, n=8), gold)
+        c.line(oval(13.4, 12.4, 4.7, 5.4, rot=-18, a0=-10, a1=70, n=6), ink)
+        # eyes
+        top, bot, sl = ((0.24, 0.0, 0), (0.1, 0.3, 0), (0.3, 0.0, 6))[mood]
+        for (ex, ey, rx, ry, lk) in ((23.6, 22.6, 3.0, 2.5, 0.6), (32.4, 21.6, 2.0, 2.3, 0.4)):
+            eye(c, ex, ey, rx, ry, (41, 32, 16), look=(lk, 0.1), top=top, bot=bot, slant=sl if ex < 30 else -sl, lash=BLACK, ir=2.0 if ex < 30 else 1.7, pupil=None, glint=(0.8, -0.8))
+        b0, b1 = ((0.0, 0.0), (-1.6, -0.6), (0.6, 1.0))[mood]
+        c.line([(19.6, 19.2 + b0), (23, 18 + b0), (26.6, 18.8 + b1)], furl, smooth=True)
+        c.line([(30.6, 18.4 + b1 / 2), (32.8, 17.4), (34.8, 18.2)], furl, smooth=True)
+        # nose and mouth
+        c.blob([(40.4, 25.8), (42.4, 25.6), (43.4, 27.2), (42.4, 28.6), (40.6, 28.2)], BLACK)
+        if mood == 0:
+            c.line([(41.4, 30.2), (37, 31.6), (33.4, 31), (32, 29.6)], ink, smooth=True)
+        elif mood == 1:
+            c.line([(41.4, 30.2), (37.4, 32.2), (33, 31.4), (31, 29)], ink, smooth=True)
+        else:
+            c.line([(41.4, 30.4), (37, 31.4), (33, 31.4)], ink, smooth=True)
+
+
+def fox(c, mood, big):
+    fur, furd, furl = (230, 115, 24), (189, 82, 0), (255, 156, 74)
+    wht, whtd = (255, 255, 255), (213, 213, 213)
+    dark = (41, 32, 16)
+    jac, jacd = (255, 139, 32), (213, 106, 8)
+    ink = (57, 32, 16)
+    backdrop(c, (0, 49, 172), (41, 90, 222), kind='slant', at=(24, 24))
+    with c.group(ink):
+        body = spline([(-4, 70), (-2, 50), (4, 44.5), (13, 41), (23, 39.5), (33, 40.5), (41, 44), (47, 50), (49, 70)])
+        c.poly(body, jac)
+        with c.clip(body):
+            c.poly([(-4, 70), (-2, 50), (4, 44.5), (9, 42.6), (7, 53), (7, 70)], jacd)
+            c.poly([(8, 43), (12.5, 41.2), (13.5, 70), (9, 70)], WHITE)                                # the stripe
+            c.blob([(16, 41.5), (18, 36), (24, 38), (31, 37.5), (33, 41.5), (29, 47), (24, 50), (19.5, 46.5)], wht)   # the chest
+            c.blob([(18, 43.5), (22, 45.5), (27, 45), (30, 43), (29, 47), (24, 50), (19.5, 46.5)], whtd)
+            c.poly([(11, 41.8), (17, 40.4), (20, 47), (16.5, 51)], jacd)                                # the collar
+            c.poly([(32, 40.6), (38.5, 43), (36, 51), (30.5, 47)], jacd)
+    with c.group(ink):
+        far = spline([(24.5, 15), (27, 8), (30.5, 2.5, 1), (33, 9.5), (33, 18)])
+        c.poly(far, fur)
+        with c.clip(far):
+            c.rect(20, 0, 40, 6.5, dark)
+            c.blob([(26.8, 14), (28.6, 8.6), (30.2, 6, 1), (31.4, 10.5), (31, 15.5)], whtd)
+        head = spline([(21, 13), (27, 13), (31.5, 16), (34.4, 20), (38, 23.8), (41.6, 26.4), (43.2, 28.8), (41.6, 31.6), (37, 33), (32.5, 35.8), (27, 38.4), (20, 38), (14, 37), (9.5, 36, 1), (11.6, 32), (8, 29.5, 1), (10.5, 24), (12.5, 17.5), (16, 14)])
+        c.poly(head, fur)
+        with c.clip(head):
+            c.blob([(22, 12.5), (28, 13), (33, 17), (35.5, 21.5), (32, 20), (27, 16)], furl)
+            c.blob([(7, 20), (11.5, 24), (12.5, 29), (9, 30), (6, 26)], furd)
+            c.blob([(29, 27.6), (35, 26.6), (40, 27.4), (43.6, 29.6), (41.6, 32.4), (37, 33.6), (32.5, 36.4), (27, 39), (19, 39), (8, 37.5), (7, 30), (12.5, 30.5), (17.5, 33), (22.5, 31)], wht)
+            c.blob([(17, 35.5), (23, 37), (30, 35.6), (35, 33), (35, 38), (26, 41), (16, 40)], whtd)
+        near = [(11.4, 20), (9.6, 11), (10.8, 1.5), (16.6, 7.2), (20.8, 14.6)]
+        c.poly(near, fur)
+        with c.clip(near):
+            c.rect(6, 0, 22, 6, dark)
+            c.blob([(12.8, 16.6), (12, 9.4), (12.4, 5.4, 1), (16, 9.8), (18.2, 14.6)], whtd)
+        c.line([(11.4, 20), (16, 16.4), (20.8, 14.6)], furd)
+        amber = (255, 189, 74)
+        eye(c, 23.4, 23.2, 3.2, 3.0, amber, look=(0.7, 0.1), top=0.2, slant=5, lash=ink, ir=2.3, pr=1.1)
+        eye(c, 32.4, 22.4, 2.1, 2.7, amber, look=(0.5, 0.1), top=0.2, slant=-5, lash=ink, ir=1.9, pr=0.9)
+        c.line([(19.4, 18.8), (23, 17.6), (26.8, 19.2)], ink, smooth=True)
+        c.line([(30.4, 18.6), (32.6, 17.4), (34.8, 18)], ink, smooth=True)
+        c.blob([(40.6, 26.4), (42.8, 26.2), (44.2, 28), (43.2, 29.8), (41, 29.4)], BLACK)
+        mouth = spline([(30.2, 30), (35, 32.2), (42, 31.4), (39.5, 34), (35, 35.8), (31.5, 34.5)])
+        c.poly(mouth, (106, 8, 8))
+        with c.clip(mouth):
+            c.rect(31, 29, 44, 33, WHITE)
+        c.line([(30.2, 30), (35, 32.2), (42, 31.4)], ink, smooth=True)
+
+
+def vex(c, mood, big):
+    hel, held, hell = (0, 0, 57), (8, 8, 8), (123, 0, 123)
+    vis, visl = (0, 0, 98), (0, 32, 115)
+    mag, magl = (255, 0, 255), (255, 139, 255)
+    coat, coatl = (16, 16, 16), (49, 49, 49)
+    backdrop(c, (57, 57, 57), (90, 90, 90), kind='slant', at=(24, 22))
+    with c.group(BLACK):
+        body = spline([(-4, 70), (-2, 50), (4, 45), (13, 42), (24, 41), (34, 42), (42, 45), (47, 50), (49, 70)])
+        c.poly(body, coat)
+        with c.clip(body):
+            c.poly([(38, 43), (47, 50), (49, 70), (43, 70), (42, 52)], coatl)
+            c.poly([(11, 44), (13, 34), (20, 38), (24, 46), (20, 52)], coatl)                           # the high collar
+            c.poly([(37, 44), (36, 35), (30, 38.5), (26, 46), (30, 52)], coatl)
+            c.line([(13, 34), (20, 38), (24, 46), (20, 52)], mag)
+            c.line([(36, 35), (30, 38.5), (26, 46), (30, 52)], mag)
+            c.ell(11.5, 51.5, 1.6, 1.6, magl)                                                         # the comet badge
+            c.line([(10, 50), (6.5, 47.5)], mag)
+    with c.group(BLACK):
+        helm = spline([(24, 2.5), (31, 4.5), (36, 10.5), (38.6, 19), (39, 27), (37, 34), (32, 38.4), (24, 39.6), (16, 38), (11.5, 32.5), (10, 24), (10.5, 15), (13.5, 8), (18, 4.2)])
+        c.poly(helm, hel)
+        with c.clip(helm):
+            c.blob([(6, 12), (11, 16), (11.5, 26), (14, 34), (20, 39), (10, 42), (4, 30)], held)
+            c.blob([(20, 3.5), (27, 3.5), (33, 8), (36, 15), (32, 12), (26, 7.5)], hell)
+            c.line([(23, 3), (27, 9), (29.6, 16.4)], held, smooth=True)
+            visor = spline([(16.5, 18.6), (27, 16.4), (36, 17.4), (39.4, 20.5), (39.2, 26), (35, 28.6), (27, 29.8), (17.5, 28.4), (15, 23.4)])
+            c.poly(visor, vis)
+            with c.clip(visor):
+                c.poly([(15, 30), (40, 23), (40, 31), (15, 31)], held)
+                c.poly([(18, 17), (23, 17), (19, 29), (14, 29)], visl)
+                c.poly([(29, 15), (32.5, 15), (28.5, 30), (25, 30)], mag)
+                c.poly([(33.4, 15), (34.6, 15), (30.6, 30), (29.4, 30)], magl)
+            c.line(visor, held, closed=True)
+            c.line([(22, 33), (30, 33.6), (35.5, 31.6)], hell, smooth=True)
+            c.line([(22.6, 35.6), (29.6, 36.2), (33.6, 34.8)], hell, smooth=True)
+        c.ell(12.6, 25, 2.6, 3.4, held)
+        c.ell(12.4, 25, 1.2, 1.8, hell)
+
+
+CREW = {W.ROOK: (rook, (-4.0, -4.0, 56.0)), W.PIP: (pip, (-4.0, -2.0, 56.0)), W.NOVA: (nova, (-4.0, -3.0, 56.0)),
+        W.DUSTY: (dusty, (-4.0, -4.0, 56.0)), W.QUILL: (quill, (-4.0, -4.0, 56.0)), W.JUNO: (juno, (-4.0, -2.0, 56.0)),
+        W.KESTREL: (kestrel, (-4.0, -3.0, 56.0)), W.SABLE: (sable, (-4.0, -3.0, 56.0)), W.FOX: (fox, (-4.0, -3.0, 56.0)),
+        W.VEX: (vex, (-4.0, -4.0, 56.0))}
 
 
 def portraits():
     out = {}
-    for who in BACK:
-        talk = [] if who in (W.FOX, W.VEX) else [face(who, 48, m) for m in range(3)]
-        out[who] = {'talk': talk, 'file': face(who, 64, 0)}
+    for who, (draw, win) in CREW.items():
+        talk = []
+        if who not in (W.FOX, W.VEX):
+            for mood in range(3):
+                c = Pic(TALK)
+                draw(c, mood, False)
+                talk.append(c.rows())
+        c = Pic(FILE, win)
+        draw(c, 0, True)
+        out[who] = {'talk': talk, 'file': c.rows()}
     return out
+
+
+# ---- a look at them ----
+def sheet(out, shown=None, zoom=4):
+    from PIL import Image
+    import stpal
+    shown = shown or stpal.shown()
+    ps = portraits()
+    panel = shown(30, 30, 30)
+
+    def image(rows):
+        im = Image.new('RGB', (len(rows[0]), len(rows)))
+        im.putdata([shown(*p) for r in rows for p in r])
+        return im
+
+    os.makedirs(out, exist_ok=True)
+    whos = sorted(ps)
+    wide = 3 * (TALK + 4) + FILE + 8
+    one = Image.new('RGB', (wide, len(whos) * (FILE + 4) + 4), panel)
+    for k, who in enumerate(whos):
+        y = 4 + k * (FILE + 4)
+        for i, rows in enumerate(ps[who]['talk']):
+            one.paste(image(rows), (4 + i * (TALK + 4), y + FILE - TALK))
+        one.paste(image(ps[who]['file']), (4 + 3 * (TALK + 4), y))
+    one.save(os.path.join(out, 'faces-1x.png'))
+    one.resize((one.width * zoom, one.height * zoom), 0).save(os.path.join(out, 'faces-%dx.png' % zoom))
+    for who in whos:
+        row = Image.new('RGB', (wide, FILE + 8), panel)
+        for i, rows in enumerate(ps[who]['talk']):
+            row.paste(image(rows), (4 + i * (TALK + 4), 4 + FILE - TALK))
+        row.paste(image(ps[who]['file']), (4 + 3 * (TALK + 4), 4))
+        big = row.resize((row.width * 6, row.height * 6), 0)
+        big.paste(row, (2, 2))
+        big.save(os.path.join(out, 'face-%s.png' % W.NAMES[who].lower()))
+    return ps
+
+
+if __name__ == '__main__':
+    import time
+    t = time.time()
+    ps = sheet(sys.argv[1] if len(sys.argv) > 1 else '.')
+    for who in sorted(ps):
+        pics = ps[who]['talk'] + [ps[who]['file']]
+        print('%-8s colours %s' % (W.NAMES[who], ' '.join(str(len({p for r in rows for p in r})) for rows in pics)))
+    print('%.2f s' % (time.time() - t))
