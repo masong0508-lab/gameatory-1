@@ -848,15 +848,16 @@ static int tick2(u16 hit, u16 keys)
    keys that turn back (LEFT RIGHT, and B on SPACE WALKS) wait the whole TURN; the others wait PAN as on any other page, since what
    they do there (launch, close, travel) leaves the board and opening it again is held. A turn's hold counts down from PAN + TURN
    to PAN + 1, so it is told apart from a page's. The crew files are a page for each file and each of its pages: every key that
-   turns one (UP DOWN too) waits there */
+   turns one (UP DOWN too) waits there. A talk or a look is held the same when it begins and when it ends, A and B both (its
+   shot and its panel against the room: A mashed at a crew member whose talk is one line swapped them four times a second) */
 int st_tick(u16 hit, u16 keys)
 {
     if (!st_ok() || stw.room == R_HANGAR || !s2f.docked)
         return 0;
-    int was = stw.term, t = stw.pan;
+    int was = stw.term, t = stw.pan, said = !!stw.dent;
     if (t) {
         stw.pan = t == PAN + 1 ? 0 : t - 1;
-        u16 held = was ? KEY_A | KEY_B | KEY_L | KEY_LEFT | KEY_RIGHT : KEY_A | KEY_L;
+        u16 held = was ? KEY_A | KEY_B | KEY_L | KEY_LEFT | KEY_RIGHT : KEY_A | KEY_B | KEY_L;
         if (was == T_FILES)
             held |= KEY_UP | KEY_DOWN;
         if (t > PAN && t <= TURN)                        /* (a turn, its first PAN ticks gone) */
@@ -868,6 +869,8 @@ int st_tick(u16 hit, u16 keys)
     if (stw.term != was)
         stw.pan = (was == T_MAP && stw.term == T_EVA) || (was == T_EVA && stw.term == T_MAP) ? PAN + TURN : PAN;
     else if (was == T_FILES && leaf != (stw.cur | stw.page << 8))
+        stw.pan = PAN;
+    else if (said != !!stw.dent)
         stw.pan = PAN;
     return r;
 }
