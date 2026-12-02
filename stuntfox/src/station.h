@@ -3,8 +3,10 @@
    portraits and the crew files. The rooms, the people, what they say and the pictures are ROM data (st_blob, built by
    tools/content/station.py from stgeo.py, stwords.py, stpeople.py, stfaces.py and stsky.py): its layout is below, and the two
    files must agree on every number here (tests/s2/station.py and tests/content/test_station.py read this header for the enums
-   and the records' sizes). The hangar (room 0) is the docked view as it always was; every other room is drawn here, in flat
-   shades of its own colours, with no Payback tiles, and takes the keys the hangar's menu would. */
+   and the records' sizes; tests/emulator/eva.py finds a room's places by number: off_room at byte 16 of the head, rooms 48
+   bytes apart, nuse at a room's byte 3 and off_use at its byte 28, places of 16 bytes: those stay where they are). The hangar
+   (room 0) is the docked view as it always was; every other room is drawn here, in flat shades of its own colours, with no
+   Payback tiles, and takes the keys the hangar's menu would. */
 #ifndef STATION_H
 #define STATION_H
 #include "gba.h"
@@ -28,21 +30,25 @@ enum { P_STATS = 1 };                                                 /* a file 
 
 typedef struct {                   /* 60 bytes */
     u32 magic;
-    u16 ver, nroom, nnode, nent, ntext, nfig, nfile, look0;   /* look0: the entry of look 0 (a U_LOOK place's arg counts from it) */
+    u16 ver, nroom, nnode, nent, ntext, nfig;
     u32 off_room, off_node, off_ent, off_text, off_fig, off_face, off_file, off_sky, size, crc;
+    u16 nfile, look0;              /* look0: the entry of look 0 (a U_LOOK place's arg counts from it) */
 } StHead;
-typedef struct {                   /* 60 bytes: room 0 (the hangar) is all zeros */
+typedef struct {                   /* 48 bytes: room 0 (the hangar) is all zeros */
     u8 nparts, nbox, ncam, nuse, ncrew, nwin;
     u8 ceilc, floorc;              /* the clear behind the polygons, the picture's top half and its bottom half: palette indices */
     s16 hx, hz, zmin;              /* the walls (half the room's width and depth) and the nearest the walker comes: the floor under that is off the picture */
     u16 title;                     /* a text id */
     u32 off_parts, off_box, off_cam, off_use, off_crew, off_win;
     u32 off_pmap;                  /* the room's colours: 256 bytes for r_pmap */
+    u32 off_more;                  /* its StMore */
+} StRoom;
+typedef struct {                   /* 16 bytes: the rest of a room */
     s16 skyx, skyy;                /* its windows show the sky's pixel (x + skyx, y + skyy) at the screen's (x, y) */
     s16 shx, shy, shz;             /* the pilot's own ship stands here, */
     u16 shyaw, shscale;            /* turned so, at this scale (256: its size in the city; 0: no ship in this room) */
     u16 pad;
-} StRoom;
+} StMore;
 typedef struct { u8 nv, nf; u16 pad; u32 off_v, off_f, off_n; } StPart;       /* a part: at most 56 points (model_draw's stack) */
 typedef struct { s16 px, py, pz, ty, tz, x0, x1, z0, z1, follow; } StCam;     /* a camera node: it looks along +z from (px, py, pz) at height ty, depth tz; the walker's region; follow / 256 of his way from the region's middle the camera goes along x with him */
 typedef struct { s16 x, z, sx, sz; u8 r4, kind, arg, flags; s16 ly; u16 label; } StUse;   /* a door, a place to use: r4 a quarter of its reach; where one arrives (sx, sz); the label's height. U_LOOK: arg the look's number */
@@ -56,10 +62,10 @@ typedef struct { u16 title; u8 cond, flags; u16 text, lock; } StPage;         /*
 typedef struct { u8 who, cond; u16 sealed, name, role, kind, home; StPage page[3]; } StFile;
 typedef struct { u16 w, h; u8 base, ntab; u16 pad; u32 off_row, off_run, off_col; } StSky;   /* runs of colour slots, a row at a time; ntab tables of 16 palette indices */
 #ifdef __arm__
-_Static_assert(sizeof(StHead) == 60 && sizeof(StRoom) == 60 && sizeof(StPart) == 16 && sizeof(StCam) == 20 && sizeof(StUse) == 16 &&
-               sizeof(StCrew) == 8 && sizeof(StWin) == 8 && sizeof(StNode) == 8 && sizeof(StEnt) == 8 && sizeof(StFig) == 16 &&
-               sizeof(StFace) == 16 && sizeof(StPage) == 8 && sizeof(StFile) == 36 && sizeof(StSky) == 20 && sizeof(MFace) == 9,
-               "the station blob's records");
+_Static_assert(sizeof(StHead) == 60 && sizeof(StRoom) == 48 && sizeof(StMore) == 16 && sizeof(StPart) == 16 && sizeof(StCam) == 20 &&
+               sizeof(StUse) == 16 && sizeof(StCrew) == 8 && sizeof(StWin) == 8 && sizeof(StNode) == 8 && sizeof(StEnt) == 8 &&
+               sizeof(StFig) == 16 && sizeof(StFace) == 16 && sizeof(StPage) == 8 && sizeof(StFile) == 36 && sizeof(StSky) == 20 &&
+               sizeof(MFace) == 9, "the station blob's records");
 #endif
 
 /* the walker and what he is doing: 52 bytes in keep (memguard keeps the headroom) */
@@ -91,6 +97,7 @@ const StRoom *st_room(int r);
 const StCam *st_cams(const StRoom *rm);
 const StUse *st_uses(const StRoom *rm);
 const StCrew *st_crews(const StRoom *rm);
+const StMore *st_more(const StRoom *rm);
 const StNode *st_node(int i);
 const StEnt *st_ent(int i);
 const char *st_text(int id);

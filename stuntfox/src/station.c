@@ -30,9 +30,11 @@
 #define CREWR 200                  /* ... and to a crew member */
 #define TALKR 330                  /* how near one must be to be spoken to */
 #define SHOT_BACK 840              /* the conversation's shot: the camera this far in front of the speaker, */
-#define SHOT_H 400                 /* at this height, */
-#define SHOT_TY 96                 /* looking at this height at the speaker's depth (his feet come just over the dialogue's panel), */
-#define SHOT_SIDE 110              /* and this far to the side away from the pilot, who then does not stand in front of the speaker */
+#define SHOT_H 280                 /* at this height, */
+#define SHOT_TY 110                /* looking at this height at the speaker's depth (his feet come just over the dialogue's panel), */
+#define SHOT_GAP 30                /* and to the side, so that the pilot stands at least this many pixels beside the speaker, */
+#define SHOT_SIDE 440              /* ... but no farther to the side than this, */
+#define SHOT_WALL 200              /* ... and no nearer a side wall than this */
 #define DWELL 30                   /* ticks (half a second) a camera node holds before the next cut */
 #define HYST 256                   /* a node holds its walker this far outside its own region */
 #define DOOR_CD 40                 /* ticks after a room change before a door may be taken */
@@ -66,6 +68,7 @@ const StRoom *st_room(int r) { return (const StRoom *)(st_blob + hd()->off_room)
 const StCam *st_cams(const StRoom *rm) { return (const StCam *)(st_blob + rm->off_cam); }
 const StUse *st_uses(const StRoom *rm) { return (const StUse *)(st_blob + rm->off_use); }
 const StCrew *st_crews(const StRoom *rm) { return (const StCrew *)(st_blob + rm->off_crew); }
+const StMore *st_more(const StRoom *rm) { return (const StMore *)(st_blob + rm->off_more); }
 typedef struct { s16 x0, z0, x1, z1; } Box;
 static const Box *boxes(const StRoom *rm) { return (const Box *)(st_blob + rm->off_box); }
 static const StNode *node(int i) { return (const StNode *)(st_blob + hd()->off_node) + i; }
@@ -189,9 +192,31 @@ static int speaker(const StRoom *rm)
     return -1;
 }
 
+/* the conversation shot's x. The camera looks straight along z from SHOT_BACK in front of the speaker; s to the left of him, the
+   pilot (dx to the speaker's right, dz behind him) stands dx - s * dz / SHOT_BACK to the speaker's right in the picture, measured
+   at his own depth. A little toward the pilot the two share the picture's middle. When he then stands in front of the speaker (he
+   walked up to him from the camera's side) the camera goes aside until there is SHOT_GAP between them, to the side that gives the
+   most within the room's walls; less far when he stands behind the speaker, who is seen whole anyway */
+static int shot_x(const StRoom *rm, const StCrew *k)
+{
+    int dx = stw.x - k->x, dz = stw.z - k->z, lim = rm->hx - SHOT_WALL, x = k->x, best = -9;
+    if (dz <= -SHOT_BACK / 2 || dz >= SHOT_BACK)         /* (nobody is spoken to from there: the sums are for the near) */
+        dz = 0;
+    int gap = SHOT_GAP * (SHOT_BACK + dz) / FOCAL_NORMAL, far = dz < 0 ? SHOT_SIDE : SHOT_SIDE / 2;
+    for (int i = 0; i < 3 && best < gap; i++) {          /* between the two; the pilot to the speaker's right; to his left */
+        int s = !i ? -(dx * 3 / 8) : dz ? (dx + (i == 1 ? -gap : gap)) * SHOT_BACK / dz : 0;
+        s = s < -far ? -far : s > far ? far : s;
+        int at = k->x - s;
+        at = at < -lim ? -lim : at > lim ? lim : at;
+        int e = iabs(dx - (k->x - at) * dz / SHOT_BACK);
+        if (e > best + 8)                                /* (of two much alike, the first) */
+            best = e, x = at;
+    }
+    return x;
+}
+
 /* where the camera wants to be (x, y, z, the height and the depth it looks at): at its node, gone `follow` of the way along x with
-   the walker; in a talk, in front of the speaker and a little to the side away from the pilot, low, so that the speaker stands
-   clear over the dialogue's panel with the pilot beside him */
+   the walker; in a talk, low in front of the speaker, so that he stands clear over the dialogue's panel with the pilot beside him */
 static void cam_goal(const StRoom *rm, s16 *g)
 {
     const StCam *c = &st_cams(rm)[stw.node];
@@ -200,7 +225,7 @@ static void cam_goal(const StRoom *rm, s16 *g)
     g[1] = c->py, g[2] = c->pz, g[3] = c->ty, g[4] = c->tz;
     if (i >= 0) {
         const StCrew *k = &st_crews(rm)[i];
-        g[0] = k->x + (stw.x < k->x ? SHOT_SIDE : -SHOT_SIDE);
+        g[0] = shot_x(rm, k);
         g[1] = SHOT_H, g[2] = k->z - SHOT_BACK, g[3] = SHOT_TY, g[4] = k->z;
     }
 }
@@ -212,10 +237,10 @@ static void snap_cam(void)
     stw.bx = g[0], stw.by = g[1], stw.bz = g[2], stw.bty = g[3], stw.btz = g[4];
 }
 
-static int ease(int v, int t, int sh)                    /* a part of the way (a quarter, an eighth), and the last few units in one */
+static int ease(int v, int t, int sh)                    /* a part of the way (a quarter, an eighth, a sixteenth), and the last few units one a tick */
 {
-    int d = t - v;
-    return v + (d >> sh) + (d > 0 && d < 1 << sh ? d : 0);
+    int d = t - v, m = d >> sh;
+    return v + (m ? m : d > 0);
 }
 
 static void cam_tick(void)
@@ -226,11 +251,11 @@ static void cam_tick(void)
     int want = want_node(rm);
     if (want != stw.node && !stw.dwell)
         stw.node = want, stw.dwell = DWELL;
-    /* it glides to where it wants to be (a cut is a quick pan, not a jump: nothing on the screen changes all at once), and into a
-       conversation more slowly */
+    /* it glides to where it wants to be (a cut is a quick pan, not a jump: nothing on the screen changes all at once), into a
+       conversation slowly, and up out of one (the only time it is under where it wants to be) less slowly */
     s16 g[5];
-    int sh = speaker(rm) >= 0 ? 3 : 2;
     cam_goal(rm, g);
+    int sh = speaker(rm) >= 0 ? 4 : stw.by + 8 < g[1] ? 3 : 2;
     stw.bx = ease(stw.bx, g[0], sh), stw.by = ease(stw.by, g[1], sh), stw.bz = ease(stw.bz, g[2], sh);
     stw.bty = ease(stw.bty, g[3], sh), stw.btz = ease(stw.btz, g[4], sh);
 }
@@ -766,9 +791,9 @@ static void walk(u16 keys)
     if (dx && dz)
         sp = sp * 181 >> 8;
     int nx = stw.x + dx * sp, nz = stw.z + dz * sp;
-    if (free_at(rm, nx, stw.z))
+    if (dx && free_at(rm, nx, stw.z))                    /* (each way by itself: he slides along what stops him, and stands when nothing gives) */
         stw.x = nx, stw.moving = 1;
-    if (free_at(rm, stw.x, nz))
+    if (dz && free_at(rm, stw.x, nz))
         stw.z = nz, stw.moving = 1;
     u16 want = fatan2(dx, dz);
     stw.yaw += (s16)(want - stw.yaw) >> 1;
@@ -896,7 +921,7 @@ static u32 room_sig(void)
     u32 h = 0;
     for (int i = 0; i < rm->ncrew; i++)
         h |= (u32)cond_ok(c[i].cond) << i;
-    if (rm->shscale) {
+    if (st_more(rm)->shscale) {
         sg_paint();
         h ^= (u32)model_hull << 8 ^ (u32)model_body << 16;
         model_hull = M_SHIP, model_body = M_CAR;
@@ -1362,11 +1387,11 @@ static void talk_panel(void)
     const char *name = crew_name[stw.dcrew < 9 ? stw.dcrew : 0];
     if (!stw.dcrew && stw.near >> 5 == U_LOOK)
         name = st_text(st_uses(st_room(stw.room))[(stw.near & 31) - 1].label);
-    d_fill(stw.dcrew ? 56 : 0, y, stw.dcrew ? 184 : 240, 54, PANEL);
+    d_fill(stw.dcrew ? 56 : 0, y, stw.dcrew ? 184 : 240, 56, PANEL);
     d_hline(2, 237, y, DIM);
-    d_hline(2, 237, y + 53, DIM);
-    d_vline(2, y, y + 53, DIM);
-    d_vline(237, y, y + 53, DIM);
+    d_hline(2, 237, y + 55, DIM);
+    d_vline(2, y, y + 55, DIM);
+    d_vline(237, y, y + 55, DIM);
     d_text(x, y + 4, name, HI);
     const char *t = st_text(nd->text);
     char l[40];
@@ -1429,11 +1454,12 @@ void st_hud(void)
    6 near 7 same 8 sprites hidden 9 the picture's hash 10 dialogue node 11 camera x 12 y 13 z 14 heard 0..31 15 heard 32..63 16 chat
    17 the keep's size of the state 18 cd | dwell << 8 19 sway | idle << 8 20 tab 21 story bytes 22 heard 64..95 23 heard 96..127
    24 the room's crew who are there now (bit i: its i-th record) 25 who is speaking 26 the camera's aim (height | depth << 16)
-   27 pan 28 the walker's yaw), 34 go to room arg (from the hub), 35 x := arg, 36 z := arg, 37 talk to crew arg, 38 clear what is
-   heard, 39 open terminal arg & 255 (the crew files: at file arg >> 8 & 15, page arg >> 12), 40 blob numbers (arg 0: nent |
-   nroom << 16, 1 nnode, 2 ntext, 3 look0, 4 nfile, 5 nfig, 6 size), 41 an entry's id and node (arg = index), 42 the entry the
-   crew member arg would say now, 43 the cond arg as the campaign holds it, 44 set flag arg, 45 chapters open (arg & 15: all their
-   acts done; arg & 16: none of them), 46 a challenge done, 47 contracts ---- */
+   27 pan 28 the walker's yaw 29 the chapter the station hangs over), 34 go to room arg (from the hub), 35 x := arg, 36 z := arg,
+   37 talk to crew arg, 38 clear what is heard, 39 open terminal arg & 255 (the crew files: at file arg >> 8 & 15, page arg >> 12),
+   40 blob numbers (arg 0: nent | nroom << 16, 1 nnode, 2 ntext, 3 look0, 4 nfile, 5 nfig, 6 size), 41 an entry's id and node
+   (arg = index), 42 the entry the crew member arg would say now, 43 the cond arg as the campaign holds it, 44 set flag arg,
+   45 chapters open (arg & 15: all their acts done; arg & 16: none of them; arg & 32: and the campaign's own chapter is the last of
+   them, which a running campaign's station then hangs over), 46 a challenge done, 47 contracts ---- */
 int st_dbg(int cmd, int arg)
 {
     switch (cmd) {
@@ -1476,6 +1502,7 @@ int st_dbg(int cmd, int arg)
         case 26: return (u16)stw.bty | (u32)(u16)stw.btz << 16;
         case 27: return stw.pan;
         case 28: return stw.yaw;
+        case 29: return cur_chap();
         }
         return -1;
     case 34:
@@ -1506,7 +1533,15 @@ int st_dbg(int cmd, int arg)
     case 42: return pick_entry(arg);
     case 43: return cond_ok(arg);
     case 44: cp_set(arg, 1); return cp_flag(arg);
-    case 45: cp_prog.chap_unlocked = arg & 15; for (int k = 0; k <= (arg & 15); k++) cp_prog.acts[k] = arg & 16 ? 0 : 0xff; return cp_prog.chap_unlocked;
+    case 45: {
+        int n = (arg & 15) < CP_CHAPS ? arg & 15 : CP_CHAPS - 1;
+        cp_prog.chap_unlocked = n;
+        for (int k = 0; k <= n; k++)
+            cp_prog.acts[k] = arg & 16 ? 0 : 0xff;
+        if (arg & 32)
+            cp_prog.chap_cur = n;
+        return cp_prog.chap_unlocked;
+    }
     case 46: st_chal_done(arg & 255, arg >> 8); return cp_prog.story[2];
     case 47: cp_prog.contracts[arg & 15] = arg >> 8; return cp_prog.contracts[arg & 15];
     }

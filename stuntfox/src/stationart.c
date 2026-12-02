@@ -164,13 +164,15 @@ static char *count(char *p, const char *what, int n, int of)
 static void stats(int x, int y)
 {
     char b[44], *p;
-    int open = 0, all = 0, acts = 0, medals = 0, jobs = 0, heard, said;
+    int open = 0, all = 0, acts = 0, nacts = 0, medals = 0, jobs = 0, heard, said;
     for (int c = 0; c < ms_nchap() && c < CP_CHAPS; c++) {
         if (ms_chap(c)->flags & CH_RESERVED)
             continue;
+        int n = ms_chap(c)->nact > 8 ? 8 : ms_chap(c)->nact;
         all++;
         open += c <= cp_prog.chap_unlocked;
-        acts += popc(cp_prog.acts[c]);
+        acts += popc(cp_prog.acts[c] & ((1 << n) - 1));
+        nacts += n;
         medals += popc(cp_prog.medals[c]);
         jobs += cp_prog.contracts[c];
     }
@@ -178,7 +180,7 @@ static void stats(int x, int y)
     sg_get_progress(&sp);
     heard = talks(0, &said);
     p = count(b, "CHAPTERS OPEN ", open, all);
-    count(p, "   ACTS DONE ", acts, -1);
+    count(p, "   ACTS DONE ", acts, nacts);
     d_text(x, y, b, INK);
     p = count(b, "CITY MEDALS ", medals, -1);
     count(p, "   FOX MEDALS ", popc(sp.medals), 12);
@@ -198,19 +200,19 @@ void st_files(void)
     const StHead *h = st_head();
     char b[44], *p;
     d_fill(0, 0, 240, 160, PANEL);
-    d_text(8, 4, "CREW FILES", TITLE);
-    d_hline(8, 231, 14, DIM);
+    d_text(6, 4, "CREW FILES", TITLE);
+    d_hline(6, 233, 14, DIM);
     if (!h->nfile)
         return;
     const StFile *f = (const StFile *)(st_blob + h->off_file) + (stw.cur < h->nfile ? stw.cur : 0);
     count(b, "FILE ", (stw.cur < h->nfile ? stw.cur : 0) + 1, h->nfile);
-    right(232, 4, b, HELP);
+    right(234, 4, b, HELP);
     d_fill(8, 18, 64, 64, PLATE);
     d_text(82, 20, st_text(f->name), HI);
     if (!st_cond(f->cond)) {
         d_text(37, 46, "?", DIM);
         d_text(82, 32, "SEALED", HELP);
-        d_hline(8, 231, 85, DIM);
+        d_hline(6, 233, 85, DIM);
         d_text(6, 100, st_text(f->sealed), INK);
         d_text(6, 151, "< >: FILE   B: BACK", HELP);
         return;
@@ -227,11 +229,11 @@ void st_files(void)
         d_text(82, 70, "TALKS", HELP);
         d_text(118, 70, b, n == of ? HI : INK);
     }
-    d_hline(8, 231, 85, DIM);
+    d_hline(6, 233, 85, DIM);
     const StPage *pg = &f->page[stw.page % 3];
     d_text(6, 88, st_text(pg->title), TITLE);
     count(b, "PAGE ", stw.page % 3 + 1, 3);
-    right(232, 88, b, HELP);
+    right(234, 88, b, HELP);
     if (!st_cond(pg->cond))
         d_text(6, 100, st_text(pg->lock), HELP);
     else if (pg->flags & P_STATS)
