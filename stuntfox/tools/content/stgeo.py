@@ -394,6 +394,7 @@ ZB = FL - BODY                       # the lane's back
 ZC = FL - 20                         # where the crew stand
 UZ = FL - 90                         # where a thing on the furniture line is used from (its square's middle)
 NOTCH = 96                           # the notch's half width (the pilot's middle)
+RUG = FL - 75                        # a rug in the lane ends here: behind the pilot's heels at the lane's back, before the crew's toes
 OUT = ZF - 44                        # he is through the way out once he is nearer than this
 SIDE_Z0 = -700                       # the side walls start here (nearer, no picture ever shows them)
 
@@ -531,7 +532,7 @@ def hub():
     r.zmin, r.top, r.scheme = zf, top, c.name
     r.ceil_c, r.floor_c = (c.wall, 0), (c.floor, 3)
     r.window(-2260, 700, 2260, top)
-    r.sky = (240, 152)
+    r.sky = (240, 200)
     m = r.mesh
     m.back_wall(hx, hz, [(0, 700, c.wall)], r.windows)
     m.side_walls(hx, SIDE_Z0, hz, [(0, top, c.pier)])
@@ -553,7 +554,7 @@ def hub():
         m.wall_mark(x - 12, x + 12, 400, 420, -64, c.cream, G)
     m.box(-1900, -1700, 0, 520, -60, pier, top=c.steel, front=c.steel, side=c.steel)
     m.yprism(ngon(-1240, -20, 52, 4), 0, 110, c.wood, None, c.dark, taper=1.25)
-    for (dx, dy, dz) in ((-120, 250, 10), (110, 270, 20), (-40, 330, -40), (50, 300, 50)):
+    for (dx, dy, dz) in ((-120, 250, 10), (110, 270, 20), (-40, 330, -40), (50, 300, 30)):
         m.poly([(-1240 - dz * 0.3, 105, -20 - dx * 0.2), (-1240 + dz * 0.3, 105, -20 + dx * 0.2), (-1240 + dx, 105 + dy, -20 + dz)],
                c.green, None, MF_TWO)
     m.box(1720, 1880, 0, 120, -60, pier, top=c.wood, front=c.dark, side=c.dark)
@@ -613,7 +614,7 @@ def ops():
     urn, the commander's chair, a window on the far light."""
     c = Slots('ops', wall=(0, 38, 118), panel=(170, 170, 180), floor=(74, 82, 106), dark=(41, 41, 49), lamp=LAMP,
               glass=(189, 197, 246), screen=(74, 115, 222), paper=(255, 246, 205), land=(205, 172, 115), red=(230, 0, 0),
-              brass=(205, 172, 57), frame=(120, 120, 130), chair=(139, 32, 32), rail=(131, 156, 230), body=(98, 98, 106))
+              brass=(205, 172, 57), frame=(120, 120, 130), chair=(139, 32, 32), rail=(131, 156, 230), body=(49, 57, 90))
     hx, hz = 1300, 600
     r = stage('OPS', 'OPS', hx, hz)
     r.scheme = c.name
@@ -642,10 +643,10 @@ def ops():
     m.yprism(ngon(-770, FL + 75, 46), 400, 430, c.brass, None, c.dark, taper=0.5)
     m.box(-715, -690, 280, 310, FL + 30, FL + 55, top=c.paper, front=c.paper, side=c.paper)
     m.box(-150, 250, 0, 210, FL, FL + D, top=c.panel, front=c.body, side=c.body)
-    m.box(330, 650, 0, 270, FL, FL + D + 30, top=(c.glass, G), front=c.dark, side=c.dark)
+    m.box(330, 650, 0, 270, FL, FL + D, top=(c.glass, G), front=c.dark, side=c.dark)
     m.box(400, 440, 270, 300, FL + 60, FL + 100, top=(c.red, G), front=(c.red, G), side=c.red)
     m.box(520, 590, 270, 286, FL + 90, FL + 160, top=c.brass, front=c.brass, side=c.brass)
-    m.box(730, 870, 0, 170, FL + 10, FL + D, top=c.chair, front=c.chair, side=c.chair)
+    m.box(730, 870, 0, 170, FL + 10, FL + D - 30, top=c.chair, front=c.chair, side=c.chair)
     m.box(730, 870, 170, 480, FL + D - 30, FL + D, top=c.chair, front=c.chair, side=c.chair)
     console(m, 930, 1170, c.body, c.panel, c.screen, strip=c.rail)
     r.person(W.ROOK, -420, ZC, cond=W.NOT(W.FF))
@@ -680,11 +681,11 @@ def workshop():
     for (x, y, w, h, col) in ((-1070, 520, 30, 110, c.paper), (-1020, 560, 70, 40, c.red), (-930, 520, 30, 110, c.paper),
                               (-880, 540, 30, 90, c.steel), (-1060, 330, 90, 40, c.paper), (-940, 320, 80, 60, c.orange)):
         m.wall_mark(x, x + w, y, y + h, FL + D - 24, col, G if col == c.paper else 0)
-    m.box(-1090, -830, 0, 260, FL, FL + D, top=c.steel, front=c.frame, side=c.frame)
+    m.box(-1090, -830, 0, 260, FL, FL + D - 20, top=c.steel, front=c.frame, side=c.frame)
     m.box(-1090, -830, 260, 660, FL + D - 20, FL + D, top=c.board, front=c.board, side=c.board)
-    for y in (100, 200):
+    for y in (75, 150):
         m.wall_mark(-780, -670, y, y + 10, FL - 4, c.black)
-    m.box(-790, -660, 0, 300, FL, FL + D, top=c.steel, front=c.red, side=c.red)
+    m.box(-790, -660, 0, 230, FL, FL + D, top=c.steel, front=c.red, side=c.red)
     # the pillar with the pit pass
     m.wall_mark(-140, 0, 370, 560, FL - 4, c.frame)
     m.wall_mark(-125, -15, 385, 545, FL - 8, c.paper, G, O_TOP)
@@ -698,7 +699,7 @@ def workshop():
         x = 70 + 100 * i
         m.poly([(x, 0, -4), (x + 30, 60, -4), (x + 80, 60, -4), (x + 50, 0, -4)], c.black, FRONT, 0, O_MARK)
     m.box(60, 960, 0, 60, 0, hz - 40, top=c.board, front=c.yellow, side=c.yellow)
-    r.ship = (510, 60 + 85 * 352 // 256, 470, 32768 - 5000, 352)
+    r.ship = (480, 60 + 85 * 320 // 256, 440, 32768 - 5000, 320)
     r.person(W.PIP, -500, ZC)
     r.person(W.DUSTY, 800, ZC, cond=W.CUR(6))
     r.term(T_SHOP, -1240, UZ, 'UPGRADES', r=120, ly=600)
@@ -776,7 +777,7 @@ def lounge():
     front(r, c.dark, c.lamp)
     furniture(r)
     m = r.mesh
-    m.floor_mark(340, 900, -380, FL + 60, c.rug)
+    m.floor_mark(300, 940, -390, RUG, c.rug)
     m.on_wall(90, 124, 440, 462, c.cream)                    # (the nose print)
     console(m, -1160, -920, c.dark, c.wood, c.amber, strip=c.yellow)
     # the bet board
@@ -786,10 +787,13 @@ def lounge():
     # the lamp, the couch, the plate over it (number seven) and the note under the plate
     m.yprism(ngon(320, FL + 68, 60, 4), 430, 520, (c.yellow, G), None, None, taper=0.5)
     m.box(312, 328, 0, 430, FL + 60, FL + 76, front=c.frame, side=c.frame)
-    for x in (380, 810):
-        m.box(x, x + 50, 0, 230, FL, FL + D, top=c.leather, front=c.leather, side=c.leather)
-    m.box(430, 810, 0, 150, FL, FL + D, top=c.cream, front=c.leather)
-    m.box(430, 810, 150, 360, FL + D - 50, FL + D, top=c.leather, front=c.leather)
+    zs = FL + D - 50                                         # (the back's front: the seat and the arms end there)
+    m.box(380, 430, 0, 230, FL, zs, top=c.leather, front=c.leather, left=(c.leather, MEAN))
+    m.box(810, 860, 0, 230, FL, zs, top=c.leather, front=c.leather, right=(c.leather, MEAN))
+    for (x, n) in ((430, RIGHT), (810, LEFT)):
+        m.poly([(x, 150, FL), (x, 230, FL), (x, 230, zs), (x, 150, zs)], c.leather, n)
+    m.box(430, 810, 0, 150, FL, zs, top=c.cream, front=c.leather)
+    m.box(430, 810, 150, 360, zs, FL + D, top=c.leather, front=c.leather, side=c.leather)
     m.on_wall(520, 720, 480, 620, c.yellow, G)
     m.on_wall(590, 660, 580, 598, c.black, 0, 2)
     m.poly([(636, 580, hz - 2 * LAYER), (660, 580, hz - 2 * LAYER), (618, 500, hz - 2 * LAYER), (594, 500, hz - 2 * LAYER)], c.black,
@@ -826,7 +830,7 @@ def trophy():
     front(r, c.dark, c.lamp)
     furniture(r)
     m = r.mesh
-    m.floor_mark(-1060, 1060, FL - 120, FL + 60, c.red)
+    m.floor_mark(-1060, 1060, -330, RUG, c.red)
     # gold light on the wall, and the hanging behind Quill
     for x in (-900, -200, 330, 860):
         m.on_wall(x - 14, x + 14, 480, 860, c.gold, G)
@@ -836,24 +840,24 @@ def trophy():
     console(m, -960, -840, c.wood, c.wood, c.paper, h1=300, h2=400, d1=130)
     # the plinths: the first holds a card, the others a cup, the medals' board, a cup
     m.box(-80, -40, 280, 310, FL + 70, FL + 78, top=c.paper, front=(c.paper, G), side=c.paper)
-    for x in (150, 720):
+    for x in (150, 690):
         m.yprism(ngon(x, FL + 80, 30, 4), 310, 380, (c.gold, G), None, (c.gold, G), taper=1.5)
         m.yprism(ngon(x, FL + 80, 26, 4), 280, 310, c.gold, None, None)
     for (x, y) in ((485, 350), (512, 320), (530, 360)):
         m.wall_mark(x, x + 16, y, y + 16, FL + 66, c.gold, G)
     m.box(470, 550, 280, 400, FL + 70, FL + 84, top=c.hang, front=c.hang, side=c.hang)
-    for x in (-60, 150, 510, 720):
+    for x in (-60, 150, 510, 690):
         m.yprism(ngon(x, FL + 80, 100, 4), 0, 280, c.panel, None, c.wall, taper=0.82)
     m.box(250, 410, 0, 300, FL, FL + D - 20, top=(c.glass, G), front=c.wood, side=c.wood)
     # the relic on its base, with its label
-    m.wall_mark(830, 890, 14, 46, FL - 4, c.paper, G)
-    m.yprism(ngon(860, FL + 85, 70, 5, 0.25), 60, 430, c.stone, None, c.stone, taper=0.55)
-    m.box(770, 950, 0, 60, FL, FL + D, top=c.wood, front=c.wood, side=c.wood)
+    m.wall_mark(850, 910, 14, 46, FL - 4, c.paper, G)
+    m.yprism(ngon(880, FL + 85, 70, 5, 0.25), 60, 430, c.stone, None, c.stone, taper=0.55)
+    m.box(790, 970, 0, 60, FL, FL + D, top=c.wood, front=c.wood, side=c.wood)
     r.person(W.QUILL, -520, ZC)
     r.term(T_TROPHY, 330, UZ, 'MEDALS', r=112, ly=460)
     r.look('hall_ledger', -900, UZ, r=100, ly=520)
     r.look('hall_first', -60, UZ, r=100, ly=440)
-    r.look('hall_relic', 860, UZ, r=112, ly=540)
+    r.look('hall_relic', 880, UZ, r=112, ly=540)
     return r
 
 
@@ -875,12 +879,12 @@ def comms():
     for i, (x, y, w, h) in enumerate(((-560, 660, 200, 150), (-330, 660, 200, 150), (-560, 470, 200, 150), (-330, 470, 200, 150),
                                       (-80, 560, 300, 250), (260, 660, 200, 150), (490, 660, 200, 150), (260, 470, 200, 150),
                                       (490, 470, 200, 150))):
-        m.on_wall(x, x + w, y, y + h, (c.green, c.amber, c.green, c.green, c.amber, c.green, c.amber, c.amber, c.green)[i], G)
+        m.on_wall(x, x + w, y, y + h, (c.green, c.amber, c.green, c.green, c.green, c.green, c.amber, c.amber, c.green)[i], G)
     # the board of cards, by month
     for i, col in enumerate((c.paper, c.pink, c.blue, c.paper, c.amber, c.pink, c.paper, c.blue, c.red)):
         x, y = -1080 + 62 * (i % 3), 500 - 120 * (i // 3)
         m.wall_mark(x, x + 42, y, y + 70, FL + D - 24, col, G if col == c.paper else 0)
-    m.box(-1100, -900, 0, 200, FL, FL + D, top=c.steel, front=c.body, side=c.body)
+    m.box(-1100, -900, 0, 200, FL, FL + D - 20, top=c.steel, front=c.body, side=c.body)
     m.box(-1100, -900, 200, 620, FL + D - 20, FL + D, top=c.cork, front=c.cork, side=c.cork)
     console(m, -820, -580, c.body, c.steel, c.green, strip=c.amber)
     console(m, 150, 510, c.body, c.steel, c.amber, h1=340, h2=500, d1=120, strip=c.green)
@@ -961,7 +965,7 @@ def deck():
     r.scheme = c.name
     r.ceil_c, r.floor_c = (c.dark, 0), (c.floor, 2)
     r.window(-1140, 150, 1140, 1100)
-    r.sky = (90, 100)
+    r.sky = (100, 100)
     shell(r, c.wall, c.panel, c.dark, dado=150)
     window_frame(r, c.frame, t=24, mullions=(-570, 0, 570), top=False)
     front(r, c.dark, c.lamp)
@@ -976,14 +980,14 @@ def deck():
         m.floor_mark(x, x + 70, FL + 40, FL + 90, c.dent, 0, O_MARK, y=121)
     m.box(-960, -640, 0, 120, FL, FL + 120, top=c.bench, front=c.dark, side=c.dark)
     # the telescope, low on its post, turned down at the city
-    tube(m, (770, 286, FL - 10), (790, 277, FL + 10), 30, c.dark, c.dark)
-    tube(m, (790, 277, FL + 10), (960, 200, FL + 190), 60, c.brass, c.brass)
-    m.box(855, 885, 0, 230, FL + 70, FL + 100, front=c.frame, side=c.frame)
+    tube(m, (752, 318, FL - 6), (776, 308, FL + 12), 36, c.dark, c.dark)
+    tube(m, (776, 308, FL + 12), (990, 215, FL + 180), 76, c.brass, c.brass)
+    m.box(932, 976, 0, 185, FL + 130, FL + 174, front=c.frame, side=c.frame)
     # the rail
     for x in (-1100, -660, -220, 220, 660, 1100):
-        m.box(x - 8, x + 8, 0, 290, 244, 260, front=c.rail, side=c.rail)
+        m.box(x - 8, x + 8, 0, 290, 200, 216, front=c.rail, side=c.rail)
     for (x0, x1) in ((-1150, 0), (0, 1150)):
-        m.box(x0, x1, 290, 312, 240, 264, top=c.rail, front=c.rail)
+        m.box(x0, x1, 290, 312, 196, 220, top=c.rail, front=c.rail)
     r.person(W.ROOK, -330, ZC, cond=W.FF)
     r.look('deck_bench', -800, UZ, r=120, ly=260)
     r.look('deck_rail', 130, UZ, r=120, ly=420)
@@ -1158,7 +1162,7 @@ class Frame:
             m = (e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0])
             d = m[0] * a[0] + m[1] * a[1] + m[2] * a[2]
             plane = None if abs(d) < 1e-9 else (m[0] / (FOCAL * d), -m[1] / (FOCAL * d), (-120 * m[0] + 80 * m[1]) / (FOCAL * d) + m[2] / d)
-            xy = [(min(240.0, max(0.0, 120 + FOCAL * q[0] / q[2])), min(160.0, max(0.0, 80 - FOCAL * q[1] / q[2]))) for q in pts]
+            xy = [(120 + FOCAL * q[0] / q[2], 80 - FOCAL * q[1] / q[2]) for q in pts]     # (the fill keeps to the screen)
             self.polys.append((max(0, min(1023, key >> 5)), xy, colour(slot, level(normal, flags & MF_GLOW, flags & MF_TWO)), plane, who))
             self.info.append((who, slot, flags, tuple(round(sum(vs[i][k] for i in idx) / len(idx)) for k in range(3)), normal))
 
@@ -1547,8 +1551,9 @@ def spots(room, n=3):
 
 
 def sort_check(room, places=None, now=None):
-    """The painter against a depth buffer, with the pilot at a spread of places -> [(pixels that differ, place)], worst
-    first. A few pixels are edges; hundreds are a thing drawn through another."""
+    """The painter against a depth buffer, with the pilot at a spread of places -> [(pixels that differ, place, facts)],
+    worst first. Pixels where one figure's own polygons are out of order are not counted (that is the figure's business).
+    A few pixels are edges; hundreds are a thing drawn through another."""
     import numpy as np
     now = story(room) if now is None else now
     cells, _ = ground(room, now)
@@ -1560,7 +1565,7 @@ def sort_check(room, places=None, now=None):
         for yaw in (16384, 49152):
             a, fa = render(room, None, (x, z, yaw), now, labels=False)
             b, fb = render(room, None, (x, z, yaw), now, labels=False, mode='depth')
-            d = (a != b).any(axis=2)
+            d = (a != b).any(axis=2) & ~((fa['who'] == fb['who']) & (fa['who'] != 0))
             out.append((int(d.sum()), (x, z, yaw), fa))
     return sorted(out, key=lambda t: -t[0])
 
