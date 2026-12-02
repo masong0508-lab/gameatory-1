@@ -428,11 +428,11 @@ def shell(r, wall, panel, skirt, dado=340, rail=None, margin=(260, 90), side=Non
     m.back_wall(r.hx, r.hz, [(0, 40, skirt), (40, dado, panel)], r.windows)
     m.cuts = sorted(set(m.cuts) | {dado})               # (a patch that crosses the dado is cut there: Mesh.on_wall)
     r.ceil_c = (wall, 1)                                 # (the back wall faces the camera: light level 1)
-    mx, my = margin
     rail_top = dado + (RAIL if rail is not None else 0)
     for (x0, y0, x1, y1) in r.windows:
-        if y1 <= dado:
+        if y1 <= dado or margin is None:              # (None: the window's frame is wide enough to hide the slack itself)
             continue
+        mx, my = margin
         a, b, lo, hi = max(-r.hx, x0 - mx), min(r.hx, x1 + mx), dado, min(r.top, y1 + my)
         under = (x0, x1, lo, y0) if y0 > rail_top else (0, 0, 0, 0)
         for (u0, u1, v0, v1) in ((a, x0, lo, hi), (x1, b, lo, hi), under, (x0, x1, min(hi, y1), hi)):
@@ -465,12 +465,13 @@ def window_frame(r, slot, t=24, mullions=(), bars=(), top=True, sill=True, which
         m.on_wall(x0, x1, y - t // 3, y + t // 3, slot, flags)
 
 
-def aim(r, sky_xy, at=(0.5, 0.5), which=0):
-    """The Room.sky that shows the sky picture's point sky_xy at the share `at` (across, down) of a window as the room's
-    middle camera shows it (the part of it on the screen). (The sky stands still on the screen: the window slides over it
-    as the camera follows the pilot.)"""
+def aim(r, sky_xy, at=(0.5, 0.5), which=0, walker_x=0):
+    """The Room.sky that shows the sky picture's point sky_xy at the share `at` (across, down) of a window (the part of it
+    on the screen) as the camera shows it while the pilot stands at walker_x. (The sky stands still on the screen: the
+    window slides over it as the camera follows the pilot.)"""
     x0, y0, x1, y1 = r.windows[which]
-    pts = [screen(project(q, r.cams[0][:5])) for q in ((x0, y0, r.hz), (x0, y1, r.hz), (x1, y1, r.hz), (x1, y0, r.hz))]
+    cam = cam_at(r.cams[0], (walker_x, 0, 0))
+    pts = [screen(project(q, cam)) for q in ((x0, y0, r.hz), (x0, y1, r.hz), (x1, y1, r.hz), (x1, y0, r.hz))]
     sx0, sx1 = max(0, min(p[0] for p in pts)), min(240, max(p[0] for p in pts))
     sy0, sy1 = max(0, min(p[1] for p in pts)), min(160, max(p[1] for p in pts))
     a = (sx0 + (sx1 - sx0) * at[0], sy0 + (sy1 - sy0) * at[1])
@@ -572,18 +573,16 @@ def hub():
     m.floor_mark(-hx, hx, -760, zf - 60, c.dark)
     # what stands before the piers is built before them (Mesh.group): Sable's console, her desk (seals, sweets, the bell),
     # the lockers, the fern, a bench under the windows
-    console(m, -120, 100, c.dark, c.steel, c.screen, z0=-60, strip=c.shop)
+    console(m, -120, 100, c.dark, c.steel, c.screen, z0=-60, d=110)     # (shallow: its screen's far edge sorts before the pier)
     m.box(520, 700, 0, 250, -60, 10, top=c.wood, front=c.dark, side=c.dark)
     m.box(545, 580, 250, 290, -40, -5, top=c.hall, front=c.hall, side=c.hall)
     m.box(600, 630, 250, 262, -45, -15, top=c.cream, front=c.cream, side=c.cream)
     m.box(650, 680, 250, 300, -40, -10, top=c.bunks, front=c.bunks, side=c.bunks)
-    for x in (-1850, -1800, -1750):
-        m.wall_mark(x - 4, x + 4, 30, 500, -64, c.dark)
-    for x in (-1875, -1825, -1775, -1725):
-        m.wall_mark(x - 12, x + 12, 400, 420, -64, c.cream, G)
+    for x in (-1834, -1766):
+        m.wall_mark(x - 5, x + 5, 20, 510, -64, c.dark)
     m.box(-1900, -1700, 0, 520, -60, pier, top=c.steel, front=c.steel, side=c.steel)
     m.yprism(ngon(-1240, -20, 52, 4), 0, 110, c.wood, None, c.dark, taper=1.25)
-    for (dx, dy, dz) in ((-120, 250, 10), (110, 270, 20), (-40, 330, -40), (50, 300, 30)):
+    for (dx, dy, dz) in ((-120, 250, 10), (110, 270, 20), (-20, 340, -40)):
         m.poly([(-1240 - dz * 0.3, 105, -20 - dx * 0.2), (-1240 + dz * 0.3, 105, -20 + dx * 0.2), (-1240 + dx, 105 + dy, -20 + dz)],
                c.green, None, MF_TWO)
     m.box(1720, 1880, 0, 120, -60, pier, top=c.wood, front=c.dark, side=c.dark)
@@ -595,12 +594,9 @@ def hub():
     # the doors: a dark leaf, a lit frame and a mat in the room's colour
     doors = ((-2080, OPS, c.ops, 'OPS'), (-1520, WORKSHOP, c.shop, 'SHOP'), (-960, NAV, c.nav, 'NAV'), (-400, LOUNGE, c.rest, 'REST'),
              (960, TROPHY, c.hall, 'HALL'), (1520, COMMS, c.comms, 'COMMS'), (2080, QUARTERS, c.bunks, 'BUNKS'))
-    for (x, to, col, label) in doors:
-        z = hz - LAYER
-        ps = [(x - 150, 0, z), (x + 150, 0, z), (x + 150, 570, z), (x - 150, 570, z), (x - 120, 0, z), (x + 120, 0, z), (x + 120, 540, z),
-              (x - 120, 540, z)]
-        m.group(ps, [(4, col, G, idx, FRONT) for idx in ([0, 4, 7, 3], [5, 1, 2, 6], [7, 6, 2, 3])] + [(4, c.dark, 0, [4, 5, 6, 7], FRONT)],
-                O_MARK)
+    for (x, to, col, label) in doors:           # (the lit frame is one panel, the leaf drawn over it: two polygons, not four)
+        m.wall_mark(x - 150, x + 150, 0, 570, hz - LAYER, col, G)
+        m.wall_mark(x - 120, x + 120, 0, 540, hz - 2 * LAYER, c.dark, 0, O_TOP)
         m.floor_mark(x - 120, x + 120, zb - 40, hz, col)
         r.use(U_DOOR, to, x, zb + 60 + 52, 52, label=label, ly=620, sx=x, sz=-230)
     # the ends: the hangar's door (west) and the lift (east), each with its mat
@@ -738,37 +734,35 @@ def nav():
     hx, hz = 1200, 600
     r = stage('NAV', 'NAV', hx, hz)
     r.scheme = c.name
-    r.ceil_c, r.floor_c = (c.wall, 0), (c.floor, 3)
-    r.window(600, 380, 960, 1000)
-    r.sky = aim(r, MOON, (0.5, 0.45))
+    r.floor_c = (c.floor, 3)
+    r.window(600, 340 + RAIL, 960, H)
+    r.sky = aim(r, MOON, (0.5, 0.36), walker_x=700)
     shell(r, c.wall, c.panel, c.dark, rail=(c.blue, G))
-    window_frame(r, c.frame, bars=(690,), top=False)
+    window_frame(r, c.frame, t=28, bars=(690,), top=False, sill=False)
     front(r, c.dark, c.lamp)
     furniture(r)
     m = r.mesh
     # the paper charts over the chart desk
     console(m, -940, -700, c.wood, c.wood, c.paper, h1=280, h2=400, d1=130)
-    for (x, y, w, h) in ((-1040, 520, 190, 250), (-830, 600, 150, 190), (-800, 400, 180, 170)):
+    for (x, y, w, h) in ((-1040, 500, 200, 260), (-800, 420, 170, 190)):
         m.on_wall(x, x + w, y, y + h, c.paper, G)
-    for (x, y, w, h) in ((-1010, 640, 130, 8), (-1010, 580, 90, 8), (-810, 690, 110, 8), (-780, 470, 140, 8)):
+    for (x, y, w, h) in ((-1010, 640, 130, 8), (-770, 520, 110, 8)):
         m.on_wall(x, x + w, y, y + h, c.blue, 0, 2)
     # the star chart on the wall, the chart table under it and its globe of light
     m.on_wall(-110, 470, 400, 880, c.dark)
-    for (x, y, s) in ((-40, 800, 16), (60, 700, 24), (180, 760, 16), (300, 640, 24), (120, 520, 16), (390, 820, 16), (400, 480, 16),
-                      (-50, 560, 16)):
+    for (x, y, s) in ((-40, 800, 16), (60, 700, 24), (300, 640, 24), (120, 520, 16), (400, 790, 16)):
         m.on_wall(x, x + s, y, y + s, c.glow, G, 2)
     m.poly([(240 + 95 * math.cos(i * math.pi / 3), 400 + 95 * math.sin(i * math.pi / 3), FL + 100) for i in range(6)], c.blue, FRONT,
            G | MF_TWO)
     m.box(20, 460, 0, 250, FL, FL + D + 30, top=(c.glow, G), front=c.panel, side=c.panel)
     # the harbour lamp on its stand, before the window; a case of chart rolls
-    m.yprism(ngon(780, FL + 60, 36), 300, 400, (c.lamp, G), None, None)
-    m.yprism(ngon(780, FL + 60, 44), 400, 450, c.brass, None, c.brass, taper=0.3)
+    m.yprism(ngon(780, FL + 60, 40, 4, 0), 300, 400, (c.lamp, G), None, None)
+    m.yprism(ngon(780, FL + 60, 50, 4, 0), 400, 450, c.brass, None, c.brass, taper=0.3)
     m.box(730, 830, 0, 300, FL, FL + D, top=c.wood, front=c.wood, side=c.wood)
-    for i, col in enumerate((c.paper, c.blue, c.paper, c.red, c.paper)):
-        m.wall_mark(975 + 38 * i, 1005 + 38 * i, 250, 390, FL - 4, col)
+    for i, col in enumerate((c.paper, c.blue, c.paper)):
+        m.wall_mark(985 + 50 * i, 1020 + 50 * i, 250, 390, FL - 4, col)
     m.box(950, 1170, 0, 420, FL, FL + D, top=c.wood, front=c.wood, side=c.wood)
     # the lit chart board behind Nova
-    m.wall_mark(-490, -300, 380, 392, 126, c.blue)
     m.wall_mark(-470, -400, 200, 330, 126, c.blue)
     m.wall_mark(-360, -330, 240, 270, 126, c.red, G)
     m.box(-530, -250, 60, 560, 130, 150, top=c.frame, front=(c.glow, G), side=c.frame)
@@ -783,36 +777,33 @@ def lounge():
     """The lounge: warm red over tan, the long window with the world filling half of it, the couch under the rally plate,
     the bet board, the snack shelf, a lamp."""
     c = Slots('lounge', wall=(180, 60, 49), panel=(222, 189, 148), floor=(131, 90, 65), dark=(65, 41, 33), lamp=LAMP,
-              leather=(139, 90, 57), cream=(255, 246, 205), rug=(139, 32, 32), yellow=(255, 213, 65), black=(33, 33, 33),
+              leather=(49, 98, 65), cream=(255, 246, 205), rug=(139, 32, 32), yellow=(255, 213, 65), black=(33, 33, 33),
               green=(24, 82, 41), wood=(110, 74, 49), amber=(255, 180, 65), red=(230, 0, 0), frame=(82, 57, 41))
     hx, hz = 1300, 600
     r = stage('LOUNGE', 'LOUNGE', hx, hz)
     r.scheme = c.name
-    r.ceil_c, r.floor_c = (c.wall, 0), (c.floor, 3)
-    r.window(-580, 420, 290, 880)
-    r.sky = aim(r, (150, 147), (0.5, 0.45))
+    r.floor_c = (c.floor, 3)
+    r.window(-580, 340 + RAIL, 290, 880)
+    r.sky = aim(r, (150, 147), (0.5, 0.5))
     shell(r, c.wall, c.panel, c.dark, rail=c.frame)
-    window_frame(r, c.frame, mullions=(-290, 0))
+    window_frame(r, c.frame, mullions=(-290, 0), sill=False)
     front(r, c.dark, c.lamp)
     furniture(r)
     m = r.mesh
     m.floor_mark(300, 940, -390, RUG, c.rug)
-    m.on_wall(90, 124, 440, 462, c.cream)                    # (the nose print)
-    console(m, -1160, -920, c.dark, c.wood, c.amber, strip=c.yellow)
+    console(m, -1160, -920, c.dark, c.wood, c.amber)
     # the bet board
-    for i in range(5):
-        m.wall_mark(-810, -690 + 16 * (i % 2), 560 - 70 * i, 572 - 70 * i, FL + 16, c.cream, G)
+    for i in range(3):
+        m.wall_mark(-810, -690 + 16 * (i % 2), 540 - 110 * i, 554 - 110 * i, FL + 16, c.cream, G)
     m.box(-830, -650, 0, 640, FL + 20, FL + 40, top=c.wood, front=c.green, side=c.wood)
-    # the lamp, the couch, the plate over it (number seven) and the note under the plate
+    # the lamp, the couch (a cushioned seat, a high back), the plate over it (number seven) and the note under the plate
     m.yprism(ngon(320, FL + 68, 60, 4), 430, 520, (c.yellow, G), None, None, taper=0.5)
-    m.box(312, 328, 0, 430, FL + 60, FL + 76, front=c.frame, side=c.frame)
-    zs = FL + D - 50                                         # (the back's front: the seat and the arms end there)
-    m.box(380, 430, 0, 230, FL, zs, top=c.leather, front=c.leather, left=(c.leather, MEAN))
-    m.box(810, 860, 0, 230, FL, zs, top=c.leather, front=c.leather, right=(c.leather, MEAN))
-    for (x, n) in ((430, RIGHT), (810, LEFT)):
-        m.poly([(x, 150, FL), (x, 230, FL), (x, 230, zs), (x, 150, zs)], c.leather, n)
-    m.box(430, 810, 0, 150, FL, zs, top=c.cream, front=c.leather)
-    m.box(430, 810, 150, 360, zs, FL + D, top=c.leather, front=c.leather, side=c.leather)
+    m.wall_mark(312, 328, 0, 430, FL + 68, c.frame, 0, O_PROP)
+    zs = FL + D - 60                                         # (the back's front: the seat and the arms end there)
+    m.box(390, 440, 0, 240, FL, zs, top=c.leather, front=c.leather, left=c.leather)
+    m.box(800, 850, 0, 240, FL, zs, top=c.leather, front=c.leather, right=c.leather, left=c.leather)
+    m.box(440, 800, 0, 150, FL, zs, top=c.cream, front=c.leather)
+    m.box(390, 850, 0, 360, zs, FL + D, top=c.leather, front=c.leather, side=c.leather)
     m.on_wall(520, 720, 480, 620, c.yellow, G)
     m.on_wall(590, 660, 580, 598, c.black, 0, 2)
     m.poly([(636, 580, hz - 2 * LAYER), (660, 580, hz - 2 * LAYER), (618, 500, hz - 2 * LAYER), (594, 500, hz - 2 * LAYER)], c.black,
@@ -821,9 +812,7 @@ def lounge():
     # the snack shelf: one half full, the other empty
     for y in (180, 360):
         m.wall_mark(880, 1080, y, y + 16, FL - 4, c.wood)
-    m.wall_mark(972, 988, 16, 544, FL - 4, c.wood)
-    for (x, y, w, h, col) in ((895, 376, 30, 70, c.red), (932, 376, 30, 50, c.yellow), (895, 196, 60, 60, c.green),
-                              (900, 20, 50, 90, c.amber)):
+    for (x, y, w, h, col) in ((895, 376, 30, 70, c.red), (935, 376, 34, 50, c.yellow)):
         m.wall_mark(x, x + w, y, y + h, FL - 4, col, G if col == c.yellow else 0)
     m.box(880, 1080, 0, 560, FL, FL + D, top=c.wood, front=c.dark, side=c.wood)
     r.person(W.DUSTY, -380, ZC, cond=W.NOT(W.CUR(6)))
@@ -844,27 +833,26 @@ def trophy():
     hx, hz = 1200, 600
     r = stage('TROPHIES', 'TROPHY HALL', hx, hz)
     r.scheme = c.name
-    r.ceil_c, r.floor_c = (c.wall, 0), (c.floor, 3)
+    r.floor_c = (c.floor, 3)
     shell(r, c.wall, c.panel, c.dark, rail=(c.gold, G))
     front(r, c.dark, c.lamp)
     furniture(r)
     m = r.mesh
     m.floor_mark(-1060, 1060, -330, RUG, c.red)
     # gold light on the wall, and the hanging behind Quill
-    for x in (-900, -200, 330, 860):
+    for x in (-900, -200, 860):
         m.on_wall(x - 14, x + 14, 480, 860, c.gold, G)
-    m.on_wall(-680, -360, 60, 780, c.hang)
-    m.on_wall(-680, -360, 780, 800, c.gold, G)
+    m.on_wall(-680, -360, 420, 800, c.hang)
+    m.on_wall(-690, -350, 800, 822, c.gold, G)
     # the lectern and the ledger
     console(m, -960, -840, c.wood, c.wood, c.paper, h1=300, h2=400, d1=130)
     # the plinths: the first holds a card, the others a cup, the medals' board, a cup
-    m.box(-80, -40, 280, 310, FL + 70, FL + 78, top=c.paper, front=(c.paper, G), side=c.paper)
+    m.wall_mark(-90, -30, 280, 322, FL + 70, c.paper, G)
     for x in (150, 690):
-        m.yprism(ngon(x, FL + 80, 30, 4), 310, 380, (c.gold, G), None, (c.gold, G), taper=1.5)
-        m.yprism(ngon(x, FL + 80, 26, 4), 280, 310, c.gold, None, None)
-    for (x, y) in ((485, 350), (512, 320), (530, 360)):
-        m.wall_mark(x, x + 16, y, y + 16, FL + 66, c.gold, G)
-    m.box(470, 550, 280, 400, FL + 70, FL + 84, top=c.hang, front=c.hang, side=c.hang)
+        m.yprism(ngon(x, FL + 80, 28, 4), 280, 380, (c.gold, G), None, (c.gold, G), taper=1.6)
+    for (x, y) in ((488, 340), (520, 350)):
+        m.wall_mark(x, x + 18, y, y + 18, FL + 66, c.gold, G)
+    m.wall_mark(470, 550, 280, 400, FL + 70, c.hang)
     for x in (-60, 150, 510, 690):
         m.yprism(ngon(x, FL + 80, 100, 4), 0, 280, c.panel, None, c.wall, taper=0.82)
     m.box(250, 410, 0, 300, FL, FL + D - 20, top=(c.glass, G), front=c.wood, side=c.wood)
@@ -889,33 +877,30 @@ def comms():
     hx, hz = 1300, 600
     r = stage('COMMS', 'COMMS', hx, hz)
     r.scheme = c.name
-    r.ceil_c, r.floor_c = (c.wall, 0), (c.floor, 3)
+    r.floor_c = (c.floor, 3)
     shell(r, c.wall, c.panel, c.dark, rail=(c.green, G))
     front(r, c.dark, c.lamp)
     furniture(r)
     m = r.mesh
-    # the banks of screens on the wall
-    for i, (x, y, w, h) in enumerate(((-560, 660, 200, 150), (-330, 660, 200, 150), (-560, 470, 200, 150), (-330, 470, 200, 150),
-                                      (-80, 560, 300, 250), (260, 660, 200, 150), (490, 660, 200, 150), (260, 470, 200, 150),
-                                      (490, 470, 200, 150))):
-        m.on_wall(x, x + w, y, y + h, (c.green, c.amber, c.green, c.green, c.green, c.green, c.amber, c.amber, c.green)[i], G)
+    # the bank of screens on the wall
+    for (x, y, w, h, col) in ((-560, 640, 200, 160, c.green), (-330, 640, 200, 160, c.amber), (-80, 470, 300, 330, c.green),
+                              (260, 640, 200, 160, c.green), (490, 640, 200, 160, c.amber)):
+        m.on_wall(x, x + w, y, y + h, col, G)
     # the board of cards, by month
-    for i, col in enumerate((c.paper, c.pink, c.blue, c.paper, c.amber, c.pink, c.paper, c.blue, c.red)):
-        x, y = -1080 + 62 * (i % 3), 500 - 120 * (i // 3)
+    for i, col in enumerate((c.paper, c.pink, c.blue, c.amber, c.paper, c.red)):
+        x, y = -1080 + 62 * (i % 3), 500 - 140 * (i // 3)
         m.wall_mark(x, x + 42, y, y + 70, FL + D - 24, col, G if col == c.paper else 0)
     m.box(-1100, -900, 0, 200, FL, FL + D - 20, top=c.steel, front=c.body, side=c.body)
     m.box(-1100, -900, 200, 620, FL + D - 20, FL + D, top=c.cork, front=c.cork, side=c.cork)
-    console(m, -820, -580, c.body, c.steel, c.green, strip=c.amber)
-    console(m, 150, 510, c.body, c.steel, c.amber, h1=340, h2=500, d1=120, strip=c.green)
-    # the old radio: one dial taped in place
-    m.wall_mark(672, 728, 357, 373, FL + 12, c.paper, G, O_TOP)
-    m.poly([(700 + 34 * math.cos(i * math.pi / 3), 365 + 34 * math.sin(i * math.pi / 3), FL + 16) for i in range(6)], c.dark, FRONT,
+    console(m, -820, -580, c.body, c.steel, c.green)
+    console(m, 150, 510, c.body, c.steel, c.amber, h1=340, h2=500, d1=120)
+    # the old radio, a cabinet on the floor: one dial taped in place
+    m.wall_mark(672, 728, 357, 373, FL - 8, c.paper, G, O_TOP)
+    m.poly([(700 + 34 * math.cos(i * math.pi / 3), 365 + 34 * math.sin(i * math.pi / 3), FL - 4) for i in range(6)], c.dark, FRONT,
            0, O_MARK)
-    m.box(640, 760, 300, 430, FL + 20, FL + 110, top=c.steel, front=c.steel, side=c.steel)
-    m.box(630, 770, 0, 300, FL, FL + D, top=c.steel, front=c.body, side=c.body)
-    # the bell on its bracket
-    m.box(968, 982, 470, 500, FL + 63, FL + 77, front=c.brass, side=c.brass)
-    m.yprism(ngon(975, FL + 70, 62), 360, 470, c.brass, c.dark, c.brass, taper=0.4)
+    m.box(630, 770, 0, 430, FL, FL + D, top=c.steel, front=c.steel, side=c.body)
+    # the bell, hung from its arm
+    m.yprism(ngon(975, FL + 70, 62), 360, 500, c.brass, c.dark, c.brass, taper=0.35)
     m.box(950, 1060, 500, 520, FL + 60, FL + 80, top=c.steel, front=c.steel, side=c.steel)
     m.box(1040, 1060, 0, 500, FL + 60, FL + 80, front=c.steel, side=c.steel)
     r.person(W.JUNO, -260, ZC)
@@ -936,12 +921,12 @@ def quarters():
     hx, hz = 900, 450
     r = stage('QUARTERS', 'QUARTERS', hx, hz, top=900)
     r.scheme = c.name
-    r.ceil_c, r.floor_c = (c.dark, 1), (c.floor, 3)
+    r.floor_c = (c.floor, 3)
     r.window(20, 500, 260, 740)
-    r.sky = aim(r, (330, 60))
-    shell(r, c.wall, c.panel, c.dark, rail=c.wood)
-    # the porthole: a square hole, its corners filled, in a steel ring
-    window_frame(r, c.steel, t=20)
+    r.sky = aim(r, (150, 150), (0.5, 0.55), walker_x=140)
+    shell(r, c.wall, c.panel, c.dark, rail=c.wood, margin=None)
+    # the porthole: a square hole, its corners filled, in a steel plate wide enough to hide the sky box's slack (6 pixels)
+    window_frame(r, c.steel, t=68)
     x0, y0, x1, y1 = r.windows[0]
     for (cx, cy, sx, sy) in ((x0, y0, 1, 1), (x1, y0, -1, 1), (x1, y1, -1, -1), (x0, y1, 1, -1)):
         r.mesh.poly([(cx, cy, hz - LAYER), (cx + 70 * sx, cy, hz - LAYER), (cx, cy + 70 * sy, hz - LAYER)], c.steel, FRONT, 0, O_MARK)
@@ -1004,9 +989,8 @@ def deck():
     m.box(932, 976, 0, 185, FL + 130, FL + 174, front=c.frame, side=c.frame)
     # the rail
     for x in (-1100, -660, -220, 220, 660, 1100):
-        m.box(x - 8, x + 8, 0, 290, 200, 216, front=c.rail, side=c.rail)
-    for (x0, x1) in ((-1150, 0), (0, 1150)):
-        m.box(x0, x1, 290, 312, 196, 220, top=c.rail, front=c.rail)
+        m.wall_mark(x - 10, x + 10, 0, 290, 200, c.rail, 0, O_PROP)
+    m.box(-1150, 1150, 290, 312, 196, 220, top=c.rail, front=c.rail)
     r.person(W.ROOK, -330, ZC, cond=W.FF)
     r.look('deck_bench', -800, UZ, r=120, ly=260)
     r.look('deck_rail', 130, UZ, r=120, ly=420)
