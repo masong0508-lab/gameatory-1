@@ -113,7 +113,8 @@ finds.
 The user brought Claude back for Fox Station. Claude owns the station files
 (`stuntfox/src/station*.c`, `stuntfox/tools/content/st*.py`, its tests, and the
 outside-of-station code in `spacegame.c`) until it says otherwise. Everything else, including
-Milestone B on PS1, stays with GPT-6 as written below. Claude pushes only to its own branches and
+Milestone B on PS1, stays with GPT-6 as written below. Because Claude's weekly usage ran out on
+2026-12-02, GPT-6 may continue the station from `docs/STATION_ROADMAP.md` until Claude says it is back. Claude pushes only to its own branches and
 `wip/*` and merges through a PR once CI is green; it does not push straight to `main`.
 
 ## While Claude was paused (from 2026-11-24 12:00 UTC)
@@ -148,6 +149,9 @@ Where things stand:
 
 ## Open tasks nobody is on
 
+- GBA Fox Station: see `docs/STATION_ROADMAP.md` (speed pass to 30 fps in four rooms, review rounds, phone check,
+  outside leftovers). Claude's usage ran out on 2026-12-02, so GPT-6 may take it; the station files then follow
+  the rules in that file.
 - GBA: the giant STAR COAST map: one coherent world, not a mix of cities, but
   keep the very long road borders where buildings meet.
 - GBA: a tree-detail line in Game options.
