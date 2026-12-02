@@ -29,6 +29,7 @@ import stwords as W                    # noqa: E402
 SS = 4                                 # samples a side in a pixel
 MAX_COLORS = 24                        # the most colours one picture may use
 TALK, FILE = 48, 64                    # the side of a dialogue portrait and of a file portrait, in pixels
+MID = [SS * j + i for j in (SS // 2 - 1, SS // 2) for i in (SS // 2 - 1, SS // 2)]     # a pixel's four middle samples
 
 
 # ---- curves ----
@@ -164,6 +165,14 @@ class Pic:
         sx, sy = self._pt((x, y))
         self._pixel(int(sx // SS), int(sy // SS), self._id(col))
 
+    def block(self, x, y, col, w=2, h=2):
+        """w x h whole pixels, the top left one under a point of the drawing: a button or a pip, crisp at either size."""
+        sx, sy = self._pt((x, y))
+        cid = self._id(col)
+        for j in range(h):
+            for i in range(w):
+                self._pixel(int((sx + 0.01) // SS) + i, int((sy + 0.01) // SS) + j, cid)
+
     def line(self, pts, col, w=1.0, smooth=False, closed=False):
         """A line through the points, w units wide. Up to a pixel and a half wide it is drawn pixel by pixel, one pixel
         thick with no doubled corners; wider, as a filled band with round ends."""
@@ -236,7 +245,8 @@ class Pic:
 
     @contextmanager
     def group(self, ink):
-        """Inside, everything drawn is one cut-out: a one-pixel line of `ink` is drawn round it, under it."""
+        """Inside, everything drawn is one cut-out: a one-pixel line of `ink` is drawn round it, under it, and a pixel
+        that is half or more the cut-out's is the cut-out's alone (what lies behind never shows through its edge)."""
         assert self.rec is None
         self.rec = []
         try:
@@ -247,8 +257,9 @@ class Pic:
             tmp = [bytearray(m) for _ in range(m)]
             for (j, i0, i1, cid) in spans:
                 tmp[j][i0:i1] = b'\1' * (i1 - i0)
-            half = SS * SS // 2
-            inside = [[sum(tmp[y * SS + a][x * SS:x * SS + SS].count(1) for a in range(SS)) >= half for x in range(n)] for y in range(n)]
+            full = SS * SS
+            cover = [[sum(tmp[y * SS + a][x * SS:x * SS + SS].count(1) for a in range(SS)) for x in range(n)] for y in range(n)]
+            inside = [[2 * v >= full for v in row] for row in cover]
             cid = self._id(ink)
             for y in range(n):
                 for x in range(n):
@@ -258,13 +269,22 @@ class Pic:
                             self.buf[j][x * SS:x * SS + SS] = bytes((cid,)) * SS
             for (j, i0, i1, cid) in spans:
                 self.buf[j][i0:i1] = bytes((cid,)) * (i1 - i0)
+            # a pixel on the cut-out's edge is the cut-out's all over, so that what lies behind can never win it
+            for y in range(n):
+                for x in range(n):
+                    if inside[y][x] and cover[y][x] < full:
+                        at = [(j, i) for j in range(y * SS, y * SS + SS) for i in range(x * SS, x * SS + SS)]
+                        own = [self.buf[j][i] if tmp[j][i] else 0 for (j, i) in at]
+                        top = max(set(own) - {0}, key=lambda v: (own.count(v), sum(own[k] == v for k in MID), v))
+                        for (j, i) in at:
+                            if not tmp[j][i]:
+                                self.buf[j][i] = top
 
     # -- the result --
     def rows(self):
         """The picture: n rows of n (r, g, b). Every pixel takes the colour most of its samples have."""
         n, buf, rgb = self.n, self.buf, self.rgb
         full = SS * SS
-        mid = [SS * (SS // 2 - 1) + SS // 2 - 1, SS * (SS // 2 - 1) + SS // 2, SS * (SS // 2) + SS // 2 - 1, SS * (SS // 2) + SS // 2]
         out = []
         for y in range(n):
             rs = buf[y * SS:y * SS + SS]
@@ -274,7 +294,7 @@ class Pic:
                 c = b[0]
                 if b.count(c) != full:
                     # the most samples; then the most of the four in the middle; then the colour made last
-                    c = max(set(b), key=lambda v: (b.count(v), sum(b[i] == v for i in mid), v))
+                    c = max(set(b), key=lambda v: (b.count(v), sum(b[i] == v for i in MID), v))
                 assert c, 'a hole at %d, %d' % (x, y)
                 row.append(rgb[c])
             out.append(row)
@@ -438,13 +458,11 @@ def rook(c, mood, big):
             c.poly([(31, 37), (38.4, 33.5), (41, 41.4), (31, 45)], navyl)
             c.line([(9.5, 41), (19, 44), (29.4, 45)], navyd)
             c.line([(31, 45), (41, 41.4)], navyd)
-            c.rect(24, 40, 26, 42, brass)
-            c.rect(34, 39, 36, 41, brass)
+            for (bx, by) in ((24, 40), (34, 39), (34, 48), (34, 54)):                                    # collar pips, buttons
+                c.block(bx, by, brass)
             c.line([(30.2, 37), (30.2, 70)], navyd)
             c.poly([(0.5, 42), (9, 38.3), (10.2, 40.8), (1.7, 44.6)], brass)                             # shoulder tabs
             c.poly([(41.6, 38.5), (49, 41.8), (48, 44.4), (40.6, 41)], brass)
-            for by in (48, 54):
-                c.rect(33.5, by, 35.5, by + 2, brass)
     rot, dy = ((0, 0), (-4, -0.5), (5, 1.2))[mood]
     with c.group(INK), c.at(rot=rot, about=(18, 36), dy=dy - 1):
         c.ell(32.4, 8.6, 2.9, 2.9, wht)
@@ -611,8 +629,9 @@ def dusty(c, mood, big):
         if mood == 2:
             c.line([(20.4, 19.6), (23.6, 19.4), (26.6, 20.6)], furd, smooth=True)
         # the plaster, the nose, the mouth
-        c.poly([(36.4, 20.4), (39.6, 22.4), (37.4, 28.6), (34.2, 26.6)], (255, 230, 230))
-        c.poly([(36, 23), (38.4, 24.4), (37.6, 26.6), (35.2, 25.2)], (255, 172, 172))
+        with c.clip(head):
+            c.poly([(36.6, 21.6), (39.4, 22.8), (35.8, 30.8), (33, 29.6)], (230, 164, 115))
+            c.poly([(35.5, 24.1), (38.2, 25.4), (36.9, 28.3), (34.2, 27)], (255, 197, 164))
         c.blob([(42.4, 26.2), (44.6, 26), (46, 27.8), (45, 29.6), (42.8, 29.2)], BLACK)
         if mood == 0:
             c.line([(44, 31.2), (39, 32.6), (34, 32.8), (31.4, 30.6)], ink, smooth=True)
@@ -673,7 +692,8 @@ def quill(c, mood, big):
         with c.clip(head):
             c.blob([(11, 24), (14, 27), (15.5, 32), (20, 35.5), (27, 36), (33, 33.5), (33, 39), (11, 39)], faced)
         c.ell(13.8, 22.6, 2.9, 3.1, face)                                                            # an ear
-        c.ell(14, 22.9, 1.5, 1.8, (213, 123, 123))
+        c.ell(13.8, 22.8, 1.6, 2.0, (213, 123, 123))
+        c.line(oval(13.8, 22.6, 2.9, 3.1, a0=-62, a1=62, n=8), faced)
         c.ell(43.4, 25.4, 1.7, 1.6, BLACK)                                                            # the nose
         # the eyes look over the half-moon spectacles
         if mood == 1:
