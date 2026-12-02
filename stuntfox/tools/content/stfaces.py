@@ -346,7 +346,7 @@ def pip(c, mood, big):
     ov, ovd = (222, 100, 16), (172, 65, 0)
     steel, steeld = (164, 164, 164), (106, 106, 106)
     ink = (65, 40, 24)
-    backdrop(c, (41, 90, 222), (74, 115, 222))
+    backdrop(c, (74, 115, 222), (98, 131, 230))
     droop = (0, -4, 40)[mood]
     if big:                                            # the spanner, over the far shoulder
         with c.group(ink):
@@ -366,8 +366,8 @@ def pip(c, mood, big):
             c.rect(21, 49.5, 27.5, 50.5, ovd)                                                           # a pocket
             c.line([(21, 50), (21, 55)], ovd)
             c.line([(27, 50), (27, 55)], ovd)
-            c.dot(18.6, 46.4, (255, 238, 90))
-            c.dot(29.8, 46.4, (255, 238, 90))
+            c.dot(18.6, 46.4, (205, 172, 57))
+            c.dot(29.8, 46.4, (205, 172, 57))
     with c.group(ink), c.at(dy=(0, -1, 0.6)[mood]):
         with c.at(rot=droop, about=(31.5, 16)):
             c.ell(35, 11.5, 6.2, 6.8, fur)
@@ -394,7 +394,7 @@ def pip(c, mood, big):
             c.ell(gx, gy, rx - 1, ry - 1, (24, 49, 16))
             c.dot(gx + 0.6, gy - 1.2, (106, 213, 106))
         # the eyes
-        iris = (57, 32, 16)
+        iris = ink
         if mood == 1:
             for d in (0, 0.9):
                 c.line([(16.6, 27.2 + d), (19.6, 24.6 + d), (22.6, 27.2 + d)], ink, smooth=True)
@@ -404,21 +404,21 @@ def pip(c, mood, big):
             eye(c, 19.5, 26, 3.1, 3.7, iris, look=(0.5, 0.2), top=top, slant=-sl, lash=ink)
             eye(c, 30.6, 25.2, 2.4, 3.4, iris, look=(0.4, 0.2), top=top, slant=sl, lash=ink)
         # the nose and the mouth
-        c.ell(36.6, 28.2, 2.1, 1.6, (238, 120, 120))
+        c.ell(36.6, 28.2, 2.1, 1.6, pinkd)
         if mood == 0:
             c.line([(36, 30), (35.5, 32), (33.5, 33.6), (30.5, 33.2)], ink, smooth=True)
         elif mood == 1:
             for (y, x0, x1) in ((31, 29, 37), (32, 29, 37), (33, 30, 37), (34, 31, 36), (35, 32, 35)):
                 c.rect(x0, y, x1, y + 1, (123, 24, 24))
             c.rect(32, 31, 36, 33, WHITE)
-            c.rect(32, 34, 35, 36, (238, 120, 120))
+            c.rect(32, 34, 35, 36, pinkd)
             c.line([(27.5, 29.5), (28.5, 30.5), (37.5, 30.5), (38.5, 29.5)], ink)
         else:
             c.line([(36, 30), (35.6, 31.4)], ink)
             c.line([(32.4, 33.6), (34, 32.8), (35.6, 33.6)], ink, smooth=True)
-        c.rect(14, 30.2, 16, 32.2, (98, 74, 57))                                                        # the oil smudge
-        c.dot(16.4, 31.4, (98, 74, 57))
-        c.dot(14.4, 29.6, (98, 74, 57))
+        c.rect(14, 30.2, 16, 32.2, (82, 57, 32))                                                        # the oil smudge
+        c.dot(16.4, 31.4, (82, 57, 32))
+        c.dot(14.4, 29.6, (82, 57, 32))
 
 
 def rook(c, mood, big):
@@ -436,8 +436,10 @@ def rook(c, mood, big):
             c.poly([(40, 38), (49, 41.5), (54, 47), (56, 70), (47, 70), (45, 46)], navyl)
             c.poly([(9.5, 41), (11.5, 31), (20, 35), (29.4, 37), (29.4, 45), (19, 44)], navyl)            # the high collar
             c.poly([(31, 37), (38.4, 33.5), (41, 41.4), (31, 45)], navyl)
-            c.line([(9.5, 41), (19, 44), (29.4, 45)], brass)
-            c.line([(31, 45), (41, 41.4)], brass)
+            c.line([(9.5, 41), (19, 44), (29.4, 45)], navyd)
+            c.line([(31, 45), (41, 41.4)], navyd)
+            c.rect(24, 40, 26, 42, brass)
+            c.rect(34, 39, 36, 41, brass)
             c.line([(30.2, 37), (30.2, 70)], navyd)
             c.poly([(0.5, 42), (9, 38.3), (10.2, 40.8), (1.7, 44.6)], brass)                             # shoulder tabs
             c.poly([(41.6, 38.5), (49, 41.8), (48, 44.4), (40.6, 41)], brass)
@@ -454,7 +456,7 @@ def rook(c, mood, big):
             c.blob([(3, 20), (8, 22), (10, 29.5), (15.5, 36), (11, 40), (2, 32)], gryd)
             c.blob([(14, 32.4), (21, 34.8), (30, 34.4), (38, 32.6), (44, 31), (40, 38), (22, 40), (12, 37.4)], whtd)
             c.blob([(38.6, 24.6), (35, 21.6), (30.6, 18.8), (27, 15), (23.5, 11), (19, 8.2), (12, 7.4), (8.4, 11), (8.6, 16), (11.5, 21), (16, 25.2), (23, 27), (30, 27.2), (35, 27.4), (38.8, 26.8)], blk)
-            c.blob([(39.6, 22.4), (37, 19.2), (34.6, 15.6), (32.6, 11.4), (31.6, 6.5), (37, 7), (42, 16), (42, 21.5)], blk)
+            c.blob([(38.6, 21.2), (36.6, 18.6), (34.6, 15.4), (32.6, 11.4), (31.6, 6.5), (37, 7), (42, 15), (41, 20)], blk)
             c.blob([(11.5, 12.5), (16, 10.4), (20.5, 12.6), (23.5, 16), (18.5, 14.8)], blkl)
         c.ell(11, 10.2, 3.6, 3.6, wht)
         c.ell(11.5, 11.1, 2.4, 2.4, blk)
@@ -504,14 +506,15 @@ def nova(c, mood, big):
             c.poly([(36, 41), (40, 43), (44.5, 49), (46, 70), (40, 70), (39, 50)], coatl)
             c.poly([(13, 44), (21, 46), (23, 58), (19, 70), (15, 56)], coatd)                            # lapels
             c.poly([(34, 43.5), (26.5, 46), (25, 58), (28, 70), (32, 56)], coatd)
-            c.line([(24, 47), (24, 70)], INK)
+            c.line([(22.5, 47.5), (22.5, 70)], coatd)
             c.blob([(13, 42), (15, 36), (24, 38), (33, 37), (36.5, 41), (33, 45), (24, 46.6), (16, 45.6)], scarf)   # the scarf
             c.blob([(13, 43.4), (16, 44), (24, 45.4), (32, 43.8), (33, 46), (24, 48), (15, 47)], scarfd)
-            c.poly([(14.5, 45), (19.5, 46), (19, 54), (14, 53)], scarf)
-            c.line([(15, 53.4), (18.6, 54)], scarfd)
-            c.line([(19.5, 46), (19, 54)], scarfd)
-            c.rect(9, 49, 12, 50, (255, 238, 90))                                                       # the star pin
-            c.rect(10, 48, 11, 51, (255, 238, 90))
+            c.poly([(26.5, 45.5), (32, 44.5), (33.5, 55), (28.5, 56)], scarf)
+            c.line([(26.5, 45.5), (28.5, 56)], scarfd)
+            c.line([(28.5, 56), (33.5, 55)], scarfd)
+            c.line([(17, 40.5), (22, 43.4), (27, 44.6)], scarfd, smooth=True)
+            c.rect(8, 46, 11, 47, (255, 238, 90))                                                       # the star pin
+            c.rect(9, 45, 10, 48, (255, 238, 90))
     tilt = (0, 7, 0)[mood]
     narrow = (1.0, 1.0, 0.88)[mood]
     with c.group(INK), c.at(rot=tilt, about=(25, 38)), c.at(sx=narrow, about=(26, 22)):
@@ -572,8 +575,8 @@ def dusty(c, mood, big):
             c.poly([(24, 45.5), (29, 45.5), (27, 52), (25.5, 52)], red)
             c.poly([(8, 41.5), (15.5, 40.2), (14.5, 46.5), (11, 50)], jacl)                               # the collar
             c.poly([(34, 40.8), (40, 43.5), (39.5, 50), (35, 46.5)], jacl)
-            c.rect(2, 44, 9, 51, (255, 238, 90))                                                        # the patch: number 7
-            c.line([(3.5, 45.5), (7.5, 45.5), (5.5, 49.5)], ink)
+            c.rect(2, 43.6, 9, 50.6, (255, 238, 90))                                                    # the patch: number 7
+            c.line([(3.5, 44.5), (7.5, 44.5), (5.5, 48.5)], ink)
     with c.group(ink), c.at(dy=(0, -1, 1)[mood]):
         with c.at(rot=back * 0.6, about=(28, 15)):
             c.poly(spline([(24.5, 15), (27.5, 8), (30.8, 2, 1), (33, 9.5), (32.5, 18)]), fur)
@@ -608,8 +611,8 @@ def dusty(c, mood, big):
         if mood == 2:
             c.line([(20.4, 19.6), (23.6, 19.4), (26.6, 20.6)], furd, smooth=True)
         # the plaster, the nose, the mouth
-        c.poly([(36, 20.6), (39.4, 22.6), (37.6, 27.6), (34.4, 25.8)], (255, 180, 180))
-        c.poly([(36.2, 22.6), (38.2, 23.6), (37.4, 25.8), (35.4, 24.8)], (255, 230, 230))
+        c.poly([(36.4, 20.4), (39.6, 22.4), (37.4, 28.6), (34.2, 26.6)], (255, 230, 230))
+        c.poly([(36, 23), (38.4, 24.4), (37.6, 26.6), (35.2, 25.2)], (255, 172, 172))
         c.blob([(42.4, 26.2), (44.6, 26), (46, 27.8), (45, 29.6), (42.8, 29.2)], BLACK)
         if mood == 0:
             c.line([(44, 31.2), (39, 32.6), (34, 32.8), (31.4, 30.6)], ink, smooth=True)
@@ -694,14 +697,19 @@ def quill(c, mood, big):
         # the spectacles
         glass = (213, 222, 255)
         for (x, y, w) in ((24, 25, 8), (33, 24, 6)):
-            c.rect(x, y, x + w, y + 1, gold)
-            c.rect(x, y + 1, x + w, y + 2, gold)
-            c.rect(x + 1, y + 1, x + w - 1, y + 2, glass)
-            c.rect(x + 1, y + 2, x + w - 1, y + 3, gold)
-            c.rect(x + 2, y + 2, x + w - 2, y + 3, glass)
-            c.rect(x + 2, y + 3, x + w - 2, y + 4, gold)
+            if big:
+                moon = [(x, y + 0.5)] + oval(x + w / 2, y + 0.5, w / 2, 3.3, a0=180, a1=0, n=12)[1:-1] + [(x + w, y + 0.5)]
+                c.poly(moon, glass)
+                c.line(moon, gold, closed=True)
+            else:
+                c.rect(x, y, x + w, y + 1, gold)
+                c.rect(x, y + 1, x + w, y + 2, gold)
+                c.rect(x + 1, y + 1, x + w - 1, y + 2, glass)
+                c.rect(x + 1, y + 2, x + w - 1, y + 3, gold)
+                c.rect(x + 2, y + 2, x + w - 2, y + 3, glass)
+                c.rect(x + 2, y + 3, x + w - 2, y + 4, gold)
             c.dot(x + w - 2.5, y + 1.5, WHITE)
-        c.dot(32.5, 25.5, gold)
+        c.line([(32, 25.5), (33, 25)], gold)
         c.line([(24, 25.4), (15.5, 23.4)], gold)
         if mood == 0:
             c.line([(40.4, 30.4), (37.4, 31.4), (35, 31.2)], ink, smooth=True)
@@ -797,8 +805,8 @@ def kestrel(c, mood, big):
     rust, rustd, rustl = (180, 74, 0), (148, 49, 0), (213, 106, 8)
     backdrop(c, (131, 156, 230), (189, 197, 246), at=(24, 22))
     with c.group(INK):
-        c.poly([(14.5, 26), (30, 28), (31, 42), (15, 42)], slate)                                       # the neck
-        c.poly([(21, 30), (31, 28), (31.5, 42), (22, 42)], cream)
+        c.poly([(14.5, 26), (29, 28), (29.5, 42), (15, 42)], slate)                                     # the neck
+        c.poly([(21, 30), (29, 28), (29.5, 42), (22, 42)], cream)
         c.poly([(14.5, 26), (17.5, 28), (18, 42), (15, 42)], slated)
         body = spline([(-2, 70), (0, 48), (6, 42.5), (15, 38.5), (24, 37), (33, 38), (41, 42), (46, 48), (48, 70)])
         c.poly(body, suit)
@@ -814,10 +822,10 @@ def kestrel(c, mood, big):
             c.line([(27, 44), (33, 42.5), (34.5, 39.5)], suitd)
             c.line([(26.3, 39), (26.3, 70)], suitd)
             c.rect(13, 49, 20, 55, suitd)                                                             # where a patch was
-    low = (0, 0, 2.4)[mood]
-    nod = (-7, -10, 9)[mood]
+    low = (1.4, 1.0, 3.4)[mood]
+    nod = (-4, -12, 9)[mood]
     with c.group(INK), c.at(rot=nod, about=(22, 30), dy=low):
-        head = spline([(19, 10), (26, 9), (31.5, 10.8), (34.8, 14.5), (36.2, 18.5), (36.2, 24.5), (34.5, 28), (31, 31.5), (25, 34.5), (18.5, 34), (13.5, 30), (11.2, 23), (12.2, 16), (15, 11.8)])
+        head = spline([(19, 10), (26, 9), (31.5, 10.8), (34.8, 14.5), (36.2, 18.5), (36.2, 24.5), (34.5, 28), (31, 31.5), (25, 34.5), (18.5, 34), (13.5, 30.5), (10, 29.5, 1), (11.6, 26), (9.4, 23.5, 1), (11.6, 20), (12.4, 15.5), (15, 11.8)])
         c.poly(head, slate)
         with c.clip(head):
             c.blob([(9, 18), (13, 20), (14, 27), (18, 32), (24, 34), (24, 38), (9, 36)], slated)
@@ -842,10 +850,12 @@ def kestrel(c, mood, big):
         # the eyes: dark, with a yellow ring, under a hard brow
         top, bot = ((0.2, 0.0), (0.2, 0.36), (0.36, 0.0))[mood]
         look = ((-0.7, 0.0), (-0.4, 0.0), (0.5, 0.2))[mood]
-        for (ex, ey, rx, ry) in ((24.4, 19.6, 3.2, 2.9), (33.6, 19.4, 1.5, 2.3)):
-            c.ell(ex, ey, rx + 1, ry + 1, yel)
+        for (ex, ey, rx, ry) in ((24.4, 19.6, 3.2, 2.9), (33.2, 19.6, 1.3, 2.0)):
+            c.ell(ex, ey, rx + (1 if ex < 30 else 0.7), ry + (1 if ex < 30 else 0.7), yel)
             eye(c, ex, ey, rx, ry, (57, 32, 16), look=look, top=top, bot=bot, slant=8 if ex < 30 else -8, lash=None, ir=min(rx, 2.2), glint=(0.8, -0.8))
-        bd = (0.0, 0.2, 1.4)[mood]
+        bd = (0.0, -0.8, 1.4)[mood]
+        if mood == 1:
+            c.line([(35, 25.6), (33.6, 25), (32.8, 23.8)], INK, smooth=True)
         c.poly([(19, 15.6), (28.8, 17 + bd), (28.8, 18.8 + bd), (19, 17.2)], slated)                    # the brow
         c.poly([(31.6, 17.2 + bd), (35.4, 16.2), (35.6, 17.6), (31.6, 18.8 + bd)], slated)
 
@@ -905,16 +915,18 @@ def sable(c, mood, big):
             c.line([(19.6, 17.2), (22.6, 15.2), (26.6, 16.8)], ink, smooth=True)
             c.line([(30.4, 17.4), (32.6, 16.6), (34.4, 17.4)], ink, smooth=True)
         else:
-            c.line([(19.6, 18.2), (23, 18), (27, 19.6)], ink, smooth=True)
-            c.line([(30.2, 18.8), (32.6, 17.6), (34.6, 17.6)], ink, smooth=True)
+            c.line([(19.4, 18), (23, 18.2), (27.2, 20)], ink, w=1.6, smooth=True)
+            c.line([(30, 19.4), (32.6, 18), (34.8, 17.8)], ink, w=1.6, smooth=True)
         # the nose and the mouth
         c.blob([(39.4, 24.2), (41.2, 24), (42.2, 25.4), (41.4, 26.8), (39.6, 26.4)], BLACK)
         if mood == 0:
             c.line([(40, 28.4), (36.6, 30), (33, 30.2), (31.4, 28.8)], ink, smooth=True)
         elif mood == 1:
-            c.line([(40.2, 28.2), (36.8, 30.6), (32.8, 30.6), (30.4, 27.6)], ink, smooth=True)
+            grin = spline([(30.6, 27.6), (33, 29.8), (36.6, 30.2), (40.2, 28.2), (39.4, 30.2), (36.4, 31.8), (32.8, 31.4)])
+            c.poly(grin, WHITE)
+            c.line(grin, ink, closed=True)
         else:
-            c.line([(40, 28.6), (36.6, 29.8), (32.6, 30.4)], ink, smooth=True)
+            c.line([(40, 28.6), (36.6, 29.8), (32.6, 30.2), (31, 31.2)], ink, smooth=True)
 
 
 def fox(c, mood, big):
@@ -1012,30 +1024,58 @@ def vex(c, mood, big):
         c.ell(12.2, 25, 1.2, 1.9, hell)
 
 
+# who: (the drawing, the square of it a file portrait shows: its corner and its side in units)
 CREW = {W.ROOK: (rook, (-4.0, -4.0, 56.0)), W.PIP: (pip, (-4.0, -2.0, 56.0)), W.NOVA: (nova, (-4.0, -3.0, 56.0)),
-        W.DUSTY: (dusty, (-4.0, -4.0, 56.0)), W.QUILL: (quill, (-4.0, -4.0, 56.0)), W.JUNO: (juno, (-4.0, -2.0, 56.0)),
+        W.DUSTY: (dusty, (-4.0, -4.0, 56.0)), W.QUILL: (quill, (-7.0, -5.0, 56.0)), W.JUNO: (juno, (-4.0, -2.0, 56.0)),
         W.KESTREL: (kestrel, (-4.0, -3.0, 56.0)), W.SABLE: (sable, (-4.0, -3.0, 56.0)), W.FOX: (fox, (-4.0, -3.0, 56.0)),
         W.VEX: (vex, (-4.0, -4.0, 56.0))}
+MOODS = ('calm', 'glad', 'grave')
+_made = None
 
 
 def portraits():
-    out = {}
-    for who, (draw, win) in CREW.items():
-        talk = []
-        if who not in (W.FOX, W.VEX):
-            for mood in range(3):
-                c = Pic(TALK)
-                draw(c, mood, False)
-                talk.append(c.rows())
-        c = Pic(FILE, win)
-        draw(c, 0, True)
-        out[who] = {'talk': talk, 'file': c.rows()}
-    return out
+    """{who: {'talk': [calm, glad, grave] (48 x 48 each; [] for the pilot and the pirate captain), 'file': 64 x 64}}."""
+    global _made
+    if _made is None:
+        _made = {}
+        for who, (draw, win) in CREW.items():
+            talk = []
+            if who not in (W.FOX, W.VEX):
+                for mood in range(3):
+                    c = Pic(TALK)
+                    draw(c, mood, False)
+                    talk.append(c.rows())
+            c = Pic(FILE, win)
+            draw(c, 0, True)
+            _made[who] = {'talk': talk, 'file': c.rows()}
+    return _made
+
+
+def check(ps=None):
+    """The gate: everybody is there, every picture has its size and no more than MAX_COLORS colours, and a crew member's
+    three moods are three different pictures. Raises AssertionError with what is wrong."""
+    ps = ps or portraits()
+    assert sorted(ps) == list(range(W.ROOK, W.VEX + 1)), 'portraits of %s' % sorted(ps)
+    for who in sorted(ps):
+        name, p = W.NAMES[who], ps[who]
+        assert len(p['talk']) == (0 if who in (W.FOX, W.VEX) else 3), '%s: %d dialogue portraits' % (name, len(p['talk']))
+        for what, rows, n in [(MOODS[i], t, TALK) for i, t in enumerate(p['talk'])] + [('file', p['file'], FILE)]:
+            assert len(rows) == n and all(len(r) == n for r in rows), '%s %s: not %d x %d' % (name, what, n, n)
+            cols = {px for r in rows for px in r}
+            assert all(len(px) == 3 and all(isinstance(v, int) and 0 <= v <= 255 for v in px) for px in cols), '%s %s: a colour' % (name, what)
+            assert len(cols) <= MAX_COLORS, '%s %s: %d colours' % (name, what, len(cols))
+        for i in range(len(p['talk'])):
+            for j in range(i):
+                diff = sum(a != b for ra, rb in zip(p['talk'][i], p['talk'][j]) for a, b in zip(ra, rb))
+                assert diff >= 40, '%s: %s and %s differ in only %d pixels' % (name, MOODS[j], MOODS[i], diff)
+    return ps
 
 
 # ---- a look at them ----
-def sheet(out, shown=None, zoom=4):
-    from PIL import Image
+def sheet(out, shown=None):
+    """Pictures of the portraits in a folder: every one at 1x and 4x on the panel's dark grey (faces-1x.png, faces-4x.png),
+    each person at 6x (face-NAME.png), and the dialogue panel as the game lays it out (talk-1x.png, talk-2x.png)."""
+    from PIL import Image, ImageDraw
     import stpal
     shown = shown or stpal.shown()
     ps = portraits()
@@ -1046,33 +1086,48 @@ def sheet(out, shown=None, zoom=4):
         im.putdata([shown(*p) for r in rows for p in r])
         return im
 
+    def strip(who, gap):
+        row = Image.new('RGB', (3 * (TALK + gap) + FILE + 2 * gap, FILE + 2 * gap), panel)
+        for i, rows in enumerate(ps[who]['talk']):
+            row.paste(image(rows), (gap + i * (TALK + gap), gap + FILE - TALK))
+        row.paste(image(ps[who]['file']), (gap + 3 * (TALK + gap), gap))
+        return row
+
     os.makedirs(out, exist_ok=True)
     whos = sorted(ps)
-    wide = 3 * (TALK + 4) + FILE + 8
-    one = Image.new('RGB', (wide, len(whos) * (FILE + 4) + 4), panel)
+    one = Image.new('RGB', (2 * (3 * 52 + FILE + 8) + 4, 5 * (FILE + 8)), panel)
     for k, who in enumerate(whos):
-        y = 4 + k * (FILE + 4)
-        for i, rows in enumerate(ps[who]['talk']):
-            one.paste(image(rows), (4 + i * (TALK + 4), y + FILE - TALK))
-        one.paste(image(ps[who]['file']), (4 + 3 * (TALK + 4), y))
+        one.paste(strip(who, 4), ((k // 5) * (3 * 52 + FILE + 12), (k % 5) * (FILE + 8)))
     one.save(os.path.join(out, 'faces-1x.png'))
-    one.resize((one.width * zoom, one.height * zoom), 0).save(os.path.join(out, 'faces-%dx.png' % zoom))
+    one.resize((one.width * 4, one.height * 4), 0).save(os.path.join(out, 'faces-4x.png'))
     for who in whos:
-        row = Image.new('RGB', (wide, FILE + 8), panel)
-        for i, rows in enumerate(ps[who]['talk']):
-            row.paste(image(rows), (4 + i * (TALK + 4), 4 + FILE - TALK))
-        row.paste(image(ps[who]['file']), (4 + 3 * (TALK + 4), 4))
+        row = strip(who, 4)
         big = row.resize((row.width * 6, row.height * 6), 0)
-        big.paste(row, (2, 2))
+        big.paste(row.crop((0, 0, row.width, FILE + 6)), (0, 0))
         big.save(os.path.join(out, 'face-%s.png' % W.NAMES[who].lower()))
+    # the dialogue panel: station.c's panel (2, 104, 236, 54) with the portrait at (5, 107), on a stand-in room
+    crew = [who for who in whos if ps[who]['talk']]
+    talk = Image.new('RGB', (3 * 244 + 4, len(crew) * 164 + 4), (0, 0, 0))
+    for k, who in enumerate(crew):
+        for mood in range(3):
+            im = Image.new('RGB', (240, 160), shown(74, 74, 82))
+            d = ImageDraw.Draw(im)
+            d.rectangle([0, 80, 239, 159], fill=shown(106, 98, 90))
+            d.rectangle([2, 104, 237, 157], fill=panel)
+            im.paste(image(ps[who]['talk'][mood]), (5, 107))
+            d.text((58, 106), W.NAMES[who], fill=shown(255, 255, 49))
+            for i in range(3):
+                d.text((58, 118 + i * 10), ('THREE ROWS OF TWENTY-NINE', 'LETTERS BESIDE THE FACE:', MOODS[mood].upper() + '.')[i], fill=shown(205, 180, 156))
+            talk.paste(im, (4 + mood * 244, 4 + k * 164))
+    talk.save(os.path.join(out, 'talk-1x.png'))
+    talk.resize((talk.width * 2, talk.height * 2), 0).save(os.path.join(out, 'talk-2x.png'))
     return ps
 
 
 if __name__ == '__main__':
-    import time
-    t = time.time()
-    ps = sheet(sys.argv[1] if len(sys.argv) > 1 else '.')
-    for who in sorted(ps):
-        pics = ps[who]['talk'] + [ps[who]['file']]
-        print('%-8s colours %s' % (W.NAMES[who], ' '.join(str(len({p for r in rows for p in r})) for rows in pics)))
-    print('%.2f s' % (time.time() - t))
+    made = sheet(sys.argv[1] if len(sys.argv) > 1 else '.')
+    for who_ in sorted(made):
+        pics = made[who_]['talk'] + [made[who_]['file']]
+        print('%-8s colours %s' % (W.NAMES[who_], ' '.join('%2d' % len({p for r in rows for p in r}) for rows in pics)))
+    check(made)
+    print('ok')
