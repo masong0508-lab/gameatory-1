@@ -1800,7 +1800,6 @@ static __attribute__((noinline)) void debris(const Boom *b)
 
 /* the hangar's props (models.c): what stands on the bay's floor, off its middle under the hub's centre, and its heading */
 extern MODEL_ROM Model mdl_cart, mdl_pump, mdl_case;
-static const Model *const prop_md[4] = {&mdl_pump, &mdl_cart, &mdl_case, &mdl_case};
 static const s16 prop_at[4][4] = {
     {735, 0, 650, -32768},             /* the fuel unit, its back to the right-hand wall: its hose runs out to the pad */
     {500, 0, 960, 3000},               /* a tool cart, clear of the Arwing's way out */
@@ -1820,7 +1819,8 @@ static __attribute__((noinline)) void hangar_draw(void)
     M3 m;
     for (int i = 0; i < 4; i++) {
         myaw(&m, prop_at[i][3]);
-        place_draw(prop_md[i], vadd(deck, v3(prop_at[i][0], prop_at[i][1], prop_at[i][2])), &m, 256);
+        place_draw(i == 0 ? &mdl_pump : i == 1 ? &mdl_cart : &mdl_case,      /* (no table of them: the host tests */
+                   vadd(deck, v3(prop_at[i][0], prop_at[i][1], prop_at[i][2])), &m, 256);   /* link this file without models) */
     }
     /* the crew, in the station's orange */
     model_body = M_GLOW;
