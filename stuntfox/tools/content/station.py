@@ -176,15 +176,34 @@ def pmap(colors, near):
     return bytes(out)
 
 
+def share_points(vs, fs):
+    """A part's points, each once: a corner that several faces have is one point, which model_draw transforms once (it keeps
+    every point it has transformed for the next face that names it), and a point no face names is left out. The faces, their
+    order and the order of their corners stay as they are, and a point is the same s16 numbers wherever it is named, so not a
+    pixel of the picture changes (the points keep their order: a part that has nothing to share is packed as it was). ->
+    (points, faces)"""
+    used = {i for f in fs for i in f[3]}
+    at, pts, to = {}, [], {}
+    for i, v in enumerate(vs):
+        if i in used:
+            p = tuple(int(c) for c in v)
+            if p not in at:
+                at[p] = len(pts)
+                pts.append(p)
+            to[i] = at[p]
+    return pts, [(n, mat, fl, [to[i] for i in idx], nrm) for (n, mat, fl, idx, nrm) in fs]
+
+
 def pack_parts(parts, out, where):
     """The parts of a room or of a figure's pose: their vertices, faces and normals -> the StPart records (bytes)."""
     recs = b''
     for k, (vs, fs) in enumerate(parts):
-        assert 0 < len(vs) <= G.MAX_V and 0 < len(fs) <= 255, '%s part %d: %d vertices, %d faces' % (where, k, len(vs), len(fs))
         for (n, mat, fl, idx, nrm) in fs:
             assert 3 <= n <= 6 and len(idx) == n and all(0 <= i < len(vs) for i in idx) and 0 <= mat < 16 and 0 <= fl < 32, \
                 '%s part %d: face %r' % (where, k, (n, mat, fl, idx))
-        ov = out.add(b''.join(struct.pack('<3h', *(int(c) for c in v)) for v in vs))
+        vs, fs = share_points(vs, fs)
+        assert 0 < len(vs) <= G.MAX_V and 0 < len(fs) <= 255, '%s part %d: %d vertices, %d faces' % (where, k, len(vs), len(fs))
+        ov = out.add(b''.join(struct.pack('<3h', *v) for v in vs))
         of = out.add(b''.join(struct.pack('<9B', n, mat, fl, *(list(idx) + [0] * (6 - n))) for (n, mat, fl, idx, nrm) in fs))
         on = out.add(b''.join(struct.pack('<3h', *(max(-16384, min(16384, int(round(c * 16384)))) for c in nrm)) for (n, mat, fl, idx, nrm) in fs))
         recs += struct.pack('<BBHIII', len(vs), len(fs), 0, ov, of, on)
