@@ -47,7 +47,8 @@ import stgeo as G                      # noqa: E402  (the flags, the lens and th
 
 MF_TWO, MF_GLOW, MF_BACK = G.MF_TWO, G.MF_GLOW, G.MF_BACK
 MAX_V, MAX_PARTS, MAX_FACES = 56, 3, 70
-ROOM_FACES, ROOM_POINTS = 40, 104      # a pose of a room version (each face costs the renderer about 3 ticks of 61 us drawn)
+ROOM_FACES, ROOM_POINTS = 40, 100      # a pose of a room version (a face costs the renderer about 3 ticks of 61 us drawn,
+                                       # a point about a twentieth of that: about 90 points is the aim)
 
 # layers: a pose's faces are written out in this order, and in a bucket of equal depth the earlier face is drawn over the later
 (L_TOP, L_PROP, L_HAND, L_ARM, L_SNOUT, L_MARK, L_EAR, L_CROWN, L_HEAD, L_NECK, L_BADGE, L_TAIL, L_BODY, L_HIP, L_LEG, L_SHOE,
@@ -417,12 +418,13 @@ def rook(room=False):
         shadow(f, 58, 36)
         for sx in (-1, 1):             # (the trousers run to the floor: the boots are the dark patch under him)
             leg3(f, sx, 19, 62, TROUSER, hw=13, hd=14)
-        f.prism('coat', 'y', ((0, 62, 0), (43, 25)), ((0, 178, 0), (47, 23)), NAVY, L_BODY, ('y-', 'z-'), flag={'x+': MF_BACK, 'x-': MF_BACK})
-        head = f.prism('head', 'y', ((0, 178, 2), (30, 24)), ((0, 232, 0), (26, 22)), WHITE, L_HEAD, ('y-', 'z-'), flag={'z+': MF_BACK, 'y+': MF_BACK})
+        f.prism('coat', 'y', ((0, 62, 0), (43, 25)), ((0, 178, 0), (47, 23)), NAVY, L_BODY, ('y-',), flag={'x+': MF_BACK, 'x-': MF_BACK})
+        head = f.prism('head', 'y', ((0, 178, 2), (30, 24)), ((0, 232, 0), (26, 22)), WHITE, L_HEAD, ('y-',), paint={'z-': GREY},
+                       flag={'z+': MF_BACK, 'y+': MF_BACK})
         for sx in (-1, 1):
             f.mark('stripe', head['z+'], (sx * 15 - 9, sx * 15 + 9, 193, 232), STRIPE, L_MARK, MF_GLOW)
             f.poly('ear', [(sx * 21 - 7, 233, -8), (sx * 21 + 7, 233, -8), (sx * 21 + 7, 247, -8), (sx * 21 - 7, 247, -8)], STRIPE, L_EAR,
-                   out=(0, 0, 1))
+                   MF_TWO, out=(0, 0, 1))
         snout(f, 0, 196, 25, 43, 12, 9, 8, 6, MUZZLE, nose=INK)
         limb3(f, 'arm r', (55, 177, 0), (56, 128, 2), (8, 10), (7, 9), NAVY, L_ARM, flag={0: MF_BACK, 1: MF_BACK, 2: MF_BACK})
         limb3(f, 'forearm', (57, 131, 9), (35, 140, 34), (7, 7), (6, 6), NAVY, L_HAND, front=(0, 1, 0))
@@ -480,13 +482,13 @@ def pip(room=False):
         shadow(f, 42, 27)
         for sx in (-1, 1):
             leg3(f, sx, 14, 86, OVERALL, hw=11, hd=12)
-        f.prism('overalls', 'y', ((0, 86, 0), (27, 16)), ((0, 166, 0), (29, 15)), OVERALL, L_BODY, ('y-', 'z-'), paint={'y+': TEE},
+        f.prism('overalls', 'y', ((0, 86, 0), (27, 16)), ((0, 166, 0), (29, 15)), OVERALL, L_BODY, ('y-',), paint={'y+': TEE},
                 flag={'x+': MF_BACK, 'x-': MF_BACK})
         limb3(f, 'arm', (36, 165, 0), (40, 124, -2), (6, 8), (6, 7), TEE, L_ARM)
         f.hull('forearm', roof(40, 130, 4, 6, 6), [(40, 152, 30)], FUR, L_HAND)
         f.poly('spanner', [(36, 150, 30), (44, 150, 30), (61, 216, -18), (43, 216, -18)], TOOL, L_PROP, MF_TWO)
         chain3(f, 'arm', [(-36, 165, 0, 7, 8), (-50, 126, -2, 6, 7), (-33, 100, 6, 6, 7)], (TEE, FUR), L_ARM)
-        head = f.prism('head', 'y', ((0, 166, 2), (28, 24)), ((0, 232, 2), (32, 25)), FUR, L_HEAD, ('y-', 'z-'), flag={'z+': MF_BACK})
+        head = f.prism('head', 'y', ((0, 166, 2), (28, 24)), ((0, 232, 2), (32, 25)), FUR, L_HEAD, ('y-',), flag={'z+': MF_BACK})
         for sx in (-1, 1):             # (the welding goggles pushed up: brass rims round dark green glass)
             f.mark('glass', head['z+'], (sx * 14 - 5.5, sx * 14 + 5.5, 214.5, 225.5), LENS, L_MARK, MF_GLOW, lift=3)
             f.mark('rim', head['z+'], (sx * 14 - 9.5, sx * 14 + 9.5, 211, 229), RIM, L_MARK, MF_GLOW, lift=2)
@@ -494,7 +496,7 @@ def pip(room=False):
         for sx in (-1, 1):             # (big round ears, pink inside)
             cx, cy = sx * 31, 252
             ring = [(cx + 17 * math.cos(a * math.pi / 3), cy + 16 * math.sin(a * math.pi / 3)) for a in range(6)]
-            f.poly('ear', [(x, y, -2) for x, y in ring], FUR, L_EAR, out=(0, 0, 1))
+            f.poly('ear', [(x, y, -2) for x, y in ring], FUR, L_EAR, MF_TWO, out=(0, 0, 1))
             f.poly('ear pink', [(cx - 8, cy - 9, 0), (cx + 8, cy - 9, 0), (cx + 8, cy + 7, 0), (cx - 8, cy + 7, 0)], EAR, L_MARK, out=(0, 0, 1))
         return f, pal
     f = Fig()
@@ -549,16 +551,16 @@ def nova(room=False):
         shadow(f, 42, 30)
         for sx in (-1, 1):
             f.hull('shoe', tri(sx * 11, 0, 6, 9, 14), tri(sx * 11, 22, 2, 8, 9), SHOE, L_SHOE)
-        f.prism('skirt', 'y', ((0, 22, 0), (31, 22)), ((0, 112, 0), (22, 14)), COAT, L_HIP, ('y-', 'y+', 'z-'))
-        f.prism('coat', 'y', ((0, 112, 0), (22, 14)), ((0, 174, 0), (27, 14)), COAT, L_BODY, ('y-', 'z-'))
+        f.prism('skirt', 'y', ((0, 22, 0), (31, 22)), ((0, 112, 0), (22, 14)), COAT, L_HIP, ('y-', 'y+'))
+        f.prism('coat', 'y', ((0, 112, 0), (22, 14)), ((0, 174, 0), (27, 14)), COAT, L_BODY, ('y-',))
         f.poly('scarf', [(-19, 174, 16), (19, 174, 16), (19, 184, 16), (-19, 184, 16)], SCARF, L_NECK, out=(0, 0, 1))
         limb3(f, 'arm', (-33, 173, 0), (-40, 96, 4), (6, 8), (6, 9), COAT, L_ARM)
-        f.hull('chart', roof(-28, 124, -24, 6, 6), roof(-28, 124, 38, 6, 6), PAPER, L_BADGE, skip=(2,), cap=('b',))
+        f.hull('chart', roof(-28, 124, -24, 6, 6), [(-28, 122, 38)], PAPER, L_BADGE, skip=(2,))
         limb3(f, 'arm', (33, 173, 0), (37, 134, 6), (6, 8), (6, 7), COAT, L_ARM)
         limb3(f, 'forearm', (36, 134, 19), (32, 206, 22), (5, 6), (5, 5), COAT, L_HAND)
-        head = f.prism('head', 'y', ((0, 184, 2), (23, 23)), ((0, 214, 2), (29, 23)), TAWNY, L_HEAD, ('y-', 'y+', 'z-'), paint={'z+': RIM},
+        head = f.prism('head', 'y', ((0, 184, 2), (23, 23)), ((0, 214, 2), (29, 23)), TAWNY, L_HEAD, ('y-', 'y+'), paint={'z+': RIM},
                        flag={'z+': MF_BACK})
-        f.prism('crown', 'y', ((0, 214, 2), (29, 23)), ((0, 232, 1), (21, 17)), TAWNY, L_HEAD, ('y-', 'z-'), paint={'z+': RIM})
+        f.prism('crown', 'y', ((0, 214, 2), (29, 23)), ((0, 232, 1), (21, 17)), TAWNY, L_HEAD, ('y-',), paint={'z+': RIM})
         eyes(f, head['z+'], 11, 196, 208, 11, lift=3)
         f.mark('face', head['z+'], [(-24, 213), (-27, 201), (-12, 186.5), (12, 186.5), (27, 201), (24, 213)], FACE, L_MARK, MF_GLOW)
         return f, pal
@@ -612,11 +614,11 @@ def dusty(room=False):
         shadow(f, 44, 30, x=-2, z=3)
         leg3(f, 1, 13, 102, JEANS, top=(4, 2))
         leg3(f, -1, 13, 102, JEANS, foot=(-10, 10), top=(4, 2))
-        body = f.prism('jacket', 'y', ((4, 102, 2), (25, 15)), ((0, 180, -5), (31, 15)), JACKET, L_BODY, ('y-', 'z-'), flag={'z+': MF_BACK})
+        body = f.prism('jacket', 'y', ((4, 102, 2), (25, 15)), ((0, 180, -5), (31, 15)), JACKET, L_BODY, ('y-',), flag={'z+': MF_BACK})
         f.mark('bandana', body['z+'], [(-17, 187), (17, 187), (17, 181), (0, 163), (-17, 181)], RED, L_BADGE)
         for sx in (-1, 1):             # (the hands are in the jacket's pockets)
             limb3(f, 'arm', (sx * 36, 179, -5), (sx * 35 + 4, 112, 9), (6, 8), (6, 7), JACKET, L_ARM)
-        head = f.prism('head', 'y', ((0, 180, 3), (22, 21)), ((0, 233, 3), (23, 22)), FUR, L_HEAD, ('y-', 'z-'), flag={'z+': MF_BACK})
+        head = f.prism('head', 'y', ((0, 180, 3), (22, 21)), ((0, 233, 3), (23, 22)), FUR, L_HEAD, ('y-',), flag={'z+': MF_BACK})
         for sx in (-1, 1):
             f.mark('lens', head['z+'], (sx * 10 - 7, sx * 10 + 7, 222, 230), LENS, L_MARK, MF_GLOW, lift=2)
         f.mark('goggles', head['z+'], (-22, 22, 220, 232), GOGGLE, L_MARK, MF_GLOW)
@@ -675,21 +677,20 @@ def quill(room=False):
         shadow(f, 54, 42, z=-6)
         for sx in (-1, 1):
             leg3(f, sx, 15, 64, TROUSER, hw=11, hd=12)
-        f.prism('belly', 'y', ((0, 64, 2), (34, 26)), ((0, 112, 4), (42, 32)), VEST, L_HIP, ('y-', 'y+', 'z-'))
-        f.prism('waistcoat', 'y', ((0, 112, 4), (42, 32)), ((0, 166, 0), (30, 22)), VEST, L_BODY, ('y-', 'z-'))
+        f.prism('belly', 'y', ((0, 64, 2), (34, 26)), ((0, 112, 4), (42, 32)), VEST, L_HIP, ('y-', 'y+'))
+        f.prism('waistcoat', 'y', ((0, 112, 4), (42, 32)), ((0, 166, 0), (30, 22)), VEST, L_BODY, ('y-',), paint={'z-': SPINE})   # (his spines run down his back)
         f.box('ledger', -20, 20, 110, 152, 36, 46, BOOK, L_BADGE, ('y-', 'z-', 'x-', 'x+'), paint={'y+': PAGES})     # (its front, its pages on top)
         for sx in (-1, 1):             # (both arms round the ledger)
             limb3(f, 'arm', (sx * 37, 165, 0), (sx * 45, 124, 37), (7, 8), (6, 8), SHIRT, L_ARM)
             f.poly('forearm', [(sx * 51, 121, 56), (sx * 6, 133, 56), (sx * 6, 143, 56), (sx * 51, 131, 56)], SHIRT, L_HAND, out=(0, 0, 1))
-        head = f.prism('head', 'y', ((0, 166, 0), (26, 24)), ((0, 224, -2), (22, 22)), SPINE, L_HEAD, ('y-', 'z-'), paint={'z+': FACE},
+        head = f.prism('head', 'y', ((0, 166, 0), (26, 24)), ((0, 224, -2), (22, 22)), SPINE, L_HEAD, ('y-',), paint={'z+': FACE},
                        flag={'z+': MF_BACK})
         f.mark('fringe', head['z+'], [(-22.5, 223.5), (22.5, 223.5), (23, 213), (0, 207), (-23, 213)], SPINE, L_MARK)
         eyes(f, head['z+'], 11, 194, 202, 8)
         f.mark('spectacles', head['z+'], (-18, 18, 186, 191), GOLD, L_MARK, MF_GLOW)
-        snout(f, 0, 178, 23, 46, 10, 9, 3, 3, FACE, nose=INK)
-        for x0, y0, x1, y1, xt, yt in ((-7, 224, 7, 224, 0, 251), (-21, 224, -10, 224, -27, 246), (10, 224, 21, 224, 27, 246),
-                                       (-23.9, 196, -22.6, 214, -47, 213), (22.6, 214, 23.9, 196, 47, 213)):
-            f.poly('spike', [(x0, y0, -4), (xt, yt, -4), (x1, y1, -4)], FIN, L_EAR, MF_TWO)
+        snout(f, 0, 178, 23, 46, 10, 9, 3, 3, FACE)
+        for x0, y0, x1, y1, xt, yt in ((-7, 224, 7, 224, 0, 251), (-21, 224, -10, 224, -27, 246), (10, 224, 21, 224, 27, 246)):
+            f.poly('spike', [(x0, y0, -4), (xt, yt, -4), (x1, y1, -4)], FIN, L_EAR, MF_TWO)       # (the crest)
         return f, pal
     f = Fig()
     shadow(f, 54, 42, z=-6)
@@ -743,16 +744,17 @@ def juno(room=False):
         shadow(f, 40, 26)
         for sx in (-1, 1):
             leg3(f, sx, 14, 100, SLACKS)
-        f.prism('jumper', 'y', ((0, 100, 0), (26, 15)), ((0, 176, 0), (30, 15)), JUMPER, L_BODY, ('y-', 'z-'))
+        f.prism('jumper', 'y', ((0, 100, 0), (26, 15)), ((0, 176, 0), (30, 15)), JUMPER, L_BODY, ('y-',))
         chain3(f, 'arm', [(-37, 175, 0, 7, 8), (-38, 136, 0, 6, 7), (-39, 100, 3, 5, 6)], (JUMPER, FUR), L_ARM)
         limb3(f, 'arm', (30, 167, 0), (58, 156, 2), (8, 7), (7, 7), JUMPER, L_ARM, front=(0, 1, 0))
         limb3(f, 'forearm', (53, 160, 2), (37, 205, 5), (5, 7), (5, 6), FUR, L_HAND)
-        head = f.prism('head', 'y', ((0, 176, 2), (24, 21)), ((0, 226, 2), (25, 22)), FUR, L_HEAD, ('y-', 'z-'), flag={'z+': MF_BACK, 'y+': MF_BACK})
+        head = f.prism('head', 'y', ((0, 176, 2), (24, 21)), ((0, 226, 2), (25, 22)), FUR, L_HEAD, ('y-',), flag={'z+': MF_BACK, 'y+': MF_BACK,
+                                                                                                                'x+': MF_BACK})
         eyes(f, head['z+'], 11, 202, 213, 10)
         f.mark('cheeks', head['z+'], [(-24, 176.5), (24, 176.5), (24, 193), (10, 200), (-10, 200), (-24, 193)], CREAM, L_MARK)
-        snout(f, 0, 188, 24, 37, 10, 8, 6, 5, CREAM, nose=TIP)
+        snout(f, 0, 188, 24, 37, 10, 8, 6, 5, CREAM)
         f.mark('headband', head['y+'], (-25, 25, 3, 11), SET, L_CROWN, MF_GLOW)
-        f.box('earpiece', 25, 32, 194, 212, -5, 9, SET, L_EAR, ('y-', 'x-', 'z-', 'y+'))
+        f.mark('earpiece', head['x+'], (194, 212, -5, 9), SET, L_EAR, MF_GLOW, lift=4)     # (the headset's earpiece, on her right: y, then z)
         for x0, x1, top, tx, tip in ((-12, -14, 282, -15, 306), (12, 15, 274, 31, 288)):     # (the right one bent at the tip)
             sx = 1 if x0 > 0 else -1
             f.poly('ear', [(x0 - 9, 226, -4), (x0 + 9, 226, -4), (x1 + 9, top, -7), (x1 - 9, top, -7)], FUR, L_EAR, MF_TWO)
@@ -804,14 +806,14 @@ def kestrel(room=False):
         shadow(f, 42, 27, x=-6)
         for sx in (-1, 1):
             leg3(f, sx, 13, 98, SUIT)
-        body = f.prism('suit', 'y', ((0, 98, 0), (24, 14)), ((0, 176, 0), (29, 14)), SUIT, L_BODY, ('y-', 'z-'), paint={'y+': RUST},
+        body = f.prism('suit', 'y', ((0, 98, 0), (24, 14)), ((0, 176, 0), (29, 14)), SUIT, L_BODY, ('y-',), paint={'y+': RUST},
                        flag={'z+': MF_BACK})
         f.mark('panel', body['z+'], [(-27.5, 158), (27.5, 158), (28.5, 175.5), (-28.5, 175.5)], RUST, L_BADGE)
         limb3(f, 'arm', (-35, 175, 0), (-46, 136, 4), (6, 8), (6, 7), SUIT, L_ARM, paint={0: SUIT})
-        helmet = f.box('helmet', -61, -31, 104, 134, -10, 22, HELMET, L_TAIL, ('y-', 'z-', 'x+'), flag={'z+': MF_BACK})
+        helmet = f.box('helmet', -61, -31, 104, 134, -10, 22, HELMET, L_TAIL, ('y-', 'x+'), flag={'z+': MF_BACK})
         f.mark('visor', helmet['z+'], (-57, -35, 112, 126), VISOR, L_BADGE, MF_GLOW)
         chain3(f, 'arm', [(35, 175, 0, 7, 8), (50, 136, -3, 6, 7), (32, 106, 5, 6, 7)], (SUIT, SUIT), L_ARM)
-        head = f.prism('head', 'y', ((0, 176, 3), (21, 20)), ((0, 230, -1), (21, 20)), SLATE, L_HEAD, ('y-', 'z-'), flag={'z+': MF_BACK})
+        head = f.prism('head', 'y', ((0, 176, 3), (21, 20)), ((0, 230, -1), (21, 20)), SLATE, L_HEAD, ('y-',), flag={'z+': MF_BACK})
         f.mark('face', head['z+'], [(-20.5, 186.5), (20.5, 186.5), (20.5, 203), (11, 207), (-11, 207), (-20.5, 203)], FACE, L_MARK)
         for sx in (-1, 1):
             f.mark('stripe', head['z+'], [(sx * 6, 214), (sx * 15, 214), (sx * 13, 191), (sx * 9, 191)], INK, L_MARK, MF_GLOW, lift=2)
@@ -871,21 +873,24 @@ def sable(room=False):
         shadow(f, 42, 30, z=-6)
         for sx in (-1, 1):             # (dark trousers and shoes: all the long coat leaves to see)
             f.hull('boot', tri(sx * 12, 0, 4, 10, 14), tri(sx * 12, 54, 0, 9, 10), DARKS, L_LEG)
-        f.prism('skirt', 'y', ((0, 54, 0), (30, 20)), ((0, 114, 0), (21, 14)), COAT, L_HIP, ('y-', 'y+', 'z-'))
-        body = f.prism('coat', 'y', ((0, 114, 0), (21, 14)), ((0, 176, 0), (29, 14)), COAT, L_BODY, ('y-', 'z-'), flag={'z+': MF_BACK})
+        f.prism('skirt', 'y', ((0, 54, 0), (30, 20)), ((0, 114, 0), (21, 14)), COAT, L_HIP, ('y-', 'y+'))
+        f.prism('coat', 'y', ((0, 114, 0), (21, 14)), ((0, 176, 0), (29, 14)), COAT, L_BODY, ('y-',))
         limb3(f, 'arm', (36, 175, 0), (38, 134, 2), (6, 8), (6, 7), COAT, L_ARM)
-        f.hull('forearm', roof(38, 137, 6, 6, 5), roof(33, 143, 27, 5, 5), COAT, L_HAND, skip=(2,))
+        f.poly('forearm', [(32, 140, 6), (44, 140, 6), (39, 146, 27), (27, 146, 27)], COAT, L_HAND, MF_TWO)      # (flat: under the arm, behind the folder)
         f.poly('folder', [(14, 122, 32), (38, 122, 32), (38, 156, 32), (14, 156, 32)], FOLDER, L_PROP, out=(0, 0, 1))
-        chain3(f, 'arm', [(-36, 175, 0, 7, 8), (-51, 136, -3, 6, 7), (-31, 108, 5, 6, 7)], (COAT, COAT), L_ARM)
-        head = f.prism('head', 'y', ((0, 176, 2), (23, 20)), ((0, 229, 2), (24, 21)), FUR, L_HEAD, ('y-', 'z-'), paint={'z+': FACE},
+        # the hand on her hip: the upper arm a solid, the forearm flat (two-sided), from the elbow's front edge to the hand's
+        f.hull('arm', tri(-36, 175, 0, 7, 8), tri(-51, 136, -3, 6, 7), COAT, L_ARM)
+        f.poly('forearm', [(-57, 136, 4), (-45, 136, 4), (-25, 108, 12), (-37, 108, 12)], COAT, L_ARM, MF_TWO)
+        head = f.prism('head', 'y', ((0, 176, 2), (23, 20)), ((0, 229, 2), (24, 21)), FUR, L_HEAD, ('y-',), paint={'z+': FACE},
                        flag={'z+': MF_BACK})
         eyes(f, head['z+'], 11, 208, 216, 9)
         f.mark('scarf', head['z+'], (-18, 18, 176.5, 185), SCARF, L_MARK)
         f.mark('throat', head['z+'], [(-18, 185.5), (18, 185.5), (9, 197), (-9, 197)], THROAT, L_MARK)
         snout(f, 0, 200, 23, 36, 9, 7, 5, 4, FACE)
         for sx in (-1, 1):             # (rounded ears with pale rims)
-            f.poly('ear', [(sx * 15 - 9, 229, 4), (sx * 15 + 9, 229, 4), (sx * 17 + 6, 243, 4), (sx * 17 - 6, 243, 4)], COAT, L_EAR, out=(0, 0, 1))
-        f.hull('tail', roof(0, 84, -17, 10, 10), [(-9, 40, -88)], FUR, L_TAIL, skip=(2,))
+            f.poly('ear', [(sx * 15 - 9, 229, 4), (sx * 15 + 9, 229, 4), (sx * 17 + 6, 243, 4), (sx * 17 - 6, 243, 4)], COAT, L_EAR, MF_TWO,
+                   out=(0, 0, 1))
+        f.hull('tail', roof(0, 86, -17, 13, 13), [(-10, 38, -92)], FUR, L_TAIL, skip=(2,))
         return f, pal
     f = Fig()
     shadow(f, 42, 30, z=-6)
@@ -960,8 +965,8 @@ def fox(pose=0, room=False):
                paint={'b': INK})
         for sx in (-1, 1):
             ear2(f, sx * 14, 228, hz0 - 3, 10, (sx * 18, 266, hz0 - 4), FUR, EARB)
-        f.hull('tail tip', roof(tx, 84, -54, 14, 13), [(tx * 1.5, 72, -82)], WHITE, L_TAIL, skip=(2,))
-        f.hull('tail', roof(0, 106, -16, 8, 9), roof(tx, 84, -54, 14, 13), FUR, L_TAIL, skip=(2,))
+        f.hull('tail tip', roof(tx, 84, -54, 16, 15), roof(tx * 1.5, 71, -80, 7, 6), WHITE, L_TAIL, skip=(2,), cap=('b',))
+        f.hull('tail', roof(0, 106, -16, 8, 9), roof(tx, 84, -54, 16, 15), FUR, L_TAIL, skip=(2,))
         return f, pal
     for sx in (-1, 1):
         leg(f, sx, 15, 96, JEANS, BOOT, hw=11, hd=12, foot=(0, s * sx), inner=bool(pose))
