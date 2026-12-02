@@ -35,8 +35,8 @@ MAPS = {
 }
 CX, CY, R = 240, 700, 560           # the world: a disc whose top edge crosses the lower part of the picture
 SUN = (-0.9, 0.1, 0.42)             # from the left and a little toward us: day on the left, night on the right
-MOON_AT, MOON_R = (250, 40), 10
-GATE_AT = (110, 34)
+MOON_AT, MOON_R = (300, 108), 10    # (the moon and the gate hang low, near the world's edge: a window is at most
+GATE_AT = (150, 118)                # some 70 rows tall, and the deck's shows all three)
 
 
 class Rand:
