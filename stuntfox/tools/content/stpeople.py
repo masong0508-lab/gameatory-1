@@ -995,15 +995,14 @@ def fox(pose=0, room=False):
 def city_attack():
     """City-only action pose: preserve the standing Fox's head, body, tail,
     legs and palette. Extend one arm and raise the other defensively.
-    The shoulders remain fixed; the dark end caps represent the gloves.
+    Match the existing lightweight sleeve construction and face budget.
     """
     f, pal = fox(0, room=True)
     f.faces = [face for face in f.faces if not face[-1].startswith('arm ')]
     for sx in (-1, 1):
         y, z = (138, 80) if sx > 0 else (120, 32)
         f.hull('action sleeve', tri(sx * 39, y, z, 7, 15),
-               tri(sx * 39, 172, 0, 7, 15), 5, L_ARM,
-               cap=('a',), paint={'a': 7})
+               tri(sx * 39, 172, 0, 7, 15), 5, L_ARM)
     parts = f.parts()
     assert 1 <= len(parts) <= MAX_PARTS
     assert sum(len(fs) for vs, fs in parts) <= ROOM_FACES

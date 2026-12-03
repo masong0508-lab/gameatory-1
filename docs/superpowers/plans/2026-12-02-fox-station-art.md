@@ -26,3 +26,5 @@ Progress and exact verification commands/results belong in the roadmap or checkp
 - Widen Operations 2600 -> 3000, Navigation 2400 -> 2800, Communications 2600 -> 3000 world units. Props and interaction coordinates stay intact.
 - Add ROM-free geometry, palette, record bounds, and room tests. Local execution is unavailable; new GitHub regression results must be checked. This is not a new ROM or gameplay acceptance.
 - Pending: owner-ROM cartridge rebuild, live option/save and animation tests, complete room reach and FPS tour, soundtrack comparison and PS1 rebuild. Swimming, hit reactions and ragdolls still use their existing models. Keep 3774a1f playable and promote only after acceptance.
+
+- Follow-up CI 47016353921 rejected the two added glove caps because the lightweight Fox already uses its 40-face allowance. Keep the original three-sided sleeves, reposition their endpoints for the action pose, and rerun the existing geometry and packing checks. No increase to the face/vertex budgets.
