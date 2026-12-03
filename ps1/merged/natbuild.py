@@ -115,17 +115,7 @@ def extract_stock_functions(ir_path, requested, guest, counts, log):
     dest = ir_path + '.subset'
     selected = ['--func=' + f for f in sorted(functions)] + ['--glob=' + g for g in sorted(globals_used)]
     run(['llvm-extract', '-S', *selected, ir_path, '-o', dest], log)
-    # llvm-extract promotes referenced private strings to hidden definitions.
-    # They started out local to their C translation unit and reuse names such
-    # as .str.14 in unrelated modules.
-    with open(dest) as f:
-        subset = f.read()
-    def keep_private(match):
-        return match[1] + ('private ' if re.match(r'^@[^ ]+ = private ', variables.get(match[2], '')) else 'hidden ')
-    subset = re.sub(r'^(@([\w.$]+) = )hidden ', keep_private, subset, flags=re.M)
-    with open(ir_path, 'w') as f:
-        f.write(subset)
-    os.remove(dest)
+    os.replace(dest, ir_path)
 
 
 def main():
@@ -151,15 +141,6 @@ def main():
     if os.environ.get('SFNAT_STOCK_FX', '0') == '1' and only:
         # An explicit whole-file request keeps the entire module.
         partial = {n: funcs for n, funcs in STOCK_FUNCTIONS.items() if n not in only}
-        only = only | partial.keys()
-    if os.environ.get('SFNAT_STATION', '0') == '1' and only:
-        # Keep the docked walker's hot per-frame code separate from campaign
-        # menus, dialogue, save state and the original guest's art data.
-        station = {
-            'station': ('st_tick', 'free_at', 'cam_tick'),
-            'stationdraw': ('st_draw_room', 'st_draw_labels'),
-        }
-        partial.update({name: funcs for name, funcs in station.items() if name not in only})
         only = only | partial.keys()
     gtecam = os.environ.get('SFNAT_GTECAM', '0')
     if gtecam not in ('0', '1'):
