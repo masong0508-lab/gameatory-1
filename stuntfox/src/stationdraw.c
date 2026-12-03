@@ -53,6 +53,32 @@ static void figure(int who, int pose, int x, int z, int yaw, int room)
         parts_draw(pt, np[pose], &pl);
 }
 
+/* Reuse the station's ROM-only lightweight poses at the original city
+   actor scale. Leave the caller's palette and material overrides intact. */
+int st_city_fox(V3 p, const M3 *m, int size, int pose)
+{
+    if (!st_ok() || pose < 0 || pose > 2 || size <= 0)
+        return 0;
+    const StHead *h = st_head();
+    const StFig *f = (const StFig *)(st_blob + h->off_fig) + C_FOX;
+    if (f->npose != 3 || !f->nroom[pose])
+        return 0;
+    Place pl;
+    if (!model_place(&pl, p, m, f->scale * size >> 8, 0, f->radius))
+        return 0;
+    const StPart *pt = (const StPart *)(st_blob + f->off_parts);
+    for (int i = 0; i < f->npose; ++i) pt += f->nparts[i];
+    for (int i = 0; i < pose; ++i) pt += f->nroom[i];
+    const u8 *old = r_pmap;
+    int body = model_body, legs = model_legs, hull = model_hull;
+    r_pmap = st_blob + f->off_pmap;
+    model_body = M_CAR; model_legs = M_SKY; model_hull = M_SHIP;
+    parts_draw(pt, f->nroom[pose], &pl);
+    r_pmap = old;
+    model_body = body; model_legs = legs; model_hull = hull;
+    return 1;
+}
+
 /* the way a crew member faces now: toward the pilot when he is near or they are talking (one of 16 ways, so that the picture
    settles while he stands), else as the room has it */
 static int crew_yaw(const StCrew *c)

@@ -166,9 +166,10 @@ static const Opt opts[O_N] = {
 };
 #define O_RETRIEVE O_N
 #define O_TREE_DETAIL (O_N + 1)
-#define O_RESET (O_N + 2)
-#define O_BACK (O_N + 3)
-#define ROWS (O_N + 4)             /* then Auto retrieval, Tree detail, Reset all and Back */
+#define O_FOX_MODEL (O_N + 2)
+#define O_RESET (O_N + 3)
+#define O_BACK (O_N + 4)
+#define ROWS (O_N + 5)             /* Auto retrieval, Tree detail, Player model, Reset all, Back */
 
 static u8 pos[O_N];                /* each one's place along its slider */
 u8 opt_ticker = 1;
@@ -224,7 +225,8 @@ static void speed_tick(int ticks)
 }
 
 static u32 pk[4];                  /* the packed choices of words 1..4 (what opt_save and pack_x give), kept until apply() says a choice moved */
-#define PK_OK 0x80000000u          /* (set in pk[0]: word 1 only has the shield's 3 bits) */
+#define PK_FOX_MODEL 0x00008000u    /* unused bit 15 of word 1; medal mask stops at bit 11 */
+#define PK_OK 0x80000000u          /* (set in pk[0]: word 1 holds shield and player model) */
 #define PK_NO_RETRIEVAL 0x40000000u /* extras bit 30; zero retains the original automatic recovery */
 #define PK_TREE_BIT 0x80000000u     /* tree code low bit in word 3, high bit in extras; zero is Normal */
 
@@ -242,9 +244,14 @@ int opt_tree_detail(void)
     return c == 1 ? SF_TREE_SIMPLE : c == 2 ? SF_TREE_MEDIUM : SF_TREE_NORMAL;
 }
 
+int opt_fox_model(void)
+{
+    return !!(pk[0] & PK_FOX_MODEL);
+}
+
 static void apply(void)
 {
-    pk[0] = 0;
+    pk[0] &= PK_FOX_MODEL;
     car_vmax_k = v_scale[pos[O_CARSPD]];
     car_grip_k = v_scale[pos[O_GRIP]];
     ship_speed_k = v_scale[pos[O_SHIPSPD]];
@@ -296,7 +303,8 @@ static void pack_all(void)
 {
     if (pk[0] & PK_OK)
         return;
-    pk[0] = pk[1] = 0;
+    pk[0] &= PK_FOX_MODEL;
+    pk[1] = 0;
     pk[2] &= PK_TREE_BIT;
     pk[3] &= PK_NO_RETRIEVAL | PK_TREE_BIT;
     for (int i = 0; i < O_N; i++) {
@@ -328,6 +336,7 @@ void opt_load(const u32 *w)
         u32 c = (o->word == 4 ? x[4] : w[o->word]) >> o->shift & ((1 << o->bits) - 1);
         pos[i] = c < o->n ? (c + o->def) % o->n : o->def;
     }
+    pk[0] = w[1] & PK_FOX_MODEL;
     pk[2] = w[3] & PK_TREE_BIT;
     pk[3] = x[4] & (PK_NO_RETRIEVAL | PK_TREE_BIT);
     if ((pk[2] & pk[3]) & PK_TREE_BIT) { /* combined code 3 is invalid: Normal */
@@ -350,13 +359,13 @@ void opt_x_keep(void)
 }
 
 /* SgProgress has thirteen bytes for all four option words. Word 1 only uses
-   the shield's three bits; words 2, 3 and the extras word retain their existing
+   the shield's three bits plus Fox model; words 2, 3 and the extras word retain their existing
    bit assignments. Tree detail adds the formerly zero bit 31 of word 3 and
    extras; retrieval keeps extras bit 30. Reassigning bits needs a new version. */
 void opt_get_progress(u8 out[OPT_PROGRESS_BYTES])
 {
     pack_all();
-    out[0] = (pk[0] >> 12) & 7;
+    out[0] = (pk[0] >> 12) & 15;
     for (int w = 0; w < 3; w++)
         for (int b = 0; b < 4; b++)
             out[1 + w * 4 + b] = pk[w + 1] >> (b * 8);
@@ -364,7 +373,7 @@ void opt_get_progress(u8 out[OPT_PROGRESS_BYTES])
 
 void opt_set_progress(const u8 in[OPT_PROGRESS_BYTES])
 {
-    u32 w[4] = {0, (u32)(in[0] & 7) << 12, 0, 0}, x = 0;
+    u32 w[4] = {0, (u32)(in[0] & 15) << 12, 0, 0}, x = 0;
     for (int b = 0; b < 4; b++) {
         w[2] |= (u32)in[1 + b] << (b * 8);
         w[3] |= (u32)in[5 + b] << (b * 8);
@@ -480,8 +489,8 @@ void opt_open(void)
 
 static void change(int d)
 {
-    int n = row == O_RETRIEVE ? 2 : row == O_TREE_DETAIL ? 3 : opts[row].n;
-    int old = row == O_RETRIEVE ? !opt_auto_retrieval() : row == O_TREE_DETAIL ? opt_tree_detail() : pos[row], p = old + d;
+    int n = row == O_RETRIEVE || row == O_FOX_MODEL ? 2 : row == O_TREE_DETAIL ? 3 : opts[row].n;
+    int old = row == O_FOX_MODEL ? opt_fox_model() : row == O_RETRIEVE ? !opt_auto_retrieval() : row == O_TREE_DETAIL ? opt_tree_detail() : pos[row], p = old + d;
     p = p < 0 ? 0 : p >= n ? n - 1 : p;
     if (p == old)
         return;
@@ -492,6 +501,8 @@ static void change(int d)
         pk[2] = (pk[2] & ~PK_TREE_BIT) | (c & 1 ? PK_TREE_BIT : 0);
         pk[3] = (pk[3] & ~PK_TREE_BIT) | (c & 2 ? PK_TREE_BIT : 0);
     }
+    else if (row == O_FOX_MODEL)
+        pk[0] = (pk[0] & ~PK_FOX_MODEL) | (p ? PK_FOX_MODEL : 0);
     else
         pos[row] = p;
     apply();
@@ -515,7 +526,7 @@ int opt_input(u16 hit, u16 keys)
     int lr = keys & (KEY_LEFT | KEY_RIGHT);
     rep = lr ? rep + (rep < 255) : 0;
     int go = (hit & (KEY_LEFT | KEY_RIGHT)) || (rep > 24 && rep % 6 == 0);
-    if (go && row <= O_TREE_DETAIL && lr)
+    if (go && row <= O_FOX_MODEL && lr)
         change(lr & KEY_LEFT ? -1 : 1);
     if (!(hit & KEY_A))
         return 0;
@@ -528,6 +539,8 @@ int opt_input(u16 hit, u16 keys)
             pos[i] = opts[i].def;
     if (row == O_RETRIEVE || row == O_RESET)
         pk[3] &= ~PK_NO_RETRIEVAL;
+    if (row == O_FOX_MODEL || row == O_RESET)
+        pk[0] &= ~PK_FOX_MODEL;
     if (row == O_TREE_DETAIL || row == O_RESET) {
         pk[2] &= ~PK_TREE_BIT;
         pk[3] &= ~PK_TREE_BIT;
@@ -565,19 +578,22 @@ void opt_draw(void)
         } else if (i == O_TREE_DETAIL) {
             p = d_cat(b, "Tree detail: ");
             d_cat(p, l_tree_detail[opt_tree_detail()]);
+        } else if (i == O_FOX_MODEL) {
+            p = d_cat(b, "Player model: ");
+            d_cat(p, opt_fox_model() ? "Fox" : "Classic");
         } else
             d_cat(b, i == O_RESET ? "Reset all" : "Back");
         pb_text(120 - pb_text_w(b, PBF_WHITE) / 2, y, b, i == row ? PBF_RED : PBF_WHITE);
-        if (i == row && i <= O_TREE_DETAIL)
+        if (i == row && i <= O_FOX_MODEL)
             arrow(4, y, -1), arrow(232, y, 1);
     }
     if (top > 0) pb_text(116, 24, "^", PBF_WHITE);
     if (top + 8 < ROWS) pb_text(116, 120, "v", PBF_WHITE);
     /* the slider of the line picked: gold up to where it is, a white mark at its default */
-    if (row <= O_TREE_DETAIL) {
-        int n = row == O_RETRIEVE ? 2 : row == O_TREE_DETAIL ? 3 : opts[row].n, x0 = 40, wd = 160;
-        int p = row == O_RETRIEVE ? !opt_auto_retrieval() : row == O_TREE_DETAIL ? opt_tree_detail() : pos[row];
-        int def = row == O_RETRIEVE ? 0 : row == O_TREE_DETAIL ? SF_TREE_NORMAL : opts[row].def;
+    if (row <= O_FOX_MODEL) {
+        int n = row == O_RETRIEVE || row == O_FOX_MODEL ? 2 : row == O_TREE_DETAIL ? 3 : opts[row].n, x0 = 40, wd = 160;
+        int p = row == O_FOX_MODEL ? opt_fox_model() : row == O_RETRIEVE ? !opt_auto_retrieval() : row == O_TREE_DETAIL ? opt_tree_detail() : pos[row];
+        int def = row == O_RETRIEVE || row == O_FOX_MODEL ? 0 : row == O_TREE_DETAIL ? SF_TREE_NORMAL : opts[row].def;
         int kx = x0 + p * wd / (n - 1), dx = x0 + def * wd / (n - 1);
         d_rect(x0, 131, wd, 3, 0x100 | 109);
         d_rect(x0, 131, kx - x0, 3, 0x100 | 162);
@@ -585,7 +601,7 @@ void opt_draw(void)
         d_rect(kx - 2, 128, 5, 9, 0x100 | 193);
     }
     {
-        const char *h = row == O_RETRIEVE && !opt_auto_retrieval() ? "Hold SELECT for manual retrieval" :
+        const char *h = row == O_FOX_MODEL ? "Fox for normal city walking" : row == O_RETRIEVE && !opt_auto_retrieval() ? "Hold SELECT for manual retrieval" :
                         row == O_TREE_DETAIL && opt_tree_detail() != SF_TREE_NORMAL ? "Simpler crowns; same tree reach" :
                         row == O_SPEED && pos[O_SPEED] ? "Less reach and tiles when slow" : "<> change  A default  B back";
         pb_text(120 - pb_text_w(h, PBF_WHITE) / 2, 146, h, PBF_WHITE);

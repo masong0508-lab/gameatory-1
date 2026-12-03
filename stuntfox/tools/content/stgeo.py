@@ -690,7 +690,7 @@ def workshop():
     c = Slots('workshop', wall=(213, 172, 123), panel=(172, 172, 172), floor=(140, 131, 115), dark=(57, 49, 41), lamp=LAMP,
               orange=(255, 131, 0), yellow=(255, 213, 65), black=(41, 41, 41), red=(197, 49, 24), amber=(255, 180, 65),
               paper=(255, 246, 205), board=(123, 123, 123), steel=(197, 197, 197), blue=(74, 115, 222), frame=(110, 90, 70))
-    hx, hz = 1500, 940
+    hx, hz = 1700, 1020
     r = stage('WORKSHOP', 'WORKSHOP', hx, hz)
     r.scheme = c.name
     r.floor_c = (c.floor, 3)
@@ -785,7 +785,7 @@ def lounge():
     c = Slots('lounge', wall=(180, 60, 49), panel=(222, 189, 148), floor=(131, 90, 65), dark=(65, 41, 33), lamp=LAMP,
               leather=(49, 98, 65), cream=(255, 246, 205), rug=(139, 32, 32), yellow=(255, 213, 65), black=(33, 33, 33),
               green=(24, 82, 41), wood=(110, 74, 49), amber=(255, 180, 65), red=(230, 0, 0), frame=(82, 57, 41))
-    hx, hz = 1300, 600
+    hx, hz = 1500, 700
     r = stage('LOUNGE', 'LOUNGE', hx, hz)
     r.scheme = c.name
     r.floor_c = (c.floor, 3)
@@ -926,8 +926,8 @@ def quarters():
     c = Slots('quarters', wall=(213, 205, 189), panel=(180, 172, 156), floor=(139, 123, 106), dark=(74, 65, 57), lamp=LAMP,
               blanket=(139, 32, 32), sheet=(255, 255, 238), wood=(164, 115, 74), steel=(148, 148, 148), screen=(98, 131, 230),
               black=(24, 24, 24), blue=(41, 90, 222), yellow=(255, 213, 65))
-    hx, hz = 900, 450
-    r = stage('QUARTERS', 'QUARTERS', hx, hz, top=900)
+    hx, hz = 1100, 530
+    r = stage('QUARTERS', 'QUARTERS', hx, hz, top=1100)
     r.scheme = c.name
     r.floor_c = (c.floor, 3)
     r.window(20, 500, 260, 740)

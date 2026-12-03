@@ -2452,6 +2452,8 @@ static void dress(const u8 *e, u8 *body, u8 *legs)
 /* everyone Payback is running: traffic, parked cars, helicopters, people and their shots */
 u16 ent_far = 20000;                               /* GAME SETTINGS' speed: people and cars past this are not drawn */
 
+extern int st_city_fox(V3 p, const M3 *m, int size, int pose) __attribute__((weak));
+
 static void draw_entities(const u8 *me)
 {
     int n = PB_NENTITY;                                /* (the last index: the man just out of a car is there too) */
@@ -2589,6 +2591,9 @@ static void draw_entities(const u8 *me)
                      : down || !moving ? 0 : 1 + (((iabs(w[E_X / 4]) + iabs(w[E_Y / 4])) >> 9) & 1);
             static const Model *const crowd[4] = {&mdl_stand, &mdl_stride_a, &mdl_stride_b, &mdl_punch};
             if (e == hero) {
+                if (mode == FOOT && !wet && !down && st != ST_HIT && pose < 3 &&
+                    opt_fox_model() && st_city_fox && st_city_fox(p, &m, size, pose))
+                    continue;
                 if (wet)
                     draw_wet(&mdl_hero[pose][0], &pl, wl - p.y, 0);
                 else

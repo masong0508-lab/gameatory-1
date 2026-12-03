@@ -13,13 +13,14 @@ extern u16 cam_dflt;               /* the chase camera settles at this distance 
 extern u8 opt_theme;               /* 1: Payback's own song 0 for the title, the menus and the credits (radio.c) */
 extern u8 opt_ticker;              /* 0: our hint lines stay off Payback's ticker */
 int opt_auto_retrieval(void);       /* 1: timed Arwing pickups and ragdoll recovery; manual pickup always works */
+int opt_fox_model(void);            /* Classic (0), station Fox during ordinary city movement (1) */
 int opt_tree_detail(void);          /* tree_lod.h crown cap; independent of tree reach */
 
 void opt_save(u32 *w);             /* ORs the settings into sg_save's words 1..3 */
 void opt_load(const u32 *w);       /* and back, each in its range, applied */
 int opt_x_bad(void);               /* the extras' copy (XM) is good and they are not what it holds */
 void opt_x_keep(void);             /* store them there */
-/* Campaign EEPROM extension, version 1: the shield's three bits, then the
+/* Campaign EEPROM extension, version 1: shield and Fox model bits, then the
    three packed option words in little-endian order. No pointers or RAM mirror. */
 #define OPT_PROGRESS_BYTES 13
 void opt_get_progress(u8 out[OPT_PROGRESS_BYTES]);

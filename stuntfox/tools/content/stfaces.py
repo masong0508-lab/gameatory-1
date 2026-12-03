@@ -340,6 +340,12 @@ def eye(c, x, y, rx, ry, iris, look=(0.0, 0.0), top=0.0, bot=0.0, slant=0.0, whi
     ir = ir or min(rx, ry) * 0.8
     with c.clip(o):
         c.ell(x + look[0], y + look[1], ir, ir, iris)
+        # A shaded upper iris gives depth; tiny eyes keep their original treatment.
+        if ir >= 2.2:
+            ring = oval(x + look[0], y + look[1], ir, ir, n=20)
+            upper = cut(ring, x, y + look[1] - ir * 0.18, 0.0, -1.0)
+            if len(upper) >= 3:
+                c.poly(upper, tuple(int(v * 0.68) for v in iris))
         if pupil and pr != 0:
             c.ell(x + look[0], y + look[1], pr or ir * 0.55, pr or ir * 0.55, pupil)
         if glint:
@@ -350,11 +356,14 @@ def backdrop(c, lo, hi, kind='disc', at=(24.0, 22.0), r=21.0):
     """The two tones behind a head: a light disc on a darker field, or a slanted or level split."""
     c.rect(-30, -30, 80, 90, lo)
     if kind == 'disc':
-        c.ell(at[0], at[1], r, r, hi)
+        c.ell(at[0]-1.5, at[1]-2.5, r, r*0.94, hi)
     elif kind == 'slant':
         c.poly([(-30, -30), (80, -30), (80, at[1] - 16), (-30, at[1] + 22)], hi)
     elif kind == 'band':
         c.rect(-30, -30, 80, at[1], hi)
+    # A shadow plane grounds the silhouette without animated colors.
+    shade = tuple(int(v * 0.68) for v in lo)
+    c.poly([(-30, 36), (80, 28), (80, 90), (-30, 90)], shade)
 
 
 # ---- the crew ----
@@ -997,13 +1006,10 @@ def fox(c, mood, big):
         c.line([(19.4, 17.8), (22.8, 16.2), (27, 18)], ink, w=1.6, smooth=True)                          # one brow cocked
         c.line([(30.2, 18.8), (32.4, 18), (34.6, 18.6)], ink, w=1.6, smooth=True)
         c.blob([(39.4, 25.8), (41.8, 25.6), (43.2, 27.4), (42.2, 29.2), (39.8, 28.8)], BLACK)
-        # the grin
-        grin = spline([(30.4, 29.4), (33.4, 31.6), (37.4, 31.8), (41, 30.6), (40.4, 32.6), (37, 34), (33, 33.8)])
-        c.poly(grin, WHITE)
-        c.line(grin, ink, closed=True)
-        c.line([(34.6, 31.8), (34.4, 33.8)], whtd)
-        c.line([(37.4, 31.9), (37.2, 33.9)], whtd)
-        c.line([(30.4, 29.4), (29.4, 28)], ink)
+        # A relaxed asymmetric smile instead of a wide outlined tooth grid.
+        c.line([(29.8, 29.1), (31.8, 31.6), (35.5, 32.6), (40.3, 31.1)], ink, w=1.15, smooth=True)
+        c.line([(32.5, 34), (35.8, 34.5), (38.1, 33.5)], whtd, smooth=True)
+        c.line([(29.8, 29.1), (29, 28.4)], ink)
 
 
 def vex(c, mood, big):

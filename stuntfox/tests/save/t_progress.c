@@ -154,6 +154,7 @@ static void tree_menu(void)
     opt_input(KEY_UP, KEY_UP);
     opt_input(KEY_RIGHT, KEY_RIGHT);
     opt_input(KEY_DOWN, KEY_DOWN);
+    opt_input(KEY_DOWN, KEY_DOWN);   /* Player model */
     opt_input(KEY_DOWN, KEY_DOWN);   /* Reset all */
     CHECK(!opt_input(KEY_A, KEY_A), "Reset all stays on the settings page");
     opt_get_progress(packed);
@@ -197,7 +198,8 @@ static void retrieval_menu(void)
     u32 progress[4] = {0};
     options_default();
     opt_open();
-    opt_input(KEY_UP, KEY_UP);       /* Back, Reset all, Tree detail, Auto retrieval */
+    opt_input(KEY_UP, KEY_UP);       /* Back, Reset all, Player model, Tree detail, Auto retrieval */
+    opt_input(KEY_UP, KEY_UP);
     opt_input(KEY_UP, KEY_UP);
     opt_input(KEY_UP, KEY_UP);
     opt_input(KEY_UP, KEY_UP);
@@ -236,10 +238,43 @@ static void retrieval_menu(void)
     CHECK(!memcmp(options, zero, sizeof options), "Reset all preserves the all-zero default save encoding");
 }
 
+static void fox_model_option(void)
+{
+    u8 options[OPT_PROGRESS_BYTES] = {0}, got[OPT_PROGRESS_BYTES];
+    u32 words[4] = {0};
+    options_default();
+    CHECK(!opt_fox_model(), "old zero settings default to Classic player model");
+    options[0] = 8;
+    options[12] = 0xc0;
+    opt_set_progress(options);
+    opt_get_progress(got);
+    CHECK(opt_fox_model() && !memcmp(options, got, sizeof got), "Fox option survives codec with retrieval and tree detail");
+    opt_save(words);
+    opt_load(words);
+    CHECK(opt_fox_model(), "Fox option survives checked level words");
+    SgProgress saved;
+    example();
+    sg_get_progress(&saved);
+    options_default();
+    sg_set_progress(&saved);
+    CHECK(opt_fox_model(), "Fox option survives campaign save");
+    opt_open();
+    for (int i = 0; i < 33; ++i) opt_input(KEY_DOWN, KEY_DOWN);
+    opt_input(KEY_A, KEY_A);
+    CHECK(!opt_fox_model(), "A defaults Fox row to Classic");
+    opt_input(KEY_RIGHT, KEY_RIGHT);
+    CHECK(opt_fox_model(), "right enables Fox model");
+    opt_input(KEY_DOWN, KEY_DOWN);
+    opt_input(KEY_A, KEY_A);
+    opt_get_progress(got);
+    CHECK(!opt_fox_model() && !memcmp(got, (u8[OPT_PROGRESS_BYTES]){0}, sizeof got), "Reset all clears Fox model");
+}
+
 int main(void)
 {
     SgProgress saved, got, old;
     u8 options[OPT_PROGRESS_BYTES], before[OPT_PROGRESS_BYTES], after[OPT_PROGRESS_BYTES];
+    fox_model_option();
     tree_save_bytes();
     tree_geometry();
     tree_menu();
