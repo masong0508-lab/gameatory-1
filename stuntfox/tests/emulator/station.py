@@ -152,6 +152,14 @@ class Station(Campaign):
             self.enter(r)
         self.put(*spot)
         s = self.st()
+        # The direct position fixture can land during an in-progress draw.
+        # Give the next walking scan a bounded opportunity to publish reach;
+        # a different nonzero target, changed position, or modal is a failure.
+        for _ in range(12):
+            if s["near"] or s["room"] != r or (s["x"], s["z"]) != spot or s["term"] or s["talk"]:
+                break
+            self.e.run(1)
+            s = self.st()
         return s["near"] == want and s["room"] == r and (s["x"], s["z"]) == spot
 
     def ground_words(self, label, what):

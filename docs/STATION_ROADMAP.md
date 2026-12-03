@@ -56,3 +56,31 @@ station tour, not a campaign playthrough or hardware result. The remaining
 hub performance work, outside fixes and actual phone check are still open.
 The PS1 port must be rebuilt and accepted with the new station before it can
 be called a paired release. The separate earlier verified PS1 disc is retained.
+
+## Continuation: hub view culling
+
+The complete hub mesh remains in the station blob. Twenty optional ROM-only
+view records retain an ordered subset of faces for each 256-unit camera-X
+interval; a face is omitted only if every vertex is outside the same
+horizontal clip plane for the entire interval. The runtime requires the
+exact normal hub camera basis, height, pitch and focal length; conversations,
+other camera poses and PS1 use the full mesh. No persistent RAM or frozen
+renderer routines changed. These records add 31,184 bytes to the station blob.
+
+Full-music mGBA tour: 260/260 checks, 19,475 video frames, no unreachable
+interactions. Walking averages (slowest sampled second): HUB 30.0 (29),
+OPS 30.0 (29), WORKSHOP 31.3 (30), NAV 31.3 (30), LOUNGE 31.0 (30),
+TROPHY 30.7 (30), COMMS 33.3 (32), QUARTERS 30.3 (29), DECK 33.3 (33).
+All nine walking rooms meet the existing 30-average/24-minimum gate.
+The hangar's separate idle sample remains 22 FPS. An earlier assisted reach
+fixture missed one deck update; the bounded settling retest keeps the
+original reach and FPS assertions. The failed run is retained privately.
+
+The independent face/order/clip-plane test and all 99 content tests pass.
+23 matched settled hub pictures have identical pixels and camera state;
+2,160 consecutive sampled frames found no large-area alternating luminance
+candidate (limited heuristic, not photosensitivity certification).
+All eleven world blobs and the mission payload match the earlier release;
+all 16 encoded music streams are byte-identical. Memguard headroom: 964 B.
+Do not claim PS1 parity or phone acceptance from these GBA checks. Next:
+stock hangar/exterior and PS1 rebuild, outside leftovers, Android validation.

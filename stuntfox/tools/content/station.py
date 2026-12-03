@@ -18,7 +18,7 @@ same records and must agree):
                       clear's two colours (palette indices), the walls, the title, the offsets of its parts, boxes,
                       cameras, uses, crew, windows, its 256-byte colour map (shared by the rooms of one scheme) and
                       its StMore
-    StMore  16 bytes  a room's: the part of the sky its windows show, where the pilot's ship stands (scale 0: nowhere)
+    StMore  16 bytes  a room's sky offsets, ship pose and optional view count; followed by that many 8-byte StView records
     ... a room's data: StPart 16 bytes {nv, nf, off_v, off_f, off_n}, vertices 3 x s16 (each point of a part once:
         share_points), faces 9 bytes {n, slot, flags, 6 indices}, normals 3 x s16 (1.14), boxes 4 x s16, StCam 20 bytes (10 x s16: the tenth is follow), StUse 16
         bytes {x, z, sx, sz; r / 4, kind, arg, flags; ly; label}, StCrew 8 bytes {x, z, yaw; crew, cond}, windows
@@ -216,6 +216,41 @@ def pack_parts(parts, out, where):
     return recs
 
 
+# Hub camera nodes share height, depth and pitch; only x changes as the
+# walker moves. Store conservative, ordered face subsets in ROM. The full
+# mesh remains the fallback for every other pose, lens and port.
+HUB_VIEW_MIN, HUB_VIEW_SHIFT, HUB_VIEW_N = -2560, 8, 20
+
+
+def hub_views(r, out):
+    if r.name != 'HUB' or not r.cams or any(tuple(c[1:5]) != (450, -1100, 295, 0) for c in r.cams):
+        return b''
+    recs = b''
+    for k in range(HUB_VIEW_N):
+        lo = HUB_VIEW_MIN + (k << HUB_VIEW_SHIFT)
+        hi = lo + (1 << HUB_VIEW_SHIFT) - 1
+        parts = []
+        for vs, fs in r.mesh.parts:
+            keep = []
+            for f in fs:
+                corners = [vs[i] for i in f[3]]
+                # With the exact hub camera basis, the world X coordinate
+                # is unchanged apart from camera translation. A generous
+                # upper depth bound covers both fixed-point rounding steps
+                # in model_place/XF and any pitch component in [-ONE,ONE].
+                depths = [abs(y - 450) + abs(z + 1100) + 4 for x,y,z in corners]
+                right = all(136 * (v[0] - hi) > 121 * d for v,d in zip(corners,depths))
+                left = all(136 * (lo - v[0]) > 121 * d for v,d in zip(corners,depths))
+                if not (right or left):
+                    keep.append(f)
+            if keep:
+                parts.append((vs, keep))
+        assert len(parts) <= G.MAX_PARTS
+        off = out.add(pack_parts(parts, out, 'HUB view %d' % k))
+        recs += struct.pack('<I4B', off, len(parts), 0, 0, 0)
+    return recs
+
+
 def pack_room(r, out, pool, near, maps, look_no):
     """One room's data into `out` -> its StRoom record."""
     scheme = G.SCHEMES[r.scheme]
@@ -236,7 +271,8 @@ def pack_room(r, out, pool, near, maps, look_no):
     win_at = out.add(b''.join(struct.pack('<4h', *w) for w in r.windows))
     ship = r.ship or (0, 0, 0, 0, 0)
     assert r.ship is None or 0 < ship[4] < 2048, '%s: the ship' % r.name
-    more_at = out.add(struct.pack('<5h3H', r.sky[0], r.sky[1], ship[0], ship[1], ship[2], ship[3] & 0xffff, ship[4], 0))
+    views = hub_views(r, out)
+    more_at = out.add(struct.pack('<5h3H', r.sky[0], r.sky[1], ship[0], ship[1], ship[2], ship[3] & 0xffff, ship[4], len(views) // 8) + views)
     rr = struct.pack('<8B3hH8I', len(r.mesh.parts), len(r.mesh.boxes), len(r.cams), len(r.uses), len(r.crew), len(r.windows),
                      near(*scheme[r.ceil_c[0]][r.ceil_c[1]]), near(*scheme[r.floor_c[0]][r.floor_c[1]]),
                      r.hx, r.hz, r.zmin, pool.add(check_text(r.title, '%s: the title' % r.name, 20)),
@@ -505,7 +541,10 @@ def parse(b):
         r = rec('<8B3hH8I', 'nparts nbox ncam nuse ncrew nwin ceilc floorc hx hz zmin title off_parts off_box off_cam off_use '
                 'off_crew off_win off_pmap off_more', h['off_room'] + ROOM * k)
         if r['off_more']:
-            r.update(rec('<5h3H', 'skyx skyy shx shy shz shyaw shscale pad', r['off_more']))
+            r.update(rec('<5h3H', 'skyx skyy shx shy shz shyaw shscale nview', r['off_more']))
+            r['views'] = [rec('<I4B', 'off_parts nparts pad0 pad1 pad2', r['off_more'] + 16 + 8*i) for i in range(r['nview'])]
+            for v in r['views']:
+                v['parts'] = parts(v['off_parts'], v['nparts'])
         r['parts'] = parts(r['off_parts'], r['nparts'])
         r['boxes'] = [struct.unpack_from('<4h', b, r['off_box'] + 8 * i) for i in range(r['nbox'])]
         r['cams'] = [rec('<10h', 'px py pz ty tz x0 x1 z0 z1 follow', r['off_cam'] + CAM * i) for i in range(r['ncam'])]

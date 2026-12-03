@@ -47,8 +47,13 @@ typedef struct {                   /* 16 bytes: the rest of a room */
     s16 skyx, skyy;                /* its windows show the sky's pixel (x + skyx, y + skyy) at the screen's (x, y) */
     s16 shx, shy, shz;             /* the pilot's own ship stands here, */
     u16 shyaw, shscale;            /* turned so, at this scale (256: its size in the city; 0: no ship in this room) */
-    u16 pad;
+    u16 nview;                     /* optional StView records immediately after StMore, zero for full room only */
 } StMore;
+/* ROM-only view variants: each retains the original face order. */
+typedef struct { u32 off_parts; u8 nparts, pad[3]; } StView;
+#define ST_HUB_VIEW_MIN (-2560)
+#define ST_HUB_VIEW_SHIFT 8
+#define ST_HUB_VIEW_N 20
 typedef struct { u8 nv, nf; u16 pad; u32 off_v, off_f, off_n; } StPart;       /* a part: at most 56 points (model_draw's stack) */
 typedef struct { s16 px, py, pz, ty, tz, x0, x1, z0, z1, follow; } StCam;     /* a camera node: it looks along +z from (px, py, pz) at height ty, depth tz; the walker's region; follow / 256 of his way from the region's middle the camera goes along x with him */
 typedef struct { s16 x, z, sx, sz; u8 r4, kind, arg, flags; s16 ly; u16 label; } StUse;   /* a door, a place to use: r4 a quarter of its reach; where one arrives (sx, sz); the label's height. U_LOOK: arg the look's number */
@@ -73,7 +78,7 @@ typedef struct { u16 w, h; u8 base, ntab; u16 pad; u32 off_row, off_run, off_col
    fixed-width, word-aligned ROM row. Outside the rectangle use the original runs. */
 typedef struct { u16 x, y, w, h; s16 ox, oy; u32 off_ids, off_pixels; } StSkyFast;
 #ifdef __arm__
-_Static_assert(sizeof(StHead) == 60 && sizeof(StRoom) == 48 && sizeof(StMore) == 16 && sizeof(StPart) == 16 && sizeof(StCam) == 20 &&
+_Static_assert(sizeof(StHead) == 60 && sizeof(StRoom) == 48 && sizeof(StMore) == 16 && sizeof(StView) == 8 && sizeof(StPart) == 16 && sizeof(StCam) == 20 &&
                sizeof(StUse) == 16 && sizeof(StCrew) == 8 && sizeof(StWin) == 8 && sizeof(StNode) == 8 && sizeof(StEnt) == 8 &&
                sizeof(StFig) == 20 && sizeof(StFace) == 16 && sizeof(StPage) == 8 && sizeof(StFile) == 36 && sizeof(StSky) == 24 && sizeof(StSkyFast) == 20 &&
                sizeof(MFace) == 9, "the station blob's records");

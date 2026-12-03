@@ -112,7 +112,7 @@ class Blob(unittest.TestCase):
         self.assertEqual((df['ST_MAGIC'], df['ST_VER']), (P.MAGIC, P.VER))
         self.assertEqual(df['ST_MAX_PARTS'], G.MAX_PARTS)
         self.assertEqual((df['ST_FACE_TALK'], df['ST_FACE_FILE']), (P.FACE_TALK, P.FACE_FILE))
-        self.assertEqual(sz, dict(StHead=P.HEAD, StRoom=P.ROOM, StMore=P.MORE, StPart=P.PART, StCam=P.CAM, StUse=P.USE,
+        self.assertEqual(sz, dict(StHead=P.HEAD, StRoom=P.ROOM, StMore=P.MORE, StView=8, StPart=P.PART, StCam=P.CAM, StUse=P.USE,
                                   StCrew=P.CREW, StWin=8, StNode=P.NODE, StEnt=P.ENT, StFig=P.FIG, StFace=P.FACE, StPage=8,
                                   StFile=P.FILE, StSky=P.SKY, StSkyFast=P.SKY_FAST))
         for name in ('HANGAR', 'HUB', 'OPS', 'WORKSHOP', 'NAV', 'LOUNGE', 'TROPHY', 'COMMS', 'QUARTERS', 'DECK'):

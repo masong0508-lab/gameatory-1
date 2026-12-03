@@ -139,8 +139,26 @@ void st_draw_room(void)
     Place pl;
     myaw(&id, 0);
     r_pmap = st_blob + rm->off_pmap;
-    if (model_place(&pl, v3(0, 0, 0), &id, 256, 0, 9000))
-        parts_draw((const StPart *)(st_blob + rm->off_parts), rm->nparts < ST_MAX_PARTS ? rm->nparts : ST_MAX_PARTS, &pl);
+    if (model_place(&pl, v3(0, 0, 0), &id, 256, 0, 9000)) {
+        u32 off = rm->off_parts;
+        int n = rm->nparts;
+#ifndef PS1
+        /* These ROM subsets only apply to the normal hub camera. A talk,
+           glide in height/pitch, other lens, or unknown table uses the full
+           original mesh. No visible geometry is removed. */
+        const StMore *more = st_more(rm);
+        unsigned x = (unsigned)(stw.bx - ST_HUB_VIEW_MIN);
+        if (stw.room == R_HUB && more->nview == ST_HUB_VIEW_N &&
+            x < (ST_HUB_VIEW_N << ST_HUB_VIEW_SHIFT) &&
+            stw.by == 450 && stw.bz == -1100 && stw.bty == 295 && stw.btz == 0 &&
+            cam.m.r.x == ONE && !cam.m.r.y && !cam.m.r.z && !cam.m.u.x && !cam.m.f.x &&
+            cam.m.f.y == -2286 && cam.m.f.z == 16225 && FOCAL == FOCAL_NORMAL) {
+            const StView *v = (const StView *)(more + 1) + (x >> ST_HUB_VIEW_SHIFT);
+            off = v->off_parts, n = v->nparts;
+        }
+#endif
+        parts_draw((const StPart *)(st_blob + off), n < ST_MAX_PARTS ? n : ST_MAX_PARTS, &pl);
+    }
     const StCrew *c = st_crews(rm);
     int room = !st_shot();                               /* (whole in the conversation shot, lighter under the room's cameras) */
     for (int i = 0; i < rm->ncrew; i++)
