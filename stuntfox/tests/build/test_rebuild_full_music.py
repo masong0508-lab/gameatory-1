@@ -1,0 +1,87 @@
+"""ROM-free tests: dummy segments, never owner data or real audio."""
+import hashlib
+from pathlib import Path
+import struct
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]/'tools'))
+import rebuild_full_music as B
+
+
+def fixture():
+    r = B.R
+    d = bytearray(B.SIZE)
+    def tab(addr, magic, records):
+        struct.pack_into('<II',d,addr-B.GBA,magic,len(records))
+        for i, rec in enumerate(records):
+            struct.pack_into('<'+'I'*len(rec),d,addr-B.GBA+8+i*len(rec)*4,*rec)
+    start = (r.EDIT_TAB - 136*len(B.E.EDITS)) & ~15
+    edits = [(start+136*i,1,i) for i in range(len(B.E.EDITS))]
+    titles = [(r.TITLE_BASE+r.TITLE_HEAD+256*i,1,0,0) for i in range(len(r.TITLES))]
+    songs = [(r.BASE+r.HEAD+136*i,1,n) for i,(n,_) in enumerate(r.SONGS)]
+    for records,bits in ((edits,2),(titles,4),(songs,2)):
+        for addr,*_ in records:
+            d[addr-B.GBA]=bits
+            d[addr-B.GBA+1]=123
+    tab(r.EDIT_TAB,r.EDIT_MAGIC,edits)
+    tab(r.TITLE_BASE,r.TITLE_MAGIC,titles)
+    tab(r.BASE,r.MAGIC,songs)
+    base = bytearray(0x1000000)
+    base[1234]=77
+    d[1234]=55
+    for a in B.M.RADIO:
+        struct.pack_into('<H',base,a-B.GBA,0x2006)
+    return base,d
+
+
+class RebuildAudioTests(unittest.TestCase):
+    def test_reuses_only_audio_and_changes_radio_count(self):
+        base,donor=fixture()
+        original=bytes(base)
+        final,streams=B.restore_audio(base,donor)
+        self.assertEqual(len(final),B.SIZE)
+        self.assertEqual(len(streams),16)
+        self.assertEqual(bytes(base),original)
+        self.assertEqual(final[1234],77)
+        for lo,hi in streams:
+            self.assertEqual(final[lo:hi],donor[lo:hi])
+        for a in B.M.RADIO:
+            self.assertEqual(struct.unpack_from('<H',final,a-B.GBA)[0],0x2011)
+            struct.pack_into('<H',final,a-B.GBA,0x2006)
+        self.assertEqual(final[:len(base)],base)
+
+    def test_rejects_bad_segment_and_missing_song(self):
+        base,donor=fixture()
+        _,streams=B.audio_layout(donor)
+        at=streams[0][0]
+        donor[at]=3
+        with self.assertRaises(ValueError):
+            B.restore_audio(base,donor)
+        donor[at]=2
+        struct.pack_into('<I',donor,B.R.BASE-B.GBA+4,2)
+        with self.assertRaises(ValueError):
+            B.restore_audio(base,donor)
+
+    def test_refuses_overlap_and_wrong_radio_patch(self):
+        base,donor=fixture()
+        regions,_=B.audio_layout(donor)
+        base.extend(bytes(regions[0][0]+1-len(base)))
+        base[-1]=42
+        with self.assertRaises(ValueError):
+            B.restore_audio(base,donor)
+        base[-1]=0
+        struct.pack_into('<H',base,B.M.RADIO[0]-B.GBA,0x2004)
+        with self.assertRaises(ValueError):
+            B.restore_audio(base,donor)
+
+    def test_owner_hash_preflight(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'dummy'
+            path.write_bytes(b'input')
+            sha=hashlib.sha256(b'input').hexdigest()
+            self.assertEqual(B.verified_file(path,5,sha),b'input')
+            for size,digest in ((6,sha),(5,'0'*64)):
+                with self.assertRaises(ValueError):
+                    B.verified_file(path,size,digest)
