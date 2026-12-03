@@ -69,6 +69,23 @@ static int win_box(const StRoom *rm, int i, int *b)
 {
     const StWin *w = (const StWin *)(st_blob + rm->off_win) + i;
     int x0 = 32767, y0 = 32767, x1 = -32767, y1 = -32767;
+    /* Room cameras have no yaw or roll. On that exact basis, both corners
+       of a horizontal edge share depth and height. Keep the general path
+       for any other basis (and the PS1's native camera projection). */
+#ifndef PS1
+    if (cam.m.r.x == ONE && !cam.m.r.y && !cam.m.r.z && !cam.m.u.x && !cam.m.f.x) {
+        for (int k = 0; k < 2; k++) {
+            V3 c = r_cam(v3(w->x0, k ? w->y1 : w->y0, rm->hz));
+            if (c.z < 300)
+                return 0;
+            int a = 120 + fdiv(FOCAL * c.x, c.z);
+            int b = 120 + fdiv(FOCAL * (c.x + w->x1 - w->x0), c.z);
+            int y = 80 - fdiv(FOCAL * c.y, c.z);
+            x0 = a < x0 ? a : x0, x1 = b > x1 ? b : x1;
+            y0 = y < y0 ? y : y0, y1 = y > y1 ? y : y1;
+        }
+    } else
+#endif
     for (int k = 0; k < 4; k++) {
         V3 c = r_cam(v3(k & 1 ? w->x1 : w->x0, k & 2 ? w->y1 : w->y0, rm->hz));
         if (c.z < 300)
@@ -148,11 +165,14 @@ static void tag(V3 w, const char *s, int color)
     V3 c = r_cam(w);
     if (c.z < 300 || !s[0])
         return;
-    int x = 120 + fdiv(FOCAL * c.x, c.z), y = 80 - fdiv(FOCAL * c.y, c.z), n = 0;
+    int x = 120 + fdiv(FOCAL * c.x, c.z);
+    if (x < 8 || x > 232)                                /* (do not project or scan text for a horizontally hidden label) */
+        return;
+    int y = 80 - fdiv(FOCAL * c.y, c.z), n = 0;
+    if (y < 12 || y > 156)
+        return;
     while (s[n])
         n++;
-    if (x < 8 || x > 232 || y < 12 || y > 156)           /* (a name whose door is off the edge is left out, not piled on its neighbour) */
-        return;
     x -= n * TEXT_W / 2;
     x = x > 238 - n * TEXT_W ? 238 - n * TEXT_W : x < 2 ? 2 : x;   /* (keep the whole name on screen) */
     d_text(x, y - 4, s, color);

@@ -9,7 +9,7 @@ Colours: every colour asked for (a room's scheme, a figure's coat, a portrait, t
 palette on the screen (stpal.Nearest). build() takes that palette from the player's ROM; pack() with no palette uses
 stpal.standin(), so the checks run with no ROM (the numbers then mean nothing, the layout is the same).
 
-Layout, version 3 (little-endian, every table 4-aligned, offsets from the blob's start, no pointers; station.h has the
+Layout, version 4 (little-endian, every table 4-aligned, offsets from the blob's start, no pointers; station.h has the
 same records and must agree):
     StHead  60 bytes  magic 'STN1', ver, nroom, nnode, nent, ntext, nfig, then the offsets of the rooms, nodes, entries,
                       texts, figures, faces, files and the sky, size, crc32 of all that follows the header, nfile,
@@ -36,9 +36,11 @@ same records and must agree):
     StFile  36 bytes  each, nfile of them: who, cond, the text ids of what a sealed file says, name, role, kind, home,
                       then three pages {u16 title; u8 cond, flags (1: the pilot's record, written by the game); u16 text,
                       lock}
-    StSky   20 bytes  w, h, base (the slot of empty space), ntab, the offsets of the row starts (u16, h + 1 of them),
+    StSky   24 bytes  w, h, base (the slot of empty space), ntab, the offsets of the row starts (u16, h + 1 of them),
                       the runs (u16 x0; u16 length | slot << 12) and the colour tables (ntab x 16 palette indices:
-                      table m for the map m the station hangs over, the last one for any other)
+                      table m for the map m the station hangs over, the last one for any other), and off_fast.
+    StSkyFast 20 bytes per room: screen-space rectangle, sky offsets, row ID table (ntab * h u16), and aligned raw rows.
+                      A zero width disables the optional fast path; the original runs remain available.
 
 Entries, in this order: the story talks (id = the talk's number in stwords.py: the campaign's saves keep a bit for each,
 and the mission engine's `talk CREW ID` waits for it), then chatter (E_REPEAT), messages (E_MSG), Kestrel's log (E_LOG)
@@ -65,9 +67,10 @@ import stwords as W                                 # noqa: E402
 import stpal                                        # noqa: E402
 
 MAGIC = 0x314e5453                                  # 'STN1'
-VER = 3
+VER = 4
 NROOM = G.DECK + 1
-HEAD, ROOM, MORE, PART, CAM, USE, CREW, NODE, ENT, FIG, FACE, FILE, SKY = 60, 48, 16, 16, 20, 16, 8, 8, 8, 20, 16, 36, 20
+HEAD, ROOM, MORE, PART, CAM, USE, CREW, NODE, ENT, FIG, FACE, FILE, SKY = 60, 48, 16, 16, 20, 16, 8, 8, 8, 20, 16, 36, 24
+SKY_FAST = 20
 TALK_W, TALK_ROWS = 29, 3                           # the dialogue panel beside the portrait
 LOOK_W, LOOK_ROWS = 36, 3                           # ... and with no portrait
 MSG_W, MSG_ROWS = 36, 4                             # a message, a log entry
@@ -368,7 +371,52 @@ def pack_files(pool):
     return recs, len(W.FILES)
 
 
-def pack_sky(out, near):
+# These rectangles cover the normal walking cameras, with slack at their
+# edges. Other camera poses use the unchanged RLE path if the box exceeds
+# the cached rectangle. Nothing about a room's geometry depends on them.
+FAST_WINDOWS = {G.HUB: (0, 0, 240, 44), G.WORKSHOP: (0, 0, 176, 68),
+                G.NAV: (108, 0, 240, 70), G.LOUNGE: (0, 0, 216, 70)}
+
+
+def pack_fast_sky(out, s, tabs, mapped, rooms):
+    """Build deduplicated, precolored ROM rows without a RAM cache.
+
+    Keys use the source slots and their source RGB colors, never the target
+    palette: every palette therefore has the same blob layout.
+    """
+    w, h = s['size']
+    slots = [bytearray([s['base']]) * w for _ in range(h)]
+    for y, row in enumerate(s['rows']):
+        for x, n, slot in row:
+            slots[y][x:x+n] = bytes([slot]) * n
+    recs = []
+    for rid in range(NROOM):
+        room = rooms.get(rid)
+        if rid not in FAST_WINDOWS or not room or not room.windows:
+            recs.append(bytes(SKY_FAST))
+            continue
+        x0, y0, x1, y1 = FAST_WINDOWS[rid]
+        ox, oy = room.sky
+        sw, sh = x1-x0, y1-y0
+        assert sw % 4 == x0 % 4 == 0
+        crop = [bytes(slots[y+oy][x+ox] if 0 <= y+oy < h and 0 <= x+ox < w else s['base']
+                      for x in range(x0, x1)) for y in range(y0, y1)]
+        ids, unique, data = [], {}, bytearray()
+        for rgb, pal in zip(tabs, mapped):
+            for row in crop:
+                key = (row, tuple(rgb[i] for i in sorted(set(row))))
+                if key not in unique:
+                    unique[key] = len(unique)
+                    data += bytes(pal[i] for i in row)
+                ids.append(unique[key])
+        assert len(unique) < 65536
+        a = out.add(struct.pack('<%dH' % len(ids), *ids))
+        b = out.add(data)
+        recs.append(struct.pack('<4H2h2I', x0, y0, sw, sh, ox, oy, a, b))
+    return out.add(b''.join(recs))
+
+
+def pack_sky(out, near, rooms):
     """stsky -> the StSky record's offset."""
     import stsky
     s = stsky.sky()
@@ -389,8 +437,10 @@ def pack_sky(out, near):
     assert all(len(t) == 16 for t in tabs)
     row_at = out.add(struct.pack('<%dH' % len(starts), *starts))
     run_at = out.add(runs)
-    col_at = out.add(bytes(near(*c) for t in tabs for c in t))
-    return out.add(struct.pack('<2H2BH3I', w, h, s['base'], len(tabs), 0, row_at, run_at, col_at))
+    mapped = [bytes(near(*c) for c in t) for t in tabs]
+    col_at = out.add(b''.join(mapped))
+    fast_at = pack_fast_sky(out, s, tabs, mapped, rooms)
+    return out.add(struct.pack('<2H2BH4I', w, h, s['base'], len(tabs), 0, row_at, run_at, col_at, fast_at))
 
 
 def pack(pal=None, rooms=None):
@@ -408,7 +458,7 @@ def pack(pal=None, rooms=None):
     fig_b, nfig = pack_figures(out, near)
     face_b = pack_faces(out, near)
     file_b, nfile = pack_files(pool)
-    off_sky = pack_sky(out, near)
+    off_sky = pack_sky(out, near, rooms)
     off_node = out.add(b''.join(struct.pack('<2BHHBB', *n) for n in nodes))
     off_ent = out.add(b''.join(struct.pack('<4BHH', cr, cd, fl, 0, nd, i) for (cr, cd, fl, nd, i) in ents))
     off_fig = out.add(fig_b)
@@ -483,10 +533,12 @@ def parse(b):
         f['pages'] = [rec('<H2B2H', 'title cond flags text lock', at + 12 + 8 * i) for i in range(3)]
         files.append(f)
     h['files'] = files
-    s = rec('<2H2BH3I', 'w h base ntab pad off_row off_run off_col', h['off_sky'])
+    s = rec('<2H2BH4I', 'w h base ntab pad off_row off_run off_col off_fast', h['off_sky'])
     s['starts'] = list(struct.unpack_from('<%dH' % (s['h'] + 1), b, s['off_row']))
     s['runs'] = [struct.unpack_from('<2H', b, s['off_run'] + 4 * i) for i in range(s['starts'][-1])]
     s['tabs'] = [b[s['off_col'] + 16 * i:s['off_col'] + 16 * i + 16] for i in range(s['ntab'])]
+    s['fast'] = [rec('<4H2h2I', 'x y w h ox oy off_ids off_pixels', s['off_fast'] + i * SKY_FAST)
+                 for i in range(h['nroom'])]
     h['sky'] = s
     return h
 

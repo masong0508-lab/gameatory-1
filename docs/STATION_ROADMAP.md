@@ -12,7 +12,7 @@ Delivered as Star-FlyBack v12.31 (PR #67). Emulator-tested only, not tried on a 
 ## Where things live
 - Text: `stuntfox/tools/content/stwords.py`; rooms `stgeo.py`; window sky `stsky.py`; palette `stpal.py`; figures
   `stpeople.py` (`figures()[who]['poses']` whole, `['room']` lighter, for walking); portraits `stfaces.py`.
-  `station.py` packs them into the ROM blob (points shared; blob v3). Engine: `src/station.c`, `stationart.c`,
+  `station.py` packs them into the ROM blob (points shared; blob v4). Engine: `src/station.c`, `stationart.c`,
   `stationdraw.c`; outside `spacegame.c`, `physics.c`, `models.c`.
 - Tests: `stuntfox/tests/content/test_station.py` (ST_COMPLETE=1 on real content), `tests/emulator/station.py`
   (needs the ROM build; `--lenient-reach` for stand-in rooms), `tests/s2/station*.py`, `tests/emulator/eva.py`.
@@ -36,3 +36,23 @@ HUB 25.7 / 24, WORKSHOP 29.3 / 28, NAV 29.3 / 28, LOUNGE 28.7 / 28; the other ro
 5. Quill's line says seventy-two medals and hooks: count against the campaign's real medal count (unchecked).
 6. Offer: carry Fox's fox look over to the city model (only the station draws him as a fox).
 7. Star-FlyBack on PS1 (Milestone B) stays with GPT-6; the station C code must stay portable for it.
+
+## Continuation: window speed pass
+
+Blob v4 adds optional precolored, deduplicated ROM rows for the hub,
+workshop, nav and lounge. The original RLE path still handles other views.
+Consecutive full-width rows use bounded copies; unchanged palette values,
+geometry, doors and crew are retained. No persistent RAM was added (964 bytes
+of memguard headroom). The no-yaw GBA window projection avoids repeated
+corner work; other bases and the native PS1 projection keep the general path.
+Off-screen labels are rejected before unnecessary text work. Quill now counts
+66 city medals (six per map) and 12 separate Fox medals.
+
+Matched mGBA station tours on rebuilt full-music cartridges (walking mean FPS):
+HUB 26.0 -> 29.0, WORKSHOP 29.7 -> 31.3, NAV 29.7 -> 31.0,
+LOUNGE 29.0 -> 30.0. The station gate is unchanged: 259/260 pass,
+with HUB still below 30 (slowest sampled second 28). This is an assisted
+station tour, not a campaign playthrough or hardware result. The remaining
+hub performance work, outside fixes and actual phone check are still open.
+The PS1 port must be rebuilt and accepted with the new station before it can
+be called a paired release. The separate earlier verified PS1 disc is retained.

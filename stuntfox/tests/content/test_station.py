@@ -9,6 +9,9 @@ The real rooms are in: every look of stwords.LOOKS has its place in a room, and 
 times (these two waited for ST_COMPLETE=1 while the rooms were stand-ins).
 """
 import os
+from pathlib import Path
+import subprocess
+import tempfile
 import re
 import struct
 import unittest
@@ -111,7 +114,7 @@ class Blob(unittest.TestCase):
         self.assertEqual((df['ST_FACE_TALK'], df['ST_FACE_FILE']), (P.FACE_TALK, P.FACE_FILE))
         self.assertEqual(sz, dict(StHead=P.HEAD, StRoom=P.ROOM, StMore=P.MORE, StPart=P.PART, StCam=P.CAM, StUse=P.USE,
                                   StCrew=P.CREW, StWin=8, StNode=P.NODE, StEnt=P.ENT, StFig=P.FIG, StFace=P.FACE, StPage=8,
-                                  StFile=P.FILE, StSky=P.SKY))
+                                  StFile=P.FILE, StSky=P.SKY, StSkyFast=P.SKY_FAST))
         for name in ('HANGAR', 'HUB', 'OPS', 'WORKSHOP', 'NAV', 'LOUNGE', 'TROPHY', 'COMMS', 'QUARTERS', 'DECK'):
             self.assertEqual(en['R_' + name], getattr(G, name), name)
         self.assertEqual(en['R_N'], P.NROOM)
@@ -517,6 +520,42 @@ class Blob(unittest.TestCase):
         self.assertEqual(stats, 1, "the pilot's own record is one page")
 
     # ---- the sky ----
+    def test_raw_sky_rows_match_every_original_run(self):
+        s = self.h['sky']
+        slots = [bytearray([s['base']]) * s['w'] for _ in range(s['h'])]
+        for y in range(s['h']):
+            for x, ln in s['runs'][s['starts'][y]:s['starts'][y+1]]:
+                slots[y][x:x+(ln & 0xfff)] = bytes([ln >> 12]) * (ln & 0xfff)
+        for rid, f in enumerate(s['fast']):
+            if not f['w']:
+                continue
+            self.assertIn(rid, P.FAST_WINDOWS)
+            self.assertEqual((f['ox'], f['oy']), self.rooms[rid].sky)
+            self.assertEqual((f['x'] | f['w'] | f['off_ids'] | f['off_pixels']) & 3, 0)
+            self.assertLessEqual(f['x'] + f['w'], 240)
+            self.assertLessEqual(f['y'] + f['h'], 160)
+            for m, tab in enumerate(s['tabs']):
+                for j in range(f['h']):
+                    sy = f['y'] + j + f['oy']
+                    expected = bytes(tab[slots[sy][sx] if 0 <= sy < s['h'] and 0 <= sx < s['w'] else s['base']]
+                                     for sx in range(f['x']+f['ox'], f['x']+f['ox']+f['w']))
+                    idx = struct.unpack_from('<H', self.b, f['off_ids'] + 2 * (m*f['h'] + j))[0]
+                    at = f['off_pixels'] + idx*f['w']
+                    self.assertEqual(self.b[at:at+f['w']], expected, (rid, m, j))
+
+    def test_production_sky_copy_and_fallback(self):
+        with tempfile.TemporaryDirectory() as folder:
+            tmp = Path(folder)
+            blob = tmp / 'station.bin'
+            blob.write_bytes(self.b)
+            asm = tmp / 'blob.S'
+            asm.write_text('.section .rodata\n.balign 4\n.global st_blob\nst_blob:\n.incbin "' + str(blob) + '"\n.section .note.GNU-stack,"",@progbits\n')
+            binary = tmp / 'sky'
+            subprocess.run([os.environ.get('HOSTCC', 'cc'), '-std=c99', '-O2', '-ffunction-sections', '-fdata-sections',
+                            '-I', SRC, str(Path(__file__).with_name('station_sky_runtime.c')),
+                            os.path.join(SRC, 'stationart.c'), str(asm), '-Wl,--gc-sections', '-o', str(binary)], check=True)
+            subprocess.run([str(binary)], check=True, timeout=30)
+
     def test_sky(self):
         s = self.h['sky']
         self.assertEqual(len(s['starts']), s['h'] + 1)

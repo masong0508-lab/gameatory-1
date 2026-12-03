@@ -22,7 +22,7 @@ enum { C_FOX = 9, C_VEX = 10, C_N };                                  /* after t
 enum { P_STATS = 1 };                                                 /* a file page's flag: the pilot's own record, written by the game */
 
 #define ST_MAGIC 0x314e5453        /* 'STN1' */
-#define ST_VER 3
+#define ST_VER 4
 #define ST_MAX_PARTS 8             /* parts a room (stgeo.py MAX_PARTS) */
 #define ST_FACE_TALK 48            /* a dialogue portrait's side, in pixels */
 #define ST_FACE_FILE 64            /* ... and a file's */
@@ -68,11 +68,14 @@ typedef struct {                   /* 20 bytes: a person (scale 256 the city's s
 typedef struct { u32 talk[3], file; } StFace;                                 /* portraits (palette indices, a byte a pixel): three moods of 48 x 48, the file's 64 x 64; 0 none */
 typedef struct { u16 title; u8 cond, flags; u16 text, lock; } StPage;         /* a file's page: what it says, or its lock text while cond does not hold */
 typedef struct { u8 who, cond; u16 sealed, name, role, kind, home; StPage page[3]; } StFile;
-typedef struct { u16 w, h; u8 base, ntab; u16 pad; u32 off_row, off_run, off_col; } StSky;   /* runs of colour slots, a row at a time; ntab tables of 16 palette indices */
+typedef struct { u16 w, h; u8 base, ntab; u16 pad; u32 off_row, off_run, off_col, off_fast; } StSky;
+/* Optional precolored screen-space window rows. The per-map row IDs select a
+   fixed-width, word-aligned ROM row. Outside the rectangle use the original runs. */
+typedef struct { u16 x, y, w, h; s16 ox, oy; u32 off_ids, off_pixels; } StSkyFast;
 #ifdef __arm__
 _Static_assert(sizeof(StHead) == 60 && sizeof(StRoom) == 48 && sizeof(StMore) == 16 && sizeof(StPart) == 16 && sizeof(StCam) == 20 &&
                sizeof(StUse) == 16 && sizeof(StCrew) == 8 && sizeof(StWin) == 8 && sizeof(StNode) == 8 && sizeof(StEnt) == 8 &&
-               sizeof(StFig) == 20 && sizeof(StFace) == 16 && sizeof(StPage) == 8 && sizeof(StFile) == 36 && sizeof(StSky) == 20 &&
+               sizeof(StFig) == 20 && sizeof(StFace) == 16 && sizeof(StPage) == 8 && sizeof(StFile) == 36 && sizeof(StSky) == 24 && sizeof(StSkyFast) == 20 &&
                sizeof(MFace) == 9, "the station blob's records");
 #endif
 

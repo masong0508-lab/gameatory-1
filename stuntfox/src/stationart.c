@@ -73,27 +73,74 @@ void st_fill(int x, int y, int w, int h, int index)
    half of its pair, the rest by pairs and words (the page takes no single bytes) */
 static void span(u8 *p, u8 *q, u32 c)
 {
-    if ((u32)p & 1) {
+    if ((unsigned long)p & 1) {
         u16 *h = (u16 *)(p - 1);
         *h = (*h & 0x00ff) | (c & 0xff00);
         if (++p == q)
             return;
     }
-    if ((u32)q & 1) {
+    if ((unsigned long)q & 1) {
         u16 *h = (u16 *)(q - 1);
         *h = (*h & 0xff00) | (c & 0x00ff);
         if (--q == p)
             return;
     }
-    if ((u32)p & 2)
+    if ((unsigned long)p & 2)
         *(u16 *)p = c, p += 2;
-    u32 *w = (u32 *)p, *e = (u32 *)((u32)q & ~3u);
+    u32 *w = (u32 *)p, *e = (u32 *)((unsigned long)q & ~3ul);
     for (; w + 4 <= e; w += 4)
         w[0] = c, w[1] = c, w[2] = c, w[3] = c;
     for (; w < e; w++)
         *w = c;
     if ((u8 *)w < q)                                     /* (a pair left at the end) */
         *(u16 *)w = c;
+}
+
+/* Copy a word-aligned raw sky row directly from ROM. DMA configuration and
+   interrupt ownership follow fill32; no palette writes or cached RAM. */
+static void sky_copy(u32 *dst, const u32 *src, int words)
+{
+#ifdef __arm__
+    u16 ime = REG_IME;
+    REG_IME = 0;
+    REG_DMA3CNT = 0;
+    REG_DMA3SAD = (u32)src;
+    REG_DMA3DAD = (u32)dst;
+    REG_DMA3CNT = words | 0x84000000;
+    REG_IME = ime;
+#else
+    while (words-- > 0)
+        *dst++ = *src++;
+#endif
+}
+
+static int sky_fast(const StSky *sk, int x0, int y0, int x1, int y1, int ox, int oy, int map)
+{
+    if (stw.room >= R_N || x0 >= x1 || y0 >= y1 || ((x0 | x1) & 3))
+        return 0;
+    const StSkyFast *f = (const StSkyFast *)(st_blob + sk->off_fast) + stw.room;
+    if (!f->w || f->ox != ox || f->oy != oy || x0 < f->x || x1 > f->x + f->w ||
+        y0 < f->y || y1 > f->y + f->h)
+        return 0;
+    const u16 *ids = (const u16 *)(st_blob + f->off_ids) + map * f->h + y0 - f->y;
+    const u8 *rows = st_blob + f->off_pixels + x0 - f->x;
+    u8 *dst = r_target() + y0 * 240 + x0;
+    /* Consecutive full-width rows are one contiguous DMA, bounded to the
+       same 4 KiB interval as st_fill so sound interrupts can run. */
+    if (x0 == 0 && x1 == 240 && f->w == 240) {
+        int left = y1 - y0;
+        while (left) {
+            int n = 1;
+            while (n < left && n < 17 && ids[n] == (u32)ids[0] + n)
+                n++;
+            sky_copy((u32 *)dst, (const u32 *)(rows + (u32)ids[0] * 240), n * 60);
+            ids += n, dst += n * 240, left -= n;
+        }
+    } else {
+        for (int y = y0; y < y1; y++, dst += 240)
+            sky_copy((u32 *)dst, (const u32 *)(rows + (u32)*ids++ * f->w), (x1 - x0) >> 2);
+    }
+    return 1;
 }
 
 /* the runs of one row of the sky (from r up to e) that fall in lo .. hi - 1 of it, onto the row of the page whose byte 0 shows the
@@ -117,7 +164,10 @@ void st_sky(int x0, int y0, int x1, int y1, int ox, int oy)
 {
     const StSky *sk = (const StSky *)(st_blob + st_head()->off_sky);
     const u16 *start = (const u16 *)(st_blob + sk->off_row), *runs = (const u16 *)(st_blob + sk->off_run);
-    const u8 *tab = st_blob + sk->off_col + 16 * (s2f.map < sk->ntab - 1 ? s2f.map : sk->ntab - 1);
+    int map = s2f.map < sk->ntab - 1 ? s2f.map : sk->ntab - 1;
+    if (sky_fast(sk, x0, y0, x1, y1, ox, oy, map))
+        return;
+    const u8 *tab = st_blob + sk->off_col + 16 * map;
     u32 col[16];                                         /* (the table's colours, each in the four bytes of a word) */
     for (int i = 0; i < 16; i++)
         col[i] = tab[i] * 0x01010101u;
