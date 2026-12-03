@@ -120,3 +120,14 @@ uses the original station routines. Fox, Rook, room labels, and the crew
 dialogue portrait matched the control across six image regions. Docking
 setup placed the ship near the station and controller input completed the
 approach. Android and physical consoles remain untested.
+
+## December 3 follow-up: settled camera and board navigation
+
+The two settled walking camera pitches now use their exact precomputed
+fixed-point bases; dialogue shots and intermediate camera glides still use
+`morth`. The original room meshes, viewport, textures, animation poses,
+collision and campaign data are unchanged. The host comparison exercises
+225,741 camera pitch/depth combinations against the original math.
+The contract and travel boards no longer advertise an unavailable A action,
+and the holo map still shows the space-walk page navigation when the campaign
+is inactive. New prompt combinations are checked for text width and actions.

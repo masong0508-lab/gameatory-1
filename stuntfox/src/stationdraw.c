@@ -6,6 +6,7 @@
    st_hud. */
 #include "stage2.h"
 #include "station.h"
+#include "station_camera.h"
 #include "render.h"
 #include "palette.h"
 #include "draw2d.h"
@@ -169,9 +170,7 @@ void st_draw_room(void)
     const StRoom *rm = st_room(stw.room);
     const u8 *city = r_pmap;                             /* (the frame's own map: put back at the end) */
     cam.pos = v3(stw.bx, stw.by, stw.bz);
-    cam.m.f = v3(0, stw.bty - stw.by, stw.btz - stw.bz);
-    cam.m.u = v3(0, ONE, 0);
-    morth(&cam.m);                                       /* (not mirrored: the rooms are ours, and left is left) */
+    st_camera_basis(&cam.m, stw.bty - stw.by, stw.btz - stw.bz); /* left is left; exact common walking bases */
     backdrop(rm);
     model_body = M_CAR, model_legs = M_SKY, model_hull = M_SHIP;   /* (model_draw's three paints: here every slot is itself) */
     M3 id;

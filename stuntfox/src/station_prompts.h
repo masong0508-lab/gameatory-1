@@ -31,4 +31,18 @@ static inline const char *st_eva_board_prompt(int campaign_on, int pack,
     return "A: TAKE + LAUNCH  <: MAP  B: BACK";
 }
 
+/* The two boards can still be browsed before the campaign starts. */
+static inline const char *st_contract_prompt(int campaign_on, int count)
+{
+    return campaign_on && count ? "A: TAKE   < >: CITY BOARD   B: BACK"
+         : "< >: CITY BOARD   B: BACK";
+}
+
+static inline const char *st_travel_prompt(int campaign_on, int count, int map)
+{
+    if (!count || !campaign_on)
+        return map ? ">: SPACE WALKS   B: BACK" : "B: BACK";
+    return map ? "A: TRAVEL  >: SPACE WALKS  B: BACK" : "A: TRAVEL   B: BACK";
+}
+
 #endif

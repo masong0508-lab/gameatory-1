@@ -48,6 +48,19 @@ int main(void)
                     }
                 }
 
+    for (int campaign = 0; campaign <= 1; campaign++)
+        for (int count = 0; count <= 1; count++) {
+            const char *p = st_contract_prompt(campaign, count);
+            valid(p);
+            CHECK((strstr(p, "A:") != NULL) == (campaign && count));
+            CHECK(strstr(p, "CITY BOARD") != NULL);
+            for (int map = 0; map <= 1; map++) {
+                p = st_travel_prompt(campaign, count, map);
+                valid(p);
+                CHECK((strstr(p, "A:") != NULL) == (campaign && count));
+                CHECK((strstr(p, "SPACE WALKS") != NULL) == map);
+            }
+        }
     printf("%d station prompt checks passed\n", checks);
     return 0;
 }

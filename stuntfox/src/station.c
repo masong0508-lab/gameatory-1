@@ -1193,14 +1193,16 @@ static void screen(void)
             p = num(p, cp_prog.contracts[c]);
             d_text(150, 18, b, HELP);
         }
-        help("A: TAKE   < >: CITY BOARD   B: BACK");
+        if (!cp_active() && n)
+            d_text(14, 114, "START THE CAMPAIGN TO TAKE A JOB", HELP);
+        help(st_contract_prompt(cp_active(), n));
         break;
     case T_TRAVEL:
     case T_MAP:
         screen_list(stw.term == T_MAP ? "HOLO MAP" : "TRAVEL", n);
         if (!n) {
             d_text(14, 40, "NO CAMPAIGN DATA IN THIS ROM", INK);
-            help("B: BACK");
+            help(st_travel_prompt(cp_active(), n, stw.term == T_MAP));
             break;
         }
         for (int i = stw.top; i < n && i < stw.top + ROWS; i++) {
@@ -1221,8 +1223,9 @@ static void screen(void)
             num(p, popc(cp_prog.medals[stw.cur]));
             d_text(130, 102, b, HELP);
         }
-        help(!cp_active() ? "START THE CAMPAIGN TO TRAVEL" :
-             stw.term == T_MAP ? "A: TRAVEL  >: SPACE WALKS  B: BACK" : "A: TRAVEL   B: BACK");
+        if (!cp_active())
+            d_text(14, 114, "START THE CAMPAIGN TO TRAVEL", HELP);
+        help(st_travel_prompt(cp_active(), n, stw.term == T_MAP));
         break;
     case T_EVA: {
         static const char *const name[3] = {"BEACON PATROL", "MOON SURVEY", "ORBITAL RELAY"};
