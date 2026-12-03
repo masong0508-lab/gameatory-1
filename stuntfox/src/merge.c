@@ -2591,7 +2591,7 @@ static void draw_entities(const u8 *me)
                      : down || !moving ? 0 : 1 + (((iabs(w[E_X / 4]) + iabs(w[E_Y / 4])) >> 9) & 1);
             static const Model *const crowd[4] = {&mdl_stand, &mdl_stride_a, &mdl_stride_b, &mdl_punch};
             if (e == hero) {
-                if (mode == FOOT && !wet && !down && st != ST_HIT && pose < 3 &&
+                if (mode == FOOT && !wet && !down && st != ST_HIT &&
                     opt_fox_model() && st_city_fox && st_city_fox(p, &m, size, pose))
                     continue;
                 if (wet)

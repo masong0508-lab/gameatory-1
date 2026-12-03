@@ -992,6 +992,25 @@ def fox(pose=0, room=False):
     return f, pal
 
 
+def city_attack():
+    """City-only action pose: preserve the standing Fox's head, body, tail,
+    legs and palette. Extend one arm and raise the other defensively.
+    The shoulders remain fixed; the dark end caps represent the gloves.
+    """
+    f, pal = fox(0, room=True)
+    f.faces = [face for face in f.faces if not face[-1].startswith('arm ')]
+    for sx in (-1, 1):
+        y, z = (138, 80) if sx > 0 else (120, 32)
+        f.hull('action sleeve', tri(sx * 39, y, z, 7, 15),
+               tri(sx * 39, 172, 0, 7, 15), 5, L_ARM,
+               cap=('a',), paint={'a': 7})
+    parts = f.parts()
+    assert 1 <= len(parts) <= MAX_PARTS
+    assert sum(len(fs) for vs, fs in parts) <= ROOM_FACES
+    assert sum(len(vs) for vs, fs in parts) <= ROOM_POINTS
+    return parts, pal
+
+
 SCALE = {W.ROOK: 276, W.PIP: 205, W.NOVA: 252, W.DUSTY: 266, W.QUILL: 220, W.JUNO: 262, W.KESTREL: 250, W.SABLE: 248, W.FOX: 256}
 CREW = {W.ROOK: rook, W.PIP: pip, W.NOVA: nova, W.DUSTY: dusty, W.QUILL: quill, W.JUNO: juno, W.KESTREL: kestrel, W.SABLE: sable}
 _made, TAGS, ROOM_TAGS = {}, {}, {}     # (TAGS[who][pose]: each face's name, in the order of the parts' faces: for the pictures and

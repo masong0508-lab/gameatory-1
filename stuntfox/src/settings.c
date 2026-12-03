@@ -601,7 +601,7 @@ void opt_draw(void)
         d_rect(kx - 2, 128, 5, 9, 0x100 | 193);
     }
     {
-        const char *h = row == O_FOX_MODEL ? "Fox for normal city walking" : row == O_RETRIEVE && !opt_auto_retrieval() ? "Hold SELECT for manual retrieval" :
+        const char *h = row == O_FOX_MODEL ? "Fox for walking and action" : row == O_RETRIEVE && !opt_auto_retrieval() ? "Hold SELECT for manual retrieval" :
                         row == O_TREE_DETAIL && opt_tree_detail() != SF_TREE_NORMAL ? "Simpler crowns; same tree reach" :
                         row == O_SPEED && pos[O_SPEED] ? "Less reach and tiles when slow" : "<> change  A default  B back";
         pb_text(120 - pb_text_w(h, PBF_WHITE) / 2, 146, h, PBF_WHITE);

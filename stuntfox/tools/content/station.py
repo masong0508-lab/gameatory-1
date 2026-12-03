@@ -29,7 +29,7 @@ same records and must agree):
                       font, lines parted by '\\n' (id 0 is "")
     StFig   20 bytes  each, by crew number 0..nfig-1 (0: nobody): scale, radius, the poses (1, or the pilot's 3), parts
                       a pose whole (the conversation shot's), parts a pose of the room version (the room cameras'),
-                      off_parts (StPart records, pose after pose: all the whole poses, then all the room versions),
+                      optional city action count (old padding byte), off_parts (whole poses, room poses, city action parts),
                       off_pmap (its own 256-byte colour map)
     StFace  16 bytes  each, by crew number 0..10: the offsets of the three dialogue portraits (48 x 48 bytes, palette
                       indices; calm, glad, grave) and of the file portrait (64 x 64); 0 none
@@ -361,10 +361,17 @@ def pack_figures(out, near):
                 parts += pose
                 for vs, fs in pose:
                     rad = max([rad] + [int((x * x + y * y + z * z) ** 0.5) + 1 for x, y, z in vs])
+        action = []
+        if who == W.FOX:
+            action, palette = stpeople.city_attack()
+            assert palette == f['palette']
+            parts += action
+            for vs, fs in action:
+                rad = max([rad] + [int((x*x + y*y + z*z) ** 0.5) + 1 for x,y,z in vs])
         assert rad < 2000, '%s: %d units from its feet' % (W.NAMES[who], rad)
         parts_at = out.add(pack_parts(parts, out, W.NAMES[who]))
         n = len(poses)
-        recs += struct.pack('<Hh8BII', f['scale'], rad, n, *((counts[:n] + [0, 0])[:3] + (counts[n:] + [0, 0])[:3] + [0]),
+        recs += struct.pack('<Hh8BII', f['scale'], rad, n, *((counts[:n] + [0, 0])[:3] + (counts[n:] + [0, 0])[:3] + [len(action)]),
                             parts_at, out.add(pmap(colors, near)))
     return recs, W.FOX + 1
 
@@ -558,10 +565,11 @@ def parse(b):
     h['ents'] = [rec('<4BHH', 'crew cond flags pad node id', h['off_ent'] + ENT * i) for i in range(h['nent'])]
     figs = []
     for k in range(h['nfig']):
-        f = rec('<Hh8BII', 'scale radius npose n0 n1 n2 r0 r1 r2 pad off_parts off_pmap', h['off_fig'] + FIG * k)
+        f = rec('<Hh8BII', 'scale radius npose n0 n1 n2 r0 r1 r2 nattack off_parts off_pmap', h['off_fig'] + FIG * k)
         counts = [f['n0'], f['n1'], f['n2']][:f['npose']] + [f['r0'], f['r1'], f['r2']][:f['npose']]
         f['poses'] = [parts(f['off_parts'] + PART * sum(counts[:i]), counts[i]) for i in range(f['npose'])]
         f['room'] = [parts(f['off_parts'] + PART * sum(counts[:i]), counts[i]) for i in range(f['npose'], 2 * f['npose'])]
+        f['attack'] = parts(f['off_parts'] + PART * sum(counts), f['nattack'])
         figs.append(f)
     h['figs'] = figs
     h['faces'] = [rec('<4I', 'calm glad grave file', h['off_face'] + FACE * k) for k in range(NFACE)]

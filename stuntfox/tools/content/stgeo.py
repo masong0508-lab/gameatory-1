@@ -645,7 +645,7 @@ def ops():
     c = Slots('ops', wall=(0, 38, 118), panel=(170, 170, 180), floor=(74, 82, 106), dark=(41, 41, 49), lamp=LAMP,
               glass=(189, 197, 246), screen=(74, 115, 222), paper=(255, 246, 205), land=(205, 172, 115), red=(230, 0, 0),
               brass=(205, 172, 57), frame=(120, 120, 130), chair=(139, 32, 32), rail=(131, 156, 230), body=(49, 57, 90))
-    hx, hz = 1300, 600
+    hx, hz = 1500, 600
     r = stage('OPS', 'OPS', hx, hz)
     r.scheme = c.name
     r.floor_c = (c.floor, 3)
@@ -737,7 +737,7 @@ def nav():
     c = Slots('nav', wall=(0, 32, 98), panel=(74, 90, 140), floor=(57, 65, 90), dark=(24, 28, 49), lamp=LAMP,
               glow=(213, 222, 255), paper=(255, 246, 205), brass=(205, 172, 57), blue=(74, 115, 222), wood=(98, 65, 49),
               frame=(131, 139, 164), red=(197, 49, 24))
-    hx, hz = 1200, 600
+    hx, hz = 1400, 600
     r = stage('NAV', 'NAV', hx, hz)
     r.scheme = c.name
     r.floor_c = (c.floor, 3)
@@ -882,7 +882,7 @@ def comms():
     c = Slots('comms', wall=(41, 57, 49), panel=(82, 90, 82), floor=(123, 131, 106), dark=(33, 41, 33), lamp=LAMP,
               green=(65, 205, 65), amber=(255, 180, 65), brass=(205, 172, 57), cork=(172, 131, 82), paper=(255, 255, 238),
               red=(205, 49, 49), pink=(238, 156, 148), blue=(98, 131, 230), steel=(148, 148, 148), body=(57, 65, 57))
-    hx, hz = 1300, 600
+    hx, hz = 1500, 600
     r = stage('COMMS', 'COMMS', hx, hz)
     r.scheme = c.name
     r.floor_c = (c.floor, 3)

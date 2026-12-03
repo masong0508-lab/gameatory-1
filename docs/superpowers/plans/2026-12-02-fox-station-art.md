@@ -18,3 +18,11 @@ Progress and exact verification commands/results belong in the roadmap or checkp
 - ARM diagnostic link of changed modules using LLVM 19 and cached unchanged generated tables/objects: succeeded, 964 B reserved headroom; not a new cartridge. Full owner-input build timed out without output. Do not release this source checkpoint as a tested ROM.
 - Default stays Classic. Fox option selects station lightweight model only for ordinary upright city idle/walking; first person, attacks, water, hits and ragdolls retain original appearance. The full model animation coverage, wider-room navigation, real palette, stock FPS, complete audio build and PS1 port remain acceptance work.
 - Next: regenerate station payload against owner ROM, complete cartridge build, exercise actual option save/reload and model palette restoration in city, run station tour on all nine rooms and compare stock FPS to 3774a1f; keep 964 B headroom or at least the 900 B gate. Only promote after release gates pass.
+
+## Follow-up implementation candidate
+
+- Prior candidate 7871a04 passed ROM-free GitHub CI (run 47006405675).
+- Extend the optional Fox identity to the upright city action pose (attack/shoot). Preserve the lightweight standing geometry except sleeves, append city-only parts, and use the former padding byte for their count. Old blobs fall back to the existing action model. No change to figure record size or save layout.
+- Widen Operations 2600 -> 3000, Navigation 2400 -> 2800, Communications 2600 -> 3000 world units. Props and interaction coordinates stay intact.
+- Add ROM-free geometry, palette, record bounds, and room tests. Local execution is unavailable; new GitHub regression results must be checked. This is not a new ROM or gameplay acceptance.
+- Pending: owner-ROM cartridge rebuild, live option/save and animation tests, complete room reach and FPS tour, soundtrack comparison and PS1 rebuild. Swimming, hit reactions and ragdolls still use their existing models. Keep 3774a1f playable and promote only after acceptance.

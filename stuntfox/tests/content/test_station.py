@@ -441,6 +441,7 @@ class Blob(unittest.TestCase):
             name = W.NAMES[who]
             self.assertEqual(f['npose'], 3 if who == W.FOX else 1, name)
             self.assertGreater(f['scale'], 0, name)
+            self.assertEqual(bool(f['nattack']), who == W.FOX, name)
             self.assertTrue(f['off_pmap'] and f['off_pmap'] + 256 <= len(self.b), name)
             self.assertEqual(len(f['room']), f['npose'], '%s: a room version of each pose' % name)
             for key, most, pset in (('pose', P.MAX_POSE_FACES, f['poses']), ('room pose', P.ROOM_POSE_FACES, f['room'])):
@@ -459,6 +460,16 @@ class Blob(unittest.TestCase):
                 self.assertLess(sum(p['nv'] for p in light), sum(p['nv'] for p in whole), '%s pose %d' % (name, k))
                 tall = [max(y for p in ps for (x, y, z) in p['v']) for ps in (light, whole)]
                 self.assertLessEqual(abs(tall[0] - tall[1]), 4, '%s pose %d: the room version as tall as the whole figure %r' % (name, k, tall))
+        action = h['figs'][W.FOX]['attack']
+        self.assertTrue(0 < len(action) <= P.MAX_POSE_PARTS)
+        self.assertLessEqual(sum(p['nf'] for p in action), P.ROOM_POSE_FACES)
+        self.assertLessEqual(sum(p['nv'] for p in action), 100)
+        self.check_parts(action, 'FOX city action')
+        self.assertGreater(max(z for p in action for x,y,z in p['v']), 80)
+        self.assertEqual(min(y for p in action for x,y,z in p['v']), 0)
+        for p in action:
+            for x,y,z in p['v']:
+                self.assertLessEqual(x*x+y*y+z*z, h['figs'][W.FOX]['radius']**2)
         self.assertEqual({r for r in range(len(h['figs'])) if h['figs'][r]['npose']}, set(range(W.ROOK, W.FOX + 1)))
         for r in self.rooms.values():                     # (whoever stands in a room has a figure)
             for c in r.crew:

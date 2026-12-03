@@ -67,7 +67,7 @@ typedef struct {                   /* 20 bytes: a person (scale 256 the city's s
     u16 scale;
     s16 radius;
     u8 npose, nparts[3];
-    u8 nroom[3], pad;
+    u8 nroom[3], nattack;            /* optional city-only action parts after all room poses; zero in older blobs */
     u32 off_parts, off_pmap;
 } StFig;
 typedef struct { u32 talk[3], file; } StFace;                                 /* portraits (palette indices, a byte a pixel): three moods of 48 x 48, the file's 64 x 64; 0 none */
