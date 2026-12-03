@@ -9,7 +9,7 @@ the tracked checkout; never upload them to GitHub.
 
 Inputs already preserved in the owner's Library:
 - StarFlyBack-Verified-Archive/Private-Inputs: original European GBA ROM and
-  Payback_Amiga_EN.zip (extract the directory containing maps/); LLVM 19 toolkit.
+  Payback_Amiga_EN.zip; LLVM 19 toolkit. The exact saved ZIP can be used directly.
 - StarFlyBack-Verified-Archive/3774a1f: GBA package containing the verified
   32 MiB donor cartridge, SHA-256
   66aff403de0d31a8a64294a8146a81b29bf76e480fe5cf7d5870620730e9c4be.
@@ -20,12 +20,16 @@ export PATH="/usr/lib/llvm-19/bin:$PATH"
 python3 -m pip install -r stuntfox/requirements.txt
 python3 -u stuntfox/tools/rebuild_full_music.py \
   --rom "/private/Payback (Europe) (En,Fr,De,Es,It).gba" \
-  --amiga "/private/amiga/payback" \
-  --donor "/private/StarFlyBack-FoxStation-v12.31-3774a1f.gba" \
+  --amiga "/private/Payback_Amiga_EN.zip" \
+  --donor "/private/StarFlyBack-FoxStation-GBA-3774a1f.zip" \
   --out "/private/StarFlyBack-Art-Current.gba"
 ```
 
-The helper requires exact input hashes, builds without remixes, checks every
+The helper accepts the exact saved ZIPs or the previously documented extracted inputs.
+It checks the archive digests and donor cartridge digest, extracts only the five
+classifier inputs into a new temporary directory, and refuses ambiguous map roots.
+No archive paths are used as output paths. It requires exact ROM input hashes,
+builds without remixes, checks every
 encoded stream's length and bounds, refuses audio/game-data overlaps, restores
 the three audio allocations and updates the radio count without copying old
 executable bytes. It verifies all 16 streams and the excluded-song regions.

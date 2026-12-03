@@ -1,10 +1,12 @@
 """ROM-free tests: dummy segments, never owner data or real audio."""
 import hashlib
+import io
 from pathlib import Path
 import struct
 import sys
 import tempfile
 import unittest
+import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]/'tools'))
 import rebuild_full_music as B
@@ -85,3 +87,42 @@ class RebuildAudioTests(unittest.TestCase):
             for size,digest in ((6,sha),(5,'0'*64)):
                 with self.assertRaises(ValueError):
                     B.verified_file(path,size,digest)
+
+    def test_donor_zip_requires_exact_cartridge(self):
+        payload = b'test cartridge'
+        digest = hashlib.sha256(payload).hexdigest()
+        def archive(records):
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, 'w') as z:
+                for name, body in records:
+                    z.writestr(name, body)
+            return buf.getvalue()
+        data = archive([('release/game.gba', payload), ('README.md', b'notes')])
+        self.assertEqual(B.donor_from_archive(data, len(payload), digest), payload)
+        with self.assertRaises(ValueError):
+            B.donor_from_archive(data, len(payload), '0'*64)
+        with self.assertRaises(ValueError):
+            B.donor_from_archive(archive([('game.gba', payload), ('copy.gba', payload)]),
+                                 len(payload), digest)
+
+    def test_amiga_zip_extracts_only_classifier_inputs(self):
+        def archive(roots):
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, 'w') as z:
+                for root in roots:
+                    for name in B.AMIGA_FILES:
+                        z.writestr(root + name, name.encode())
+                z.writestr('../outside.txt', b'never write')
+                z.writestr('unrelated/audio.bin', b'never extract')
+            return buf.getvalue()
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            target = B.extract_amiga_maps(archive(['nested/Payback/']), base/'maps-input')
+            for name in B.AMIGA_FILES:
+                self.assertEqual((target/name).read_bytes(), name.encode())
+            self.assertEqual({p.relative_to(target).as_posix() for p in target.rglob('*') if p.is_file()},
+                             set(B.AMIGA_FILES))
+            self.assertFalse((base/'outside.txt').exists())
+            with self.assertRaises(ValueError):
+                B.extract_amiga_maps(archive(['copy1/', 'copy2/']), base/'ambiguous')
+            self.assertFalse((base/'ambiguous').exists())

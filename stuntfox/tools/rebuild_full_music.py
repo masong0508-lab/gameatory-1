@@ -7,13 +7,16 @@ The executable, game content, world data, and cartridge hooks are newly built.
 """
 import argparse
 import hashlib
+import io
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import struct
 import subprocess
 import sys
 import tempfile
+import zipfile
 
+import amiga_classify as A
 import mkradio as R
 import mkmusic as M
 import radedits as E
@@ -23,6 +26,9 @@ SIZE = 0x2000000
 ORIGINAL_SHA256 = 'c2705bbcc193dc872ac481ea9c98c8f96ebee0dbcbbe44322226f0eff60665f1'
 DONOR_SHA256 = '66aff403de0d31a8a64294a8146a81b29bf76e480fe5cf7d5870620730e9c4be'
 STUNTFOX = Path(__file__).resolve().parents[1]
+DONOR_ARCHIVE = (21024975, '7abd5fad4f1d61a8b349a06f1570982436277dd7345d7308f77ed3b33a919d1e')
+AMIGA_ARCHIVE = (17756847, 'c4acf116be4afa492d3c5be05e9ba0190c207bc617681a0bf023b782290f8a8c')
+AMIGA_FILES = tuple(A.MAPS.values()) + ('cubetextures/.CubeTextureList',)
 
 
 def require(ok, message):
@@ -35,6 +41,53 @@ def verified_file(path, length, expected):
     require(len(data) == length and hashlib.sha256(data).hexdigest() == expected,
             'Unexpected size or SHA-256: ' + str(path))
     return data
+
+
+def donor_from_archive(data, length=SIZE, expected=DONOR_SHA256):
+    """Read the single expected cartridge, never a similarly named preview."""
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        hits = [i for i in z.infolist()
+                if not i.is_dir() and i.file_size == length and i.filename.lower().endswith('.gba')]
+        require(len(hits) == 1, 'Expected exactly one full-music GBA in donor ZIP')
+        result = z.read(hits[0])
+    require(len(result) == length and hashlib.sha256(result).hexdigest() == expected,
+            'Donor cartridge inside ZIP has the wrong SHA-256')
+    return result
+
+
+def extract_amiga_maps(data, destination):
+    """Find the one complete original map directory, extract only five files.
+
+    Destination names come from the classifier, never from archive paths;
+    no archive entry can write outside the new private directory.
+    """
+    destination = Path(destination)
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        names = {}
+        for info in z.infolist():
+            if info.is_dir():
+                continue
+            path = PurePosixPath(info.filename)
+            if path.is_absolute() or '..' in path.parts or '\\' in info.filename:
+                continue
+            names.setdefault(path, []).append(info)
+        suffix = PurePosixPath(AMIGA_FILES[0])
+        roots = {PurePosixPath(*p.parts[:-len(suffix.parts)]) for p in names
+                 if p.parts[-len(suffix.parts):] == suffix.parts}
+        roots = [root for root in roots if all(
+            len(names.get(root / name, ())) == 1 for name in AMIGA_FILES)]
+        require(len(roots) == 1, 'Expected one complete, unambiguous Amiga map directory')
+        for name in AMIGA_FILES:
+            member = names[roots[0] / name][0]
+            require(0 < member.file_size <= 8*1024*1024, 'Unexpected Amiga input size')
+        destination.mkdir(parents=True, exist_ok=False)
+        for name in AMIGA_FILES:
+            member = names[roots[0] / name][0]
+            target = destination / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with target.open('xb') as f:
+                f.write(z.read(member))
+    return destination
 
 
 def entries(data, table, magic, count, fields, header_size):
@@ -118,15 +171,22 @@ def check_excluded_song(original, result):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--rom', type=Path, required=True)
-    p.add_argument('--amiga', type=Path, required=True, help='owner folder containing maps/')
-    p.add_argument('--donor', type=Path, required=True, help='verified 3774a1f full-music GBA')
+    p.add_argument('--amiga', type=Path, required=True, help='owner map directory or verified Payback_Amiga_EN.zip')
+    p.add_argument('--donor', type=Path, required=True, help='verified 3774a1f GBA or complete GBA package ZIP')
     p.add_argument('--out', type=Path, required=True)
     a = p.parse_args()
     a.rom, a.amiga, a.donor, a.out = (x.resolve() for x in (a.rom,a.amiga,a.donor,a.out))
     require(not a.out.exists(), 'Output already exists; refusing to replace it')
-    require((a.amiga/'maps').is_dir(), 'Amiga directory must contain maps/')
     original = verified_file(a.rom, 0x800000, ORIGINAL_SHA256)
-    donor = verified_file(a.donor, SIZE, DONOR_SHA256)
+    donor = (donor_from_archive(verified_file(a.donor, *DONOR_ARCHIVE))
+             if a.donor.suffix.lower() == '.zip'
+             else verified_file(a.donor, SIZE, DONOR_SHA256))
+    amiga_zip = None
+    if a.amiga.is_dir():
+        require(all((a.amiga/name).is_file() for name in AMIGA_FILES),
+                'Amiga directory is missing a required classifier input')
+    else:
+        amiga_zip = verified_file(a.amiga, *AMIGA_ARCHIVE)
     audio_layout(donor)
     check_excluded_song(original, donor)
     a.out.parent.mkdir(parents=True, exist_ok=True)
@@ -134,8 +194,10 @@ def main():
     # checks, using a no-overwrite link in the destination filesystem.
     with tempfile.TemporaryDirectory(prefix='sfb-gba-', dir=a.out.parent) as tmp:
         base = Path(tmp)/'fresh-no-remixes.gba'
+        amiga = (extract_amiga_maps(amiga_zip, Path(tmp)/'amiga')
+                 if amiga_zip is not None else a.amiga)
         subprocess.run([sys.executable, '-u', str(STUNTFOX/'build.py'), str(a.rom),
-                        '--merge', '--no-remixes', '--amiga', str(a.amiga),
+                        '--merge', '--no-remixes', '--amiga', str(amiga),
                         '-o', str(base)], cwd=STUNTFOX, check=True)
         final, streams = restore_audio(base.read_bytes(), donor)
         check_excluded_song(original, final)
