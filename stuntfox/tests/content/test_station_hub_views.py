@@ -20,10 +20,14 @@ def outside(face, x):
     # Independently model the exact identity-place transform in model.c
     # for the runtime-guarded hub basis. The two z floors are intentional.
     t = (450*2286 + 1100*16225) >> 14
-    pts = [(v[0]-x, t + ((-2286*v[1] + 16225*v[2]) >> 14))
-           for v in face[0]]
-    return (all(136*cx > 121*cz for cx,cz in pts),
-            all(-136*cx > 121*cz for cx,cz in pts))
+    up = (-450*16225 + 1100*2286) >> 14
+    pts = [(vx-x, up + ((16225*vy + 2286*vz) >> 14),
+            t + ((-2286*vy + 16225*vz) >> 14)) for vx,vy,vz in face[0]]
+    return (all(cz < 24 for cx,cy,cz in pts),
+            all(136*cx > 121*cz for cx,cy,cz in pts),
+            all(-136*cx > 121*cz for cx,cy,cz in pts),
+            all(136*cy > 81*cz for cx,cy,cz in pts),
+            all(-136*cy > 81*cz for cx,cy,cz in pts))
 
 
 class HubViewsTest(unittest.TestCase):

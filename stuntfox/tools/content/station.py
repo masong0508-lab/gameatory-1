@@ -234,14 +234,21 @@ def hub_views(r, out):
             keep = []
             for f in fs:
                 corners = [vs[i] for i in f[3]]
-                # With the exact hub camera basis, the world X coordinate
-                # is unchanged apart from camera translation. A generous
-                # upper depth bound covers both fixed-point rounding steps
-                # in model_place/XF and any pitch component in [-ONE,ONE].
-                depths = [abs(y - 450) + abs(z + 1100) + 4 for x,y,z in corners]
-                right = all(136 * (v[0] - hi) > 121 * d for v,d in zip(corners,depths))
-                left = all(136 * (lo - v[0]) > 121 * d for v,d in zip(corners,depths))
-                if not (right or left):
+                # The runtime checks this fixed camera basis before using a
+                # view. Include four units at each plane for the two rounded
+                # transforms in model_place and model_draw. An entire face
+                # must miss the same plane for every camera in this bin.
+                common = 31
+                for x, y, z in corners:
+                    height = ((y - 450) * 16225 + (z + 1100) * 2286) >> 14
+                    depth = (((z + 1100) * 16225 - (y - 450) * 2286) >> 14) + 4
+                    outside = ((depth < 24)
+                               | ((136 * (x - hi) > 121 * depth) << 1)
+                               | ((136 * (lo - x) > 121 * depth) << 2)
+                               | ((136 * (height - 4) > 81 * depth) << 3)
+                               | ((136 * (-height - 4) > 81 * depth) << 4))
+                    common &= outside
+                if not common:
                     keep.append(f)
             if keep:
                 parts.append((vs, keep))
