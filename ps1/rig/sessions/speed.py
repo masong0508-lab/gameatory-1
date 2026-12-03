@@ -29,6 +29,9 @@ def main():
         rows.append(r)
         g.snap(name)
         g.log('  %-34s %s' % (name, '  '.join('%s %.3f' % (k.replace('_per_60', ''), v) for k, v in r.items() if k.endswith('_per_60'))))
+        if 'native_pictures_per_second' in r:
+            g.log('  %-34s %.2f completed pictures/s, longest observed hold %.0f ms' %
+                  ('', r['native_pictures_per_second'], r['longest_native_hold_ms']))
         if r.get('top_clusters'):
             g.log('  %-34s ROM clusters fetched: %d different in %d frames; most often (offset:times) %s' % ('', r['clusters_seen'], r['frames'], ' '.join(r['top_clusters'])))
 

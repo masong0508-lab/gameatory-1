@@ -43,8 +43,8 @@ walking and driving can still look choppy at these settings. For the route,
 save instructions and measured rendering speeds, see the
 [STAR COAST play guide](stuntfox/docs/star-coast-main-game.md).
 
-The optional PS1 stock-speed preview improves Fox Station and several city
-routes. [Measured FPS and build option](ps1/rebuild/merged/README.md#stock-speed-preview)
+The optional PS1 stock-speed preview still drops below 1 FPS on the short
+Freedom City drive. [Frame times, route results and build option](ps1/rebuild/merged/README.md#stock-speed-preview)
 
 ## GBA playability milestone
 

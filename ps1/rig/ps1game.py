@@ -1244,14 +1244,38 @@ class Game(Emu):
     def speed(self, frames=60):
         """Run `frames` emulator frames; returns guest frames, level clock ticks, presents, CD sectors, ROM cluster loads ...
         per 60 emulator frames, plus (with symbols) which 16 KiB ROM clusters were fetched from the disc most often:
-        'top_clusters' = ['<ROM offset>:<times sampled>', ...] and 'clusters_seen' = how many different ones."""
+        'top_clusters' = ['<ROM offset>:<times sampled>', ...] and 'clusters_seen' = how many different ones.
+        A window spent entirely in a merged native level also reports completed pictures per second and the
+        longest observed interval between picture changes. Holds at either edge are clipped to the window."""
+        if frames <= 0:
+            raise ValueError('speed measurement requires a positive number of frames')
         g0, c0, p0, s0 = self.gframes(), self.level_clock(), self.v('g_pres'), self.v('cd_sectors')
         m0 = {n: self.v(n) for n in ('rom_miss_count', 'cold_loads', 'st3_render', 'ip_enters') if n in self.sym}
         hist = {}
-        if self.has('rom_miss_count') and (self.has('rom_miss_last') or self.has('slot_owner', 'slot_next')):
-            last = self.v('rom_miss_count')
-            for _ in range(frames):
+        track_misses = self.has('rom_miss_count') and (self.has('rom_miss_last') or self.has('slot_owner', 'slot_next'))
+        native = self.has('nat_flips', 'nat_lvl') and bool(self.v('nat_lvl'))
+        if native:
+            first_picture = previous_picture = self.v('nat_flips')
+            last_change = longest_hold = 0
+            counters = {n: self.v(n) for n in ('rom_miss_count', 'b3_spu_hits', 'ip_stat_steps') if self.has(n)}
+            longest_counters = {}
+        if track_misses or native:
+            last = m0.get('rom_miss_count')
+            for refresh in range(1, frames + 1):
                 self.run(1, self._held)
+                if native:
+                    native = bool(self.v('nat_lvl'))
+                    picture = self.v('nat_flips')
+                    if picture != previous_picture or refresh == frames:
+                        current = {n: self.v(n) for n in counters}
+                        hold = refresh - last_change
+                        if hold > longest_hold:
+                            longest_hold = hold
+                            longest_counters = {n: (current[n] - counters[n]) & 0xffffffff for n in counters}
+                        counters = current
+                        last_change, previous_picture = refresh, picture
+                if not track_misses:
+                    continue
                 c = self.v('rom_miss_count')
                 if c != last:             # at most one cluster comes in per emulator frame with this core's CD timing
                     last = c
@@ -1262,6 +1286,11 @@ class Game(Emu):
             self.run(frames, self._held)
         sc = 60.0 / frames
         r = {'clock_per_60': (self.level_clock() - c0) * sc}
+        if native:
+            completed = (previous_picture - first_picture) & 0xffffffff
+            r['native_pictures_per_second'] = completed * self.fps / frames
+            r['longest_native_hold_ms'] = longest_hold * 1000 / self.fps
+            r['longest_native_hold_counters'] = longest_counters
         if g0 is not None:
             r['gframes_per_60'] = (self.gframes() - g0) * sc
         if p0 is not None:
