@@ -1158,12 +1158,77 @@ static const V3 hull_at[10] = {
     {0, 0, 400}, {-330, -30, -170}, {330, -30, -170}, {-325, 120, -250}, {325, 120, -250},
     {-325, -80, -200}, {325, -80, -200}, {0, 20, -210}, {0, 80, -10}, {0, -50, -40},
 };
-static void station_parts(Ship *s)
+/* A mast face is only 160 units across. A boosted hull corner can cross both faces
+   between ticks. Check its other two coordinates at the entry time, including an edge
+   only when the motion goes into the mast. All positions here retain their fine bits. */
+typedef struct { s32 start, end, low, high; } MastAxis;
+
+static int inside_face(const MastAxis *a, s32 n, s32 d)
+{
+    if (a->start > a->low && a->start < a->high && a->end > a->low && a->end < a->high)
+        return 1;
+    if ((a->start <= a->low && a->end <= a->low) || (a->start >= a->high && a->end >= a->high))
+        return 0;
+    s64 at = (s64)(a->start - a->low) * d + (s64)(a->end - a->start) * n;
+    s64 width = (s64)(a->high - a->low) * d;
+    return (at > 0 || (at == 0 && a->end > a->start)) &&
+           (at < width || (at == width && a->end < a->start));
+}
+
+static int mast_face(const MastAxis *face, const MastAxis *u, const MastAxis *v)
+{
+    int side;
+    s32 n, d;
+    if (face->start <= face->low && face->end > face->low) {
+        side = -1; n = face->low - face->start; d = face->end - face->start;
+    } else if (face->start >= face->high && face->end < face->high) {
+        side = 1; n = face->start - face->high; d = face->start - face->end;
+    } else {
+        return 0;
+    }
+    return inside_face(u, n, d) && inside_face(v, n, d) ? side : 0;
+}
+
+static int mast_sweep(Body *body, V3 a, V3 b, Hit *h)
+{
+    V3 center = v3(station_pos.x << FX, station_pos.y << FX, station_pos.z << FX);
+    a = vsub(a, center);
+    b = vsub(b, center);
+    const s32 radius = ST_MAST_R << FX;
+    MastAxis x = {a.x, b.x, -radius, radius}, z = {a.z, b.z, -radius, radius};
+    MastAxis y = {a.y, b.y, ST_TOWER_Y << FX, ST_MAST_Y << FX};
+    int side = mast_face(&x, &z, &y);
+    if (side) {
+        body->pos.x += side * radius - b.x;
+        h->n = v3(side * ONE, 0, 0);
+        return 1;
+    }
+    side = mast_face(&z, &x, &y);
+    if (side) {
+        body->pos.z += side * radius - b.z;
+        h->n = v3(0, 0, side * ONE);
+        return 1;
+    }
+    if (a.y >= y.high && mast_face(&y, &x, &z)) {
+        body->pos.y += y.high - b.y;
+        h->n = v3(0, ONE, 0);
+        return 1;
+    }
+    return 0;                             /* the mast's foot joins the solid tower */
+}
+
+static void station_parts(Ship *s, V3 start, const M3 *start_m)
 {
     Body *b = &s->b;
     V3 d = vsub(ship_at(s), station_pos);
     if (iabs(d.x) > ST_WING_X + 500 || iabs(d.y) > ST_MAST_Y + 500 || iabs(d.z) > HUB_HZ + 500)
         return;
+    V3 old = vsub(vshr(start, FX), station_pos);
+    /* The center can miss the mast while a wing tip hits it. Enclose both orientations. */
+    int reach = ST_MAST_R + 500;
+    int mast = !(imin(d.x, old.x) > reach || imax(d.x, old.x) < -reach ||
+                 imin(d.z, old.z) > reach || imax(d.z, old.z) < -reach ||
+                 imin(d.y, old.y) > ST_MAST_Y + 500 || imax(d.y, old.y) < ST_TOWER_Y - 500);
     for (int i = 0; i < 10; i++) {
         V3 r = mlocal(&b->m, hull_at[i]), p = vadd(b->pos, v3(r.x << FX, r.y << FX, r.z << FX));
         Hit h;
@@ -1178,8 +1243,16 @@ static void station_parts(Ship *s)
             b->pos.y += (HUB_HY - y) << FX, h.n = v3(0, ONE, 0);
         else if (x >= HUB_HX && x < ST_WING_X && z < ST_WING_Z && was < ST_WING_Y0 && y >= ST_WING_Y0)
             b->pos.y -= (y - ST_WING_Y0 + 1) << FX, h.n = v3(0, -ONE, 0);
-        else if (!sg_station_hit(p, &h))
-            continue;
+        else {
+            int swept = 0;
+            if (mast) {
+                V3 r0 = mlocal(start_m, hull_at[i]);
+                V3 p0 = vadd(start, v3(r0.x * (1 << FX), r0.y * (1 << FX), r0.z * (1 << FX)));
+                swept = mast_sweep(b, p0, p, &h);
+            }
+            if (!swept && !sg_station_hit(p, &h))
+                continue;
+        }
         s32 imp = body_contact(b, r, &h, 60, 120);
         if (imp > s->impact)
             s->impact = imp;
@@ -1679,8 +1752,10 @@ void sg_tick(Ship *s, u16 keys, u16 hit)
         u16 k = keys & ~(KEY_L | KEY_R);
         if (sg_invert)
             k = (k & ~(KEY_UP | KEY_DOWN)) | (keys & KEY_UP ? KEY_DOWN : 0) | (keys & KEY_DOWN ? KEY_UP : 0);
+        V3 start = s->b.pos;
+        M3 start_m = s->b.m;
         ship_update(s, k);
-        station_parts(s);
+        station_parts(s, start, &start_m);
         crash(s);
         if (sg_state != SG_FLY)
             break;

@@ -31,8 +31,7 @@ HUB 25.7 / 24, WORKSHOP 29.3 / 28, NAV 29.3 / 28, LOUNGE 28.7 / 28; the other ro
 2. Review rounds never run on the merged build: code, play, words, speed lenses; then a full picture tour and a
    flicker pass (walk across camera borders, fast page turns, talks starting and ending; one A-mash flicker was fixed).
 3. Phone check on Pizza Boy A, and the standing question whether to make Speed "Fast" the default.
-4. Outside leftovers: minimap box over the docked Arwing during the tractor beam and launch; mast passable at boost
-   speed; ring and spokes not solid; space medal sits 150 above the beacon.
+4. Outside leftovers: minimap box over the docked Arwing during the tractor beam and launch; ring and spokes not solid; space medal sits 150 above the beacon.
 5. Quill's line says seventy-two medals and hooks: count against the campaign's real medal count (unchecked).
 6. Offer: carry Fox's fox look over to the city model (only the station draws him as a fox).
 7. Star-FlyBack on PS1 (Milestone B) stays with GPT-6; the station C code must stay portable for it.
