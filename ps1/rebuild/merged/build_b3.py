@@ -87,7 +87,7 @@ def legacy_source(work):
     return destination
 
 
-def build(work, rom, seeds, amiga):
+def build(work, rom, seeds, amiga, scratchpad_registers=False):
     logs = work / "logs"
     logs.mkdir()
     current, legacy = work / "b3", work / "simulator"
@@ -164,6 +164,8 @@ def build(work, rom, seeds, amiga):
     run("native-placement", [PYTHON, current / "merged/place.py", native, hex(cold_host),
                              native / "ps1_native.ld", native / "sfnat_place.h"], SFNAT_EXT_PAGES="auto", SFNAT_SCALAR_SETS="512")
     flags = "-DMERGED_NATIVE -DB3_BOOT_CACHE -DB3_SPU_CACHE -DB3_SPU_CDDA_ONLY -DB3_KEY_EDGES -DB3_AUDIO_ORIGINALS"
+    if scratchpad_registers:
+        flags += " -DB3_SCRATCH_REGS"
     run("physical-iso", ["bash", "tools12/build_msb.sh", "starflyback_coast", flags], current,
         ROM=merged, SFNAT=native, KPLAN="0", B3_STOCK="1")
     tracks = []
@@ -193,6 +195,8 @@ def main():
     p.add_argument("--out", type=Path, help="new private build directory to create")
     p.add_argument("--seeds", type=Path, help="optional trusted owner's folder of original-guest simulation seeds")
     p.add_argument("--amiga", type=Path, help="optional owner's Amiga Payback folder containing maps/")
+    p.add_argument("--scratchpad-registers", action="store_true",
+                   help="build the stock-speed preview using PS1 CPU scratchpad for guest registers")
     a = p.parse_args()
     if not a.check and (a.rom is None or a.out is None):
         p.error("provide --rom and --out, or use --check")
@@ -217,7 +221,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="starflyback-", dir="/tmp") as tmp:
         work = Path(tmp) / "private"
         work.symlink_to(root, target_is_directory=True)
-        build(work, rom, seeds, amiga)
+        build(work, rom, seeds, amiga, a.scratchpad_registers)
     print(root / "disc/Star-FlyBack-Coast.cue")
 
 

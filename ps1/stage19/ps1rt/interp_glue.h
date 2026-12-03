@@ -12,10 +12,23 @@ u32 interp_target, ip_depth;
 #ifndef IP_MAXD
 #define IP_MAXD 16
 #endif
+#if defined(B3_SCRATCH_REGS) && (!defined(MERGED_NATIVE) || !defined(B3_IP_LOOP) || defined(IP_EXT))
+#error "scratchpad register files require the merged stock interpreter"
+#endif
 #ifdef IP_EXT
 extern u32 ip_slab[][32]; extern u32 ip_cs_stk[];     /* TEST-ONLY (sim): placed by the linker command line (--defsym) in free RAM */
 #else
+#ifdef B3_SCRATCH_REGS
+/* interp_enter writes the live registers on every entry. The assembler
+ * indexes these CPU-only frames at a 128-byte stride, including on return
+ * from a nested guest call. The regular C stacks stay in main RAM. */
+extern u32 ip_slab[IP_MAXD][32];
+_Static_assert(sizeof(IS) <= sizeof(ip_slab[0]) && sizeof(ip_slab) <= 1024,
+               "interpreter register files exceed the PS1 scratchpad");
+__asm__(".globl ip_slab\nip_slab = 0x1f800000");
+#else
 u32 ip_slab[IP_MAXD][32];
+#endif
 u32 ip_cs_stk[IP_MAXD*12];
 #endif
 u32 ip_cs_sp=(u32)ip_cs_stk;

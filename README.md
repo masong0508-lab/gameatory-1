@@ -43,6 +43,9 @@ walking and driving can still look choppy at these settings. For the route,
 save instructions and measured rendering speeds, see the
 [STAR COAST play guide](stuntfox/docs/star-coast-main-game.md).
 
+The optional PS1 stock-speed preview improves Fox Station and several city
+routes. [Measured FPS and build option](ps1/rebuild/merged/README.md#stock-speed-preview)
+
 ## GBA playability milestone
 
 A Payback (GBA, Europe) mod with a stadium stunt park, a rebuilt free-roam city,

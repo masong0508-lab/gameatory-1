@@ -192,7 +192,7 @@
     {
       "source": "stage19/ps1rt/interp_glue.h",
       "target": "ps1rt/interp_glue.h",
-      "sha256": "88f9c4b0918a83fc8e949e1ae90087ce11d011ee0f489dd37556247f33cb164a"
+      "sha256": "3e03ca81398cdd70f4d8643730576f97f082e5f071fe668f56b92f7880337076"
     },
     {
       "source": "stage7/integration/ps1rt/mkfont.py",
