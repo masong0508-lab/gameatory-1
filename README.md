@@ -9,6 +9,8 @@ their controls, save extensions and validation status differ.
 | `stuntfox/` | The larger GBA engine: custom rendering and physics, campaign, Fox Station, flight, space walks and radio; standalone or merged with Payback | [Stunt Fox README](stuntfox/README.md) |
 | `ps1/` | The staged PlayStation translation, runtime and renderer; later stages include patches over earlier work | [Current PS1 status and handoff](ps1/STATUS.md) |
 
+For the standalone GBA extras, the original PS1 port, and the December Fox Station packages, see the [release history and pull request audit](docs/release-history.md).
+
 The [pre-port validation notes](docs/pre-port-validation.md) record the repaired
 standalone build, full-world simulator, native-save compatibility and actual
 GBA emulator checks, with artifact hashes and remaining acceptance work.
