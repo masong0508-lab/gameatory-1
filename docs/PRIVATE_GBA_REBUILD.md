@@ -1,7 +1,7 @@
 # Private full-music GBA rebuild
 
 This source-only helper is a recovery path for the owner's verified full-music
-cartridge from 3774a1f. It does not contain any ROM, music, map, or generated
+cartridges from 3774a1f and 2d5c6d4. It does not contain any ROM, music, map, or generated
 game data. It avoids re-encoding music, but still performs the complete current
 source build. Use a private Linux workspace with LLVM 19 and the Python
 dependencies in stuntfox/requirements.txt. Keep all inputs and outputs outside
@@ -14,7 +14,13 @@ Inputs already preserved in the owner's Library:
   32 MiB donor cartridge, SHA-256
   66aff403de0d31a8a64294a8146a81b29bf76e480fe5cf7d5870620730e9c4be.
 
-From the current source checkout (not an older release):
+The December 3 Fox Station Complete ZIP or its extracted 32 MiB cartridge can
+also supply the 16 music streams. The cartridge SHA-256 is
+`a4473b6bb3ed80121322f7824f3f8bf31f4925ddbde6b04bb63d9b9c660e95b3`.
+Pass either file as `--donor` in the command below. Renaming the ZIP after a
+download is fine.
+
+From the current source checkout:
 ```sh
 export PATH="/usr/lib/llvm-19/bin:$PATH"
 python3 -m pip install -r stuntfox/requirements.txt

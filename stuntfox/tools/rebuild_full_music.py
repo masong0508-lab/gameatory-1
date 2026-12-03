@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Private full-music GBA rebuild from the owner ROM, maps, and verified 3774a1f.
+"""Private full-music GBA rebuild from the owner ROM, maps, and verified Fox Station cartridge.
 
 No audio encoding, network access, or private inputs in the repository.
 Only the three encoded audio regions are copied from the verified donor.
@@ -26,7 +26,12 @@ SIZE = 0x2000000
 ORIGINAL_SHA256 = 'c2705bbcc193dc872ac481ea9c98c8f96ebee0dbcbbe44322226f0eff60665f1'
 DONOR_SHA256 = '66aff403de0d31a8a64294a8146a81b29bf76e480fe5cf7d5870620730e9c4be'
 STUNTFOX = Path(__file__).resolve().parents[1]
-DONOR_ARCHIVE = (21024975, '7abd5fad4f1d61a8b349a06f1570982436277dd7345d7308f77ed3b33a919d1e')
+# Map each exact release ZIP to its verified 32 MiB cartridge.
+DONOR_PACKAGES = {
+    (21024975, '7abd5fad4f1d61a8b349a06f1570982436277dd7345d7308f77ed3b33a919d1e'): DONOR_SHA256,
+    (25127687, '6048604e75c5aaf2c455d7a820eaf442a42e9c832c3f00f6633f1a3d532ee1a1'):
+        'a4473b6bb3ed80121322f7824f3f8bf31f4925ddbde6b04bb63d9b9c660e95b3',
+}
 AMIGA_ARCHIVE = (17756847, 'c4acf116be4afa492d3c5be05e9ba0190c207bc617681a0bf023b782290f8a8c')
 AMIGA_FILES = tuple(A.MAPS.values()) + ('cubetextures/.CubeTextureList',)
 
@@ -53,6 +58,19 @@ def donor_from_archive(data, length=SIZE, expected=DONOR_SHA256):
     require(len(result) == length and hashlib.sha256(result).hexdigest() == expected,
             'Donor cartridge inside ZIP has the wrong SHA-256')
     return result
+
+
+def read_donor(path):
+    data = path.read_bytes()
+    size = len(data)
+    digest = hashlib.sha256(data).hexdigest()
+    if path.suffix.lower() == '.zip':
+        expected = DONOR_PACKAGES.get((size, digest))
+        require(expected is not None, 'Unknown donor ZIP: ' + str(path))
+        return donor_from_archive(data, SIZE, expected)
+    require(size == SIZE and digest in DONOR_PACKAGES.values(),
+            'Unknown donor cartridge: ' + str(path))
+    return data
 
 
 def extract_amiga_maps(data, destination):
@@ -172,15 +190,13 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--rom', type=Path, required=True)
     p.add_argument('--amiga', type=Path, required=True, help='owner map directory or verified Payback_Amiga_EN.zip')
-    p.add_argument('--donor', type=Path, required=True, help='verified 3774a1f GBA or complete GBA package ZIP')
+    p.add_argument('--donor', type=Path, required=True, help='verified 3774a1f or 2d5c6d4 cartridge or release ZIP')
     p.add_argument('--out', type=Path, required=True)
     a = p.parse_args()
     a.rom, a.amiga, a.donor, a.out = (x.resolve() for x in (a.rom,a.amiga,a.donor,a.out))
     require(not a.out.exists(), 'Output already exists; refusing to replace it')
     original = verified_file(a.rom, 0x800000, ORIGINAL_SHA256)
-    donor = (donor_from_archive(verified_file(a.donor, *DONOR_ARCHIVE))
-             if a.donor.suffix.lower() == '.zip'
-             else verified_file(a.donor, SIZE, DONOR_SHA256))
+    donor = read_donor(a.donor)
     amiga_zip = None
     if a.amiga.is_dir():
         require(all((a.amiga/name).is_file() for name in AMIGA_FILES),

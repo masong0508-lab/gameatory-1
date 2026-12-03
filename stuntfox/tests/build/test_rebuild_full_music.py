@@ -6,6 +6,7 @@ import struct
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]/'tools'))
@@ -104,6 +105,31 @@ class RebuildAudioTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             B.donor_from_archive(archive([('game.gba', payload), ('copy.gba', payload)]),
                                  len(payload), digest)
+
+    def test_known_donor_can_be_read_from_either_package_or_cartridge(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            packages = {}
+            donors = []
+            for i in range(2):
+                cart = root / f'game-{i}.gba'
+                cart.write_bytes(bytes([i]) * 12)
+                archive = root / f'game-{i}.zip'
+                with zipfile.ZipFile(archive, 'w') as z:
+                    z.write(cart, 'game.gba')
+                data = archive.read_bytes()
+                key = (len(data), hashlib.sha256(data).hexdigest())
+                packages[key] = hashlib.sha256(cart.read_bytes()).hexdigest()
+                donors.append((cart, archive, key))
+            with patch.object(B, 'SIZE', 12), patch.object(B, 'DONOR_PACKAGES', packages):
+                for cart, archive, key in donors:
+                    self.assertEqual(B.read_donor(archive), B.read_donor(cart))
+                packages[key] = packages[donors[0][2]]
+                with self.assertRaisesRegex(ValueError, 'wrong SHA-256'):
+                    B.read_donor(archive)
+                cart.write_bytes(b'x' * 12)
+                with self.assertRaisesRegex(ValueError, 'Unknown donor cartridge'):
+                    B.read_donor(cart)
 
     def test_amiga_zip_extracts_only_classifier_inputs(self):
         def archive(roots):
