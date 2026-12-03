@@ -5,6 +5,10 @@ For the current merged **Star-FlyBack** campaign, use the
 and the [merged disc build instructions](rebuild/merged/README.md).
 The stage history below also covers the earlier 8 MiB plain Payback port.
 
+The December 3 Fox Station disc includes the new station interior and
+the boosted Arwing mast collision fix. See the [Fox Station test results](../docs/STATION_ROADMAP.md#december-3-fox-station-build)
+and the [stock city frame rates](../stuntfox/docs/star-coast-main-game.md#december-3-waterfront-checks).
+
 The repository now has a reproducible, ROM-free assembly of the **stage16 runtime
 plus stage17 models/trees, stage18 model refinements and the stage19
 accurate-emulation fixes**. The combined native modules compile and link with

@@ -1,6 +1,6 @@
 # Fox Station: state and roadmap (2026-12-02)
 
-Delivered as Star-FlyBack v12.31 (PR #67). Emulator-tested only, not tried on a phone.
+The original v12.31 handoff starts below. For the December 3 build and its emulator results, see the [current release notes](#december-3-fox-station-build).
 
 ## What the station is now
 - Ten rooms (hub, ops, workshop, nav, lounge, trophies, comms, quarters, observation deck, hangar), crew of
@@ -83,3 +83,40 @@ All eleven world blobs and the mission payload match the earlier release;
 all 16 encoded music streams are byte-identical. Memguard headroom: 964 B.
 Do not claim PS1 parity or phone acceptance from these GBA checks. Next:
 stock hangar/exterior and PS1 rebuild, outside leftovers, Android validation.
+
+
+## December 3 Fox Station build
+
+The 32 MiB Fox Station Complete cartridge at `2d5c6d4` and its matching ELF
+were reproduced byte for byte from the European ROM, the Amiga maps, and
+the music streams in the supplied ZIP. On that cartridge the hub averaged
+29.7 game updates per 60 refreshes in the station walking test. The other
+eight walking rooms passed their existing targets.
+
+The updated hub culls a face only when the entire face stays outside a single
+clipping plane for every camera position in its bin. Ten matched camera
+positions retained identical pictures. An independent 360-refresh walk on
+the final full-music cartridge measured **30.20 displayed 3D pages per second**
+at the GBA's 59.7275 Hz refresh rate, up from 29.86 on the supplied cartridge.
+This measures complete page changes while moving. The station tour separately
+counts game updates and checks interactions in every room.
+
+A boosted Arwing now checks the path of each hull point against the mast.
+Tests cover four headings, diagonal hits and misses, flying above the mast,
+and entering the docking bay. The change uses the existing contact response
+and preserves the station's static RAM allocation.
+
+
+Both GBA music editions passed 260 station checks, nine boot and control
+checks, and a 6,226-refresh flicker scan. The full-music edition also
+passed 20 ending checks, 77 space-walk checks, and 78 EEPROM checks
+across 11 emulator processes.
+
+The PS1 disc uses the same 16 MiB original-music guest and all eleven
+rebuilt cities. At stock SwanStation settings the hub drew 2.29 pictures/s
+while walking and 6.48 while idle. Moving more station code to the PS1 CPU
+made Fox or parts of the crew disappear in completed frames. The release
+uses the original station routines. Fox, Rook, room labels, and the crew
+dialogue portrait matched the control across six image regions. Docking
+setup placed the ship near the station and controller input completed the
+approach. Android and physical consoles remain untested.

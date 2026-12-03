@@ -55,6 +55,36 @@ the quay and returning, both sides of an underpass, projectile hits and
 misses, and cold-loading a saved profile. Pizza Boy A, DuckStation on
 Android and physical hardware remain unverified.
 
+## December 3 waterfront checks
+
+On the full-music Fox Station build, both the pedestrian and saloon reached the quay
+from the retained island road and returned under controller input. In Freedom City, both passed beneath the low road and stopped when
+aimed into its support. Seven shots tested direct hits, near misses, cover
+from walls and the roof, and a bolt crossing the Arwing between updates.
+
+Measurements on the December 3 Fox Station releases counted complete 3D
+pictures with the emulator at 100% speed and the PS1 drive at normal speed.
+Each cell gives walking / driving FPS on the same starting street.
+
+| Build | Freedom City | Desert Deathmatch |
+| --- | --- | --- |
+| GBA full music, mGBA | 17.92 / 14.43 | 18.67 / 17.92 |
+| PS1, SwanStation | 2.44 / 1.05 | 3.24 / 2.54 |
+
+The PS1 mission clock measured 29.0–30.2 ticks/s on these routes. The
+low city picture rate is still visible, particularly when driving in
+Freedom City.
+
+At the Freedom City quay, the gray rectangle on the far bank is the city's
+outer wall. The original GBA map assigns it the same masonry tile across
+eight adjoining cells. The texture is visible up close. At the reported
+viewpoint the wall is about 8,358 units from the camera, beyond the
+5,000-unit wall texture cutoff. In a 240-refresh stock mGBA comparison,
+the released renderer presented 121 frames. Two attempts to keep the
+distant masonry visible presented 93 and 83. The current release still
+shows the flat wall at that distance. Broad daylight sky bands remain
+visible from the water.
+
 ## Reserved streaming chapter
 
 The campaign still reserves its twelfth chapter (`map=11`, `CH_RESERVED`)
