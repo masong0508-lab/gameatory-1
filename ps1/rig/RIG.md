@@ -143,6 +143,11 @@ python3 tools/ob_session.py sessions/in_level.py --core beetle --disc $DISC --sy
   libretro; Beetle interpreter, synchronous CD access, no BIOS skip, card through libretro). A missing or incomplete
   `RIG_SYSTEM` directory is an error, never a silent fall-back to the cores' built-in firmware; an explicit `--sys DIR`
   is used as given (an empty one runs the open-source BIOS the cores carry inside).
+- A state records the firmware its core ran (`firmware` in the `.json`: `sha1:` and 12 digits of the image, `built-in`
+  for the open-source BIOS the cores carry inside, `HLE` for PCSX-ReARMed's own). `load_state_file` refuses a state of
+  another firmware, and a state with openboot's trace page in its RAM under the built-in BIOS (older states record none).
+  Part of a firmware runs from the ROM, which no state carries: started without `ob_session.py`, a soak on Beetle loaded
+  a state made with openboot under the built-in BIOS and rebooted into that BIOS seven frames later.
 - The disc must be a raw image (MODE2/2352): the release `.cue`/`.bin`, or a data-track-only copy made from the ISO with
   `tools/iso2raw.py` (Beetle needs the 16 system-area sectors of a raw image of the project's own disc for that copy:
   `--sysarea-from`).

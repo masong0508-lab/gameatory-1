@@ -97,6 +97,18 @@ static u32 b3_spu_hash[B3_BACK_N] B3_L2_DATA;     /* check value of that copy */
 static u32 b3_l2_used[B3_BACK_N] B3_L2_DATA;      /* b3_l2_now when the page last came into RAM from the copy or left RAM */
 static u8 b3_pg_slot[B3_L2_NPG] B3_L2_DATA;       /* slot+1 that holds the copy of each page, 0 = none */
 static u32 b3_l2_now;
+/* Stock speed: comparing every slot for each new copy (b3_l2_oldest) took 2.7 to 4.1 % of a walking or driving picture.  The slots of
+ * each tier now sit on two lists in the order of b3_l2_used (oldest first): the copies of pages that sit in RAM and the only copies.
+ * The choice is the same: an empty slot (the lowest), else the first copy on the tier's in-RAM list, else the first only copy, never
+ * the copy of `wanted`.  rt.c tells the store when a page that has a copy comes into a RAM frame or leaves it (b3_l2_res from pool_set
+ * and pool_drop), so a copy is always on the list of its page's state. */
+#define B3_L2_NL 4u                                   /* fast tier in RAM, fast only, slow in RAM, slow only */
+_Static_assert(B3_BACK_N+B3_L2_NL<=255u, "list links are bytes");
+static u8 b3_l2_nx[B3_BACK_N+B3_L2_NL] B3_L2_DATA;    /* next slot on its list; B3_BACK_N+l is list l's own end */
+static u8 b3_l2_pv[B3_BACK_N+B3_L2_NL] B3_L2_DATA;    /* previous slot */
+static u8 b3_l2_ls[B3_BACK_N] B3_L2_DATA;             /* list+1 that each slot is on, 0 = none (empty slot) */
+static u32 b3_l2_nocc[2] B3_L2_DATA;                  /* slots in use in the fast and in the slow tier */
+static u32 b3_l2_ok B3_L2_DATA;                       /* the list ends are set up (at the first copy) */
 u32 b3_spu_hits,b3_spu_writes,b3_spu_errors,b3_spu_disabled,b3_vram_disabled;
 /* evictions that needed no write, only copies moved to the slow tier, only
  * copies given up, reads from the slow tier */
@@ -154,9 +166,37 @@ done:
   return ok;
 #endif
 }
+static inline u32 b3_l2_tier(u32 s){
+#if B3_FAST_N
+  return s-B3_FAST_LO<B3_FAST_N?0u:1u;
+#else
+  (void)s; return 1u;
+#endif
+}
+static void b3_l2_unlink(u32 s){
+  u32 p=b3_l2_pv[s], n=b3_l2_nx[s];
+  b3_l2_nx[p]=(u8)n; b3_l2_pv[n]=(u8)p; b3_l2_ls[s]=0;
+}
+/* Slot s (in use) onto the list of its page's state, at the place of its b3_l2_used: searched from the newest end, so a copy used
+ * just now costs one step. */
+static B3_L2_CODE void b3_l2_place(u32 s){
+  if(b3_l2_ls[s]) b3_l2_unlink(s);
+  u32 o=b3_spu_owner[s], l=2u*b3_l2_tier(s)+(B3_L2_RESIDENT(o-1u)?0u:1u);
+  u32 h=B3_BACK_N+l, p=b3_l2_pv[h], u=b3_l2_used[s];
+  while(p!=h && (int)(b3_l2_used[p]-u)>0) p=b3_l2_pv[p];
+  u32 n=b3_l2_nx[p];
+  b3_l2_nx[s]=(u8)n; b3_l2_pv[s]=(u8)p; b3_l2_nx[p]=(u8)s; b3_l2_pv[n]=(u8)s; b3_l2_ls[s]=(u8)(l+1u);
+}
+/* Page pg came into a RAM frame or left it (rt.c pool_set, pool_drop): its copy, if it has one, changes lists. */
+static inline void b3_l2_res(u32 pg){
+  u32 s=b3_pg_slot[pg];
+  if(s) b3_l2_place(s-1u);
+}
+/* Slot s counts as used at time u (rt.c read-ahead: a page that was never read is the first to go). */
+static void b3_l2_age(u32 s,u32 u){ b3_l2_used[s]=u; b3_l2_place(s); }
 static void b3_l2_free(u32 s){
   u32 o=b3_spu_owner[s];
-  if(o){ b3_pg_slot[o-1]=0; b3_spu_owner[s]=0; }
+  if(o){ b3_pg_slot[o-1]=0; b3_spu_owner[s]=0; if(b3_l2_ls[s]) b3_l2_unlink(s); b3_l2_nocc[b3_l2_tier(s)]--; }
 }
 /* The device of slot s is not used again: every copy on it is forgotten. */
 static B3_L2_CODE void b3_l2_drop(u32 s){
@@ -167,27 +207,26 @@ static B3_L2_CODE void b3_l2_drop(u32 s){
   { b3_spu_disabled=1; s=B3_SPU_N; }
   for(u32 j=lo;j<lo+s;j++) b3_l2_free(j);
 }
-/* The slot of one tier that a new copy goes into: an empty one, else the
- * oldest copy of a page that sits in RAM, else the oldest only copy.
- * Never the copy of `wanted`, which is read next. */
+/* The slot of one tier that a new copy goes into: an empty one, else the oldest copy of a page that sits in RAM, else the oldest only
+ * copy.  Never the copy of `wanted`, which is read next. */
 static B3_L2_CODE u32 b3_l2_oldest(u32 lo,u32 n,u32 wanted){
-  u32 best=B3_BACK_N, age=0, now=b3_l2_now;
-  for(u32 s=lo;s<lo+n;s++){
-    u32 o=b3_spu_owner[s];
-    if(!o) return s;
-    if(o==wanted+1) continue;
-    u32 a=now-b3_l2_used[s];
-    if(B3_L2_RESIDENT(o-1)) a|=0x80000000u;
-    if(best==B3_BACK_N || a>age){ best=s; age=a; }
+  u32 t=b3_l2_tier(lo);
+  if(b3_l2_nocc[t]<n){ for(u32 s=lo;s<lo+n;s++) if(!b3_spu_owner[s]) return s; }
+  if(!b3_l2_ok) return B3_BACK_N;
+  for(u32 l=2u*t;l<2u*t+2u;l++){
+    u32 h=B3_BACK_N+l;
+    for(u32 s=b3_l2_nx[h];s!=h;s=b3_l2_nx[s]) if(b3_spu_owner[s]!=wanted+1u) return s;
   }
-  return best;
+  return B3_BACK_N;
 }
 /* Page pg (data d) into slot s, whatever that held. */
 static B3_L2_CODE int b3_l2_put(u32 s,u32 pg,u8 *d){
   b3_l2_free(s);
   if(!b3_spu_copy(s,d,1)){ b3_l2_drop(s); return 0; }
+  if(!b3_l2_ok){ for(u32 l=0;l<B3_L2_NL;l++) b3_l2_nx[B3_BACK_N+l]=b3_l2_pv[B3_BACK_N+l]=(u8)(B3_BACK_N+l); b3_l2_ok=1; }
   b3_spu_hash[s]=b3_spu_page_hash(d); b3_spu_owner[s]=pg+1; b3_pg_slot[pg]=s+1;
-  b3_l2_used[s]=++b3_l2_now; b3_spu_writes++;
+  b3_l2_used[s]=++b3_l2_now; b3_spu_writes++; b3_l2_nocc[b3_l2_tier(s)]++;
+  b3_l2_place(s);
   return 1;
 }
 static int b3_l2_only(u32 s){
@@ -197,12 +236,12 @@ static int b3_l2_only(u32 s){
 /* The copy of page pg, if there is one, counts as used now: it is wanted soon (rt.c lv_block). */
 static void b3_l2_touch(u32 pg){
   u32 s=b3_pg_slot[pg];
-  if(s) b3_l2_used[s-1]=++b3_l2_now;
+  if(s) b3_l2_age(s-1u,++b3_l2_now);
 }
 /* Page pg leaves its RAM frame (data d); `wanted` comes into that frame next. */
 static void b3_spu_store(u32 pg,u8 *d,u32 wanted){
   if(pg==wanted) return;
-  if(b3_pg_slot[pg]){ b3_l2_used[b3_pg_slot[pg]-1]=++b3_l2_now; b3_l2_kept++; return; }
+  if(b3_pg_slot[pg]){ b3_l2_age(b3_pg_slot[pg]-1u,++b3_l2_now); b3_l2_kept++; return; }
   u32 s=B3_BACK_N;
 #if B3_FAST_N
   if(!b3_vram_disabled){
@@ -217,7 +256,7 @@ static void b3_spu_store(u32 pg,u8 *d,u32 wanted){
         } else {
           if(b3_l2_only(t)) b3_l2_lost++;
           b3_l2_free(s);
-          if(b3_l2_put(t,o-1,B3_L2_BOUNCE)){ b3_l2_used[t]=used; b3_l2_moved++; }
+          if(b3_l2_put(t,o-1,B3_L2_BOUNCE)){ b3_l2_age(t,used); b3_l2_moved++; }
         }
       }
     }
@@ -249,7 +288,7 @@ static int b3_spu_restore(u32 pg,u8 *d){
     }
   }
 #endif
-  b3_l2_used[s]=++b3_l2_now;
+  b3_l2_age(s,++b3_l2_now);
   return 1;
 }
 #endif

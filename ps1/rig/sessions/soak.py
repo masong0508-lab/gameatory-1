@@ -40,6 +40,7 @@ def main():
     bag = [b for b, w in acts for _ in range(w)]
     c0, f0 = g.level_clock(), g.nrun
     cnt0 = g.counters()
+    cpu0 = g.cpu_faults()
     target = c0 + int(a.game_seconds * 30)
     sc = Scan(g, step=60)
     last_clock, last_change, stall_max, stall_at = c0, g.nrun, 0, None
@@ -94,6 +95,18 @@ def main():
         g.note('activity counters over the soak: %s' % {k: cnt1[k] - cnt0[k] for k in INFO if k in cnt0})
     else:
         g.note('no symbols: runtime counters not read')
+    cpu1 = g.cpu_faults()
+    if cpu0 is not None and cpu0['total']:
+        g.note('CPU exceptions before the soak began (since power-on, from the state): %d at %s' % (
+            cpu0['total'], ', '.join('%08x x%d' % s for s in cpu0['sites'][:6])))
+    if cpu0 is not None and cpu1 is not None:
+        g.check(cpu1['total'] == cpu0['total'], 'no CPU exception (address or bus error, bad instruction) under openboot',
+                'exceptions %d -> %d at %s' % (cpu0['total'], cpu1['total'], ', '.join('%08x x%d' % s for s in cpu1['sites'][:6]) or '-'))
+    elif cpu0 is not None:
+        g.check(False, "openboot's trace page lasted the soak",
+                'it was in RAM at the start and is gone at the end: the machine was reset or the kernel area (RAM below 0x10000) was overwritten')
+    else:
+        g.note('openboot is not the firmware: CPU exceptions not counted')
     faults = g.tty_faults()
     g.check(not faults, 'no fault text on the TTY', faults[:3])
     conf = g.tty_when('CONFLICT')

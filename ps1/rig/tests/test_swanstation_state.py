@@ -82,10 +82,11 @@ class SwanStationStateTests(unittest.TestCase):
         self.assertTrue(any('a state of frame 0 has timing events behind' in m for m in g.logs))
 
 
-    def _loader(self, st, ok):
+    def _loader(self, st, ok, firmware=None, ram=b'\0' * 4):
         import tempfile, os
         calls = []
-        g = types.SimpleNamespace(core_name='swanstation', card_mode='none', meta={}, logs=[])
+        g = types.SimpleNamespace(core_name='swanstation', card_mode='none', meta={'firmware': firmware} if firmware else {}, logs=[])
+        g.read = lambda addr, n: ram[:n]
         g._leave_present = lambda: calls.append('leave')
         def load_state(s):
             calls.append('load')
@@ -104,6 +105,14 @@ class SwanStationStateTests(unittest.TestCase):
         g, p, calls = self._loader(state((0, -9, -9, -9)), ok=True)
         ps1game.Game.load_state_file(g, p)
         self.assertEqual(calls, ['leave', 'load', 'ring', 'run'])
+
+    def test_load_state_file_refuses_an_openboot_state_under_the_built_in_bios(self):
+        # c34j: the state of an openboot machine, loaded by a run without the openboot system directory, rebooted into the
+        # core's built-in BIOS 7 frames later; the loader now stops before the first frame runs
+        g, p, calls = self._loader(state((0, 1, 1, 1)), ok=True, firmware='built-in', ram=b'OBT1')
+        with self.assertRaisesRegex(RuntimeError, 'built-in BIOS.*ob_session'):
+            ps1game.Game.load_state_file(g, p)
+        self.assertEqual(calls, ['leave', 'load'])
 
     def test_load_state_file_explains_a_refusal(self):
         g, p, calls = self._loader(state((0, -9, -9, -9)), ok=False)

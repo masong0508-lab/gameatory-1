@@ -985,7 +985,10 @@ def tex_tables(rom, rom_bytes, cells, boxes, grid, merge=False, decks=None, tile
         for h, _, sides in sorted(cols[i], key=lambda r: -r[0]):
             t = sides[s] & 0x3ff
             if t == water:
-                return TEX_WATER
+                # (no wall takes water's tile: it holds the ripple's offsets into the screen's
+                # reflection, not colours, and only the floor routine reads it. On a bridge deck's
+                # edge over the river it came out as a strip of random colours)
+                continue
             if t and tile_ok(rom_bytes, t, 0x280):    # (dark see-through windows are fine on walls)
                 return t
         return None
@@ -1006,8 +1009,8 @@ def tex_tables(rom, rom_bytes, cells, boxes, grid, merge=False, decks=None, tile
             if fill is None:      # nothing on this side: borrow from another side of the box
                 for s2 in range(4):
                     fill = fill or next((side(i, s2) for i in cl if side(i, s2) is not None), None)
-            if fill is None and ctex[cl[0]] != 0xffff:
-                fill = ctex[cl[0]]  # still nothing: the box's own roof, as a plain wall
+            if fill is None and ctex[cl[0]] not in (0xffff, TEX_WATER):
+                fill = ctex[cl[0]]  # still nothing: the box's own roof, as a plain wall (not water's: see side)
             t = [v if v is not None else fill for v in t]
             t = [0xffff if v is None or k[1] == M_STUNT else v for v in t] + [0xffff] * (4 - len(t))
             ids += t[:4]
@@ -1277,7 +1280,7 @@ def build(rom_bytes, merge=False, level=0, rom=None, limits=True, loops=None, st
                     tile = ctex[i]
                 face_cache[key] = tile
             return face_cache[key]
-        bank_data = shorebank.pack(cells, ramps, N, bank_tile)
+        bank_data = shorebank.pack(cells, ramps, N, bank_tile, water_tile=TEX_WATER)
         # The ordinary dtex table names the uppermost visible floor. Where two
         # decks overlap, retain the first deck's tile for a camera between them.
         lower_tiles = dtex.copy() if decks2 else []

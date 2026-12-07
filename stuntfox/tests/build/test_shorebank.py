@@ -29,6 +29,47 @@ class ShoreFaces(unittest.TestCase):
                          [(5 << 2, 1, 0, 0, 633), (6 << 2, 1, -2400, -1600, 596)])
         self.assertEqual(seen, [(6*n+3, 2), (7*n+3, 2)])
 
+    # A step up to water standing higher (a weir) gets Payback's water tile from that water's column:
+    # no colours, the ripple's offsets into the screen's reflection. On a wall that was random blocks.
+    WATER = mkworld.TEX_WATER
+
+    def step_world(self):
+        n = 10
+        cells = [('ramp', -6144, -2048, 6, 3)] * (n*n)
+        cells[6*n+3] = ('ramp', -4096, 0, 6, 3)     # higher water beside the first pool: a step
+        return n, cells
+
+    def faces(self, data, nramps):
+        return list(struct.iter_unpack('<BBhhH', data[2 * (nramps + 1):]))
+
+    def test_a_step_up_to_higher_water_gets_its_pools_stone(self):
+        n, cells = self.step_world()
+        cells[3*n+5] = ('ground', 0, 0, 1, 1)
+        ramps = [(1, 4, 9, 5, (-2048, -2048, 1, 3))]
+        tile = lambda i, side, low, high: self.WATER if i == 6*n+3 else 633
+        data = shorebank.pack(cells, ramps, n, tile, water_tile=self.WATER)
+        self.assertEqual(self.faces(data, 1), [(5 << 2, 1, 0, 0, 633), (2 << 2 | 2, 1, 0, 0, 633)])
+
+    def test_a_pool_of_steps_only_takes_the_maps_stone(self):
+        n, cells = self.step_world()
+        cells[2*n+8] = cells[4*n+8] = ('ground', 0, 0, 1, 1)
+        ramps = [(1, 4, 9, 5, (-2048, -2048, 1, 3)), (1, 7, 9, 8, (-2048, -2048, 1, 3))]
+        tile = lambda i, side, low, high: self.WATER if i == 6*n+3 else 215
+        data = shorebank.pack(cells, ramps, n, tile, water_tile=self.WATER)
+        self.assertEqual([f[4] for f in self.faces(data, 2)], [215, 215, 215])
+
+    def test_no_stone_anywhere_leaves_the_step_flat(self):
+        n, cells = self.step_world()
+        data = shorebank.pack(cells, [(1, 4, 9, 5, (-2048, -2048, 1, 3))], n,
+                              lambda i, side, low, high: self.WATER, water_tile=self.WATER)
+        self.assertEqual(self.faces(data, 1), [(5 << 2, 1, 0, 0, 0xffff)])
+
+    def test_without_a_water_tile_the_faces_are_as_given(self):
+        n, cells = self.step_world()
+        data = shorebank.pack(cells, [(1, 4, 9, 5, (-2048, -2048, 1, 3))], n,
+                              lambda i, side, low, high: self.WATER)
+        self.assertEqual(self.faces(data, 1), [(5 << 2, 1, 0, 0, self.WATER)])
+
     def test_no_vertical_wall_around_open_sea(self):
         cells = [('ramp', -6144, -2048, 6, 3)] * 4
         data = shorebank.pack(cells, [(0, 0, 2, 2, (-2048, -2048, 1, 3))], 2, None)

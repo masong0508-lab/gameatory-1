@@ -32,6 +32,7 @@ previous mainline and its tested campaign into this branch.
 | `wip/ps1-rc7` | PS1 original port: intro, vehicle and quit fixes, timer wrap fix (draft PR #3) |
 | `wip/ps1-speed-clock`, `wip/ps1-speed-dispatch`, `wip/ps1-speed-boot`, later `wip/ps1-speed` | PS1 speed work, wave 1 (see `ps1/STATUS.md`) |
 | `wip/ps1-stock` | Star-FlyBack on PS1 at stock emulator speed, by Claude (2026-12-07); see `ps1/STATUS.md`, "B3 at stock speed" |
+| `wip/ps1-stock2` | Round 2 of that: flight, space and Fox Station on PS1 (native code sets, the station's missing entry points), by Claude (2026-12-07) |
 | `wip/*-unsaved` | Automatic snapshots of edits not yet committed, refreshed every few minutes; may not build |
 
 ## Claude has the PS1 stock-speed work (2026-12-07)
@@ -39,9 +40,9 @@ previous mainline and its tested campaign into this branch.
 On 2026-12-07 the user asked Claude to make Star-FlyBack run at stock emulator
 settings (100 % CPU clock, normal CD read and seek), PlayStation first. Claude
 therefore owns Milestone B on PS1, the merged Star-FlyBack disc, from that date.
-It works on `wip/ps1-stock` and merges into `main` through pull requests once CI
-is green. While it does, please leave these files to Claude and open an issue or
-a pull request into `wip/ps1-stock` instead: `ps1/stage19/ps1rt/`,
+It works on `wip/ps1-stock` (round 2: `wip/ps1-stock2`) and merges into `main`
+through pull requests once CI is green. While it does, please leave these files to Claude and open an issue or
+a pull request into the current `wip/ps1-stock*` branch instead: `ps1/stage19/ps1rt/`,
 `ps1/stage19/tools12/`, `ps1/stage19/t2m.py`, `ps1/merged/`,
 `ps1/rebuild/merged/` and the tests in `ps1/tests/` that cover them. Results and
 what is still open are in `ps1/STATUS.md`, "B3 at stock speed". The Fox Station

@@ -55,6 +55,18 @@ name in the GBA ELF's symbol table, including gcc's and clang's split statics. T
 - Payback's pointers into Stunt Fox's data stay valid.
 - The lockstep check with mGBA can compare variables by address.
 
+A pinned variable is never more aligned than its GBA address, and neither is any access to it. The per-file optimiser
+has run before `pin.py`, and it raises the alignment of a definition it may place itself: `s16 sf_knock[2]` became
+`align 4`, with its loads and stores marked the same. `pin.py` lowers the definition to the address
+(`0x0203d636`, so 2) and clamps every load, store and `ptr align` call argument that may point into it, directly, through
+a constant expression or through `getelementptr`, `phi`, `select`, casts and pointer arithmetic in the same function
+(`clamp_accesses`; the pin report counts both). Before that, codegen merged the two halfword stores of
+`sf_knock[0] = sf_knock[1] = 0` into one `sw` at a halfword address. That is an address error on the console and on
+Beetle: a standard kernel stops there for good, openboot (the rig's boot ROM) skips the store, so `sf_knock` kept its old
+value, and fast emulators store the word and go on, so SwanStation never showed it. `natbuild.py` runs the same clamp on the whole-module optimiser's output
+from the pinned sections (`pinned_align`; it logs the count, expected 0), and `sessions/soak.py` fails when openboot
+counts a CPU exception during the soak (`tests/test_pin_align.py`).
+
 `.data` keeps its GBA layout and its initial image, which `merge.c start()` copies as on the GBA at every level start. The image
 holds every file's variables, also those of the files interpreted from the ROM (`settings.c`, `spacegame.c`, `spacewalk.c`,
 `campaign.c` and others): `natbuild.py` takes the GBA build's `.data` bytes (`gba_data.bin`, build directory only), and `place.py`
@@ -244,13 +256,58 @@ pixel/projection checks. They passed independently of the live-city path.
 
 ## B3 phase 4: flight/station code overlay subsystem
 
-See [the shared scene slot and executable probe](../qa/B3_SCENE_OVERLAY.md).
-The SOV1 loader and private ELF packer are implemented; the same MIPS code
-address is reused by separately linked scene modules and verified before
-execution. The B2 ELF yields a 136 KiB candidate slot and a lower permanent
-cold-code boundary, but this is not the final GPU-linked layout. The native
-modules still need partitioning and the actual scene dispatcher, CD payload
-and GPU lifetime integration. Original builds keep their current behavior.
+See [the shared scene slot and executable probe](../qa/B3_SCENE_OVERLAY.md)
+for the earlier SOV1 design (separately linked scene modules in a 136 KiB
+slot). What the stock build uses instead is smaller and lives inside the
+one native link:
+
+- `SFNAT_OV=1` (natbuild.py `OVERLAYS`) puts chosen Stunt Fox functions in
+  numbered sets. Each set's functions get sections `.ov<k>.text.<name>`;
+  place.py lays every set at the same address (`SF_NAT_LO`, the bottom of
+  R1) in a slot as big as the biggest set, rounded to whole sectors.
+- build.sh moves the sets out of the EXE into `OVL.BIN` on the disc: a
+  directory sector (`OVL1`, the count, then first sector, sector count,
+  bytes and word sum per set) and the set images.
+- `sfglue.h` `sf_ov_check` runs at every picture while no native code is
+  on the stack. It picks the set the game needs now and reads it into the
+  slot when it is not the one there. Set 1 (air): merge.c's `mode` is FLY
+  (flying, space, the hangar). Set 3 (station): mode FLY and station.c's
+  `stw.room` is not the hangar. Set 2 (ground): every other mode.
+- Code outside a set calls a set's function through a stub
+  (`<name>__ov`, sfnat_gen.c). The stub jumps to it while its set is
+  loaded and makes a guest call otherwise, so the function runs
+  interpreted from the ROM. The entry table marks a set function with
+  its set (low 2 bits), so interpreted callers reach it the same way.
+  A missing or wrong set (bad sum twice) only makes that set interpreted.
+- `'*'` in `OVERLAYS` takes a whole file into a set, bar the functions
+  `STOCK_FUNCTIONS` keeps resident (station.c `st_view` runs at every
+  picture in every mode). Read-only data stays resident: a pointer into
+  a set must never outlive it.
+- Sets 1 and 2 come from a play profile of the merged game (private):
+  what ran only in the air, only on the ground. Ragdoll knock-downs and
+  the shore search are in set 2 although no profile saw them; that keeps
+  R1 inside its 16 KiB step, so the city keeps all its translated code.
+
+Weak references: s2core.c and the game files ask "is that package
+there?" with weak declarations (`st_enter`, `st_tick`, `st_city_fox`).
+When nothing native defines one, natbuild gives it a guest stub if the
+GBA build defines it, as for a strong reference. Before that the
+reference stayed 0 on the PS1: the hangar menu had no STATION line and
+the station never ticked.
+
+Calling convention: LLVM gives a function that only direct calls in its
+module reach the fast convention, and on MIPS that passes argument words
+5 to 12 in `$8..$15` where O32 puts them on the stack. Guest stubs
+(`sf_gstub`), entries the guest calls (`sf_native_call`) and the `__ov`
+stubs (which use `$8` and `$9`) all assume O32, so natbuild's `cross_cc`
+gives the C convention to every declaration, every function that is not
+internal and every set function called from outside its set, with their
+calls; codegen then runs no IR passes (`-disable-llvm-optzns`) so nothing
+puts fastcc back. Before that, ten guest functions with five or more
+argument words (mission rings, flight hit tests, bolts, spawns) and the
+space lock-on scan got garbage past the fourth word: a ring armed for a
+mission read and wrote address 0 at every frame (`BADRD 00000000` on the
+console, `tests/test_native_cc.py`).
 
 ## B3 phase 5: compact native lookup tables
 

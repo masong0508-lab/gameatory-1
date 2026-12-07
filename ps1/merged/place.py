@@ -44,7 +44,17 @@ def main():
     if cache_sizes['r3'] or scalar_sets:
         caps['R3'] -= cache_sizes['r3'] + scalar_sets * 16 + 16
     where, used = pack_text(secs, caps)
-    r1 = upper_bound([s for s in secs if s[0] in set(where['R1'])]) + upper_bound(ro)
+    # SFNAT_OV (natbuild.py OVERLAYS): the sets of native code that take turns in one slot at the bottom of R1, as big as the bigger set
+    # and whole sectors long (sfglue.h sf_ov_check reads a set from the disc straight into it)
+    ovs = {}
+    for s in secs:
+        m = re.match(r'\.ov(\d+)\.text\.', s[0])
+        if m:
+            ovs.setdefault(int(m.group(1)), []).append(s)
+    slot = (max(upper_bound(v) for v in ovs.values()) + 2047) & ~2047 if ovs else 0
+    if ovs and sorted(ovs) != list(range(1, len(ovs) + 1)):
+        raise ValueError('the sets must be numbered 1..n: %s' % sorted(ovs))
+    r1 = upper_bound([s for s in secs if s[0] in set(where['R1'])]) + upper_bound(ro) + slot
     if cache_sizes['r1'] or scalar_sets:
         r1 += cache_sizes['r1'] + scalar_sets * 4 + 16
     g = open(natdir + '/sfnat_gen.c').read()            # the entry table (8 bytes an entry), the guest stubs (12 bytes each) and sf_gstub
@@ -52,7 +62,7 @@ def main():
     # sentinel, generated stubs and a conservative code/alignment margin.
     nent = int(re.search(r'sfnat_nent = (\d+)', g).group(1))
     niw = int(re.search(r'sfnat_niw = (\d+)', g).group(1))
-    r1 += 8 * (nent + niw + 1) + 12 * g.count('  j sf_gstub') + 256 + 0x200
+    r1 += 8 * (nent + niw + 1) + 12 * g.count('  j sf_gstub') + 24 * g.count('__ov:') + 256 + 0x200
     # Stock speed: runtime code that has no room in the runtime's own region (rt.c RTSPILL) lies behind the native code.
     rt_spill = int(os.environ.get('RT_SPILL', '0x1800'), 0)
     if rt_spill < 0 or rt_spill & 15:
@@ -151,7 +161,7 @@ SECTIONS{ . = 0x80010000;
  . = 0x80030000; .blob : { *(.blob) }
  . = ALIGN(16); .bootimg : { *(.bootimg) }
  ASSERT(. <= SF_NAT_LO, "translated blob or boot image overlaps native Stunt Fox")
- . = SF_NAT_LO; .sfn1 : { *sfnat_gen.o(.text* .rodata* .data* .sdata*) *sfnat.o(.rodata* .lit*) . = ALIGN(16); *sfnat.o(.data .sdata .bss .sbss) %(unpinned)s . = ALIGN(16); __sfn1_text = .; %(R1)s *(.sfncache.r1) }
+ . = SF_NAT_LO;%(overlay)s .sfn1 :%(sfn1_at)s { *sfnat_gen.o(.text* .rodata* .data* .sdata*) *sfnat.o(.rodata* .lit*) . = ALIGN(16); *sfnat.o(.data .sdata .bss .sbss) %(unpinned)s . = ALIGN(16); __sfn1_text = .; %(R1)s *(.sfncache.r1) }
  . = ALIGN(16); __rtspill_start = .; .rtspill : { *(.rt.spill*) } __rtspill_end = .;
  ASSERT(__rtspill_end - __rtspill_start <= %(rt_spill)s, "runtime code behind native Stunt Fox outgrew RT_SPILL (merged/place.py)")
  . = ALIGN(16); sfn___data_lma = .;
@@ -186,6 +196,13 @@ SECTIONS{ . = 0x80010000;
        'scr': hex(host(0x02017fc4)), 'scr_end': hex(host(0x02017fc4 + 0x1440)), 'scr2': hex(host(0x020075a8)),
        'scr2_end': hex(host(0x020075a8 + 0x3e4)), 'poola': hex(host(0x02004374)), 'poola_end': hex(host(0x02004374 + 0x28bc)),
        'pinned': pinned, 'gl': gl, 'unpinned': unpinned, 'data_size': hex(D1 - D0), 'data_end': hex(host(D1)), 'bss_end': hex(host(B1)),
+       # (the sets: one VMA, the slot; their load addresses lie outside RAM: build.sh writes them to OVL.BIN, not into the EXE.  .sfn1
+       # takes its load address back, and every section after it with it)
+       'overlay': ('\n OVERLAY SF_NAT_LO : AT(0x9f000000) { %s }\n %s\n . = SF_NAT_LO + 0x%x;' % (
+           ' '.join('.ov%d { *sfnat.o(.ov%d.*) }' % (k, k) for k in sorted(ovs)),
+           ' '.join('ASSERT(SIZEOF(.ov%d) <= 0x%x, "native set %d outgrew its slot (merged/place.py)")' % (k, slot, k) for k in sorted(ovs)),
+           slot)) if ovs else '',
+       'sfn1_at': ' AT(ADDR(.sfn1))' if ovs else '',
        'hot': ' '.join('sfn___hot%s_start = 0x801f30b0; sfn___hot%s_end = 0x801f30b0; sfn___hot%s_lma = 0x801f30b0;' % (k, k, k)
                        for k in ('', '2', '3', '4', '5', '6', '6b', '7', '8', '9', '10', '11'))}
     if ext_n:
@@ -200,11 +217,24 @@ SECTIONS{ . = 0x80010000;
     with open(out_h, 'a') as header:
         header.write('#define SF_NAT_EXT_N %du\n#define SF_NAT_EXT_LO 0x%08xu\n' % (ext_n, ext_lo))
         header.write('#define SF_NAT_SCALAR_SETS %du\n' % scalar_sets)
+        if ovs:
+            rows = [r.split() for r in open(natdir + '/sfnat_overlays.txt')]
+            mv = rows[0]
+            assert mv[0] == 'mode' and int(mv[1], 16) >> 24 == 2, 'sfnat_overlays.txt: no mode line'
+            header.write('#define SF_OV_LO 0x%08xu\n#define SF_OV_SIZE 0x%xu\n#define SF_OV_N %du\n#define SF_OV_MODE_HOST 0x%08xu\n#define SF_OV_MODE_AIR %du\n'
+                         % (nat_lo, slot, len(ovs), host(int(mv[1], 16)), int(mv[2])))
+            for r in rows[1:]:                  # (natbuild.py OV_ROOM: in mode FLY, a set of its own while this byte is not 0)
+                if r[0] == 'room':
+                    assert int(r[1], 16) >> 24 == 2 and int(r[2]) in ovs, 'sfnat_overlays.txt: bad room line'
+                    header.write('#define SF_OV_ROOM_HOST 0x%08xu\n#define SF_OV_ROOM_SET %du\n' % (host(int(r[1], 16)), int(r[2])))
         for region in ('r1', 'r3', 'rt'):
             header.write('#define SF_NAT_CACHE_%s %du\n' % (region.upper(), cache_sizes[region]))
     print('place: .data image: %d bytes of interpreted files\' initial values in %d runs (GBA build), the rest from the native variables' % (nfill, ngap))
     print('place: R3 %d B (%d functions), R2 %d B (%d), R1 %d B from 0x%08x (cold groups from %d interpreted), stack 0x%08x..0x%08x'
           % (used['R3'], len(where['R3']), used['R2'], len(where['R2']), r1, nat_lo, k, stack_lo, top))
+    if ovs:
+        print('place: sets %s take turns in a slot of %d B at 0x%08x' % (', '.join('%d: %d B (%d functions)' % (k, upper_bound(v), len(v))
+                                                                            for k, v in sorted(ovs.items())), slot, nat_lo))
     with open(natdir + '/b3_placement_census.json', 'w') as report:
         json.dump(dict(projected_only=True, region_capacity=caps, text_used=used,
                        R1_upper_bound_bytes=r1, R1_start=nat_lo,

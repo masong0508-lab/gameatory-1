@@ -85,7 +85,8 @@ def gba_ram_objects(elf, log, path):
 # Keep just the measured functions and the private data/helpers they reference.
 # Stock speed: the second block is what a play profile of the merged game (libmgba, standing, walking, driving and random play in a city)
 # shows these files running on every game tick; the interpreter spent about 1,500 instructions a tick on them, a third of the CPU at 30 ticks
-# a second.  The large flight, space and station bodies of the same files (sg_tick, pl_draw, st_tick, ...) stay interpreted.
+# a second.  The large flight, space and station bodies of the same files (sg_tick, pl_draw, st_tick, ...) are not resident: with
+# SFNAT_OV=1 they are native in the sets below (OVERLAY_STOCK, OVERLAYS), without it interpreted.
 STOCK_FUNCTIONS = {
     'spacegame': ('sg_fx_tick', 'booms_tick', 'draw_marks', 'draw_shots', 'draw_booms',
                   'sg_save', 'sg_sane', 'sg_draw', 'banner_draw', 'sg_banner', 'sg_job_active',
@@ -102,6 +103,151 @@ STOCK_FUNCTIONS = {
     'station': ('st_view',),
     'msn_draw': ('ms_draw3d',),
 }
+
+# Stock speed, B3 phase 4 (SFNAT_OV=1): three sets of native Stunt Fox code take turns in one RAM slot (place.py: an OVERLAY at SF_NAT_LO),
+# so the flight, space and station code runs natively without pushing the city's translated Payback code out of RAM.  Set 3 (station) is
+# loaded while merge.c's mode is FLY and station.c's stw.room is not the hangar (Fox Station's rooms), set 1 (air) otherwise in mode FLY
+# (flying, space, the hangar), set 2 (ground) in the other modes: sfglue.h sf_ov_check reads the set from the disc (OVL.BIN) at a picture
+# boundary when no native code is running.  A call of a function whose set is not loaded runs it interpreted from the ROM, as every
+# function left interpreted runs (its guest stub; sf_native_of): correct in every mode, only slower.
+# Sets 1 and 2 come from a play profile of the merged game (private): what ran only while flying, and only on the ground.  Interpreted, the
+# flight bodies called each other through guest stubs and flying ran at 1.3 pictures a second at stock; the station's rooms, 18 pictures
+# a second walking, 27 with set 3 (emulated, stock).
+OVERLAY_STOCK = {           # (with SFNAT_OV=1: native too, the flight bodies the interpreter otherwise runs)
+    'spacegame': ('sg_tick', 'sg_hud', 'lock_scan', 'sg_select', 'sg_ship_visible'),
+    'sgx': ('body_of', 'sgx_pickups', 'sgx_tick'),
+    'planet': ('pl_draw', 'horizon_quad', 'horizon_v', 'ring'),
+}
+OVERLAYS = {
+    1: {'spacegame': ('sg_tick', 'sg_hud', 'lock_scan', 'sg_select'),
+        'sgx': ('sgx_tick', 'sgx_pickups'),
+        'planet': ('pl_draw', 'horizon_quad', 'horizon_v', 'ring'),
+        'ship': ('ship_update', 'look'),
+        'props': ('hit_cell', 'prop_hit2', 'prop_hit'),
+        'physics': ('space_hit',),
+        'merge': ('city_near', 'city_hit', 'ent_box', 'street_at', 'vehicle_fire', 'ent_hurt', 'city_tag')},
+    2: {'car': ('car_update',),
+        'merge': ('car_bump', 'draw_wet', 'draw_swimmer', 'swim_move', 'call_ship', 'swim_tick', 'camera_eyes', 'swim_in', 'entity_put',
+                  'car_kick', 'board', 'car_scale', 'car_take', 'sf_kick_far', 'swim_hold', 'dress',
+                  'rag_knock', 'shore_find'),      # (these and car_knock: not in the play profile, but people knocked down on foot and by
+        'ragdoll': ('pull', 'rag_throw', 'keep', 'settle', 'floor_at', 'blocked', 'limb', 'rag_pelvis', 'rag_tick', 'rag_draw',
+                    'car_knock'),                   #  the car, a body in the water: with the ground's ragdolls; room in R1 for set 3)
+        'props': ('prop_live',),
+        'mission': ('armed_tick',)},
+    # Set 3 (station): Fox Station's rooms, loaded while merge.c's mode is FLY and station.c's stw.room is not the hangar.  '*': every
+    # function of the file, bar the ones STOCK_FUNCTIONS keeps resident (st_view: every picture, in every mode).
+    3: {'station': '*', 'stationdraw': '*', 'stationart': '*'},
+}
+OV_MODE = ('merge.c', 'mode', 2)        # the variable and value that choose set 1 (merge.c: enum { FOOT, DRIVE, FLY })
+OV_ROOM = ('stw', 'StState', 'room', 3, 'station.h')    # ... and, in mode FLY, the byte that is not 0 inside the station's rooms: set 3
+
+
+def ov_mark(path, fns, k, log, resident=()):
+    """SFNAT_OV: the functions of set k defined in one file's IR get a section of their own name (.ov<k>.text.<name>; place.py puts
+    the set's sections in the slot) and noinline (inlined into a caller outside the set, the code would leave the set).  fns '*': every
+    function the file defines, bar the resident ones (and the ones clang must inline anyway)."""
+    txt = open(path).read()
+    if fns == '*':
+        fns = [m.group(2) for m in re.finditer(r'^define ([^@\n]*)@([\w.$]+)\(([^\n]*)$', txt, re.M)
+               if m.group(2) not in resident and 'alwaysinline' not in m.group(3) and ' section ' not in m.group(3)]
+    for f in fns:
+        pat = re.compile(r'^(define [^@\n]*@%s\([^\n]*?\))([^\n]*?)( \{)$' % re.escape(f), re.M)
+        m = pat.search(txt)
+        if not m:
+            raise SystemExit('natbuild: set %d function %s has no definition in %s' % (k, f, os.path.basename(path)))
+        if ' section ' in m.group(2) or 'alwaysinline' in m.group(2):
+            raise SystemExit('natbuild: set %d function %s already has a section or alwaysinline' % (k, f))
+        txt = txt[:m.start()] + m.group(1) + m.group(2) + ' noinline section ".ov%d.text.%s"' % (k, f) + m.group(3) + txt[m.end():]
+    open(path, 'w').write(txt)
+    log.write('set %d in %s: %s\n' % (k, os.path.basename(path), ' '.join(fns)))
+
+
+def ov_rewrite(asm, guest_ok, log):
+    """SFNAT_OV: a reference to a function of set k from code or data outside set k goes to its stub <name>__ov (sfnat_gen.c), which
+    jumps to the function while set k is loaded and makes a guest call otherwise.  Returns the text and {function: k}."""
+    owner, sec, cur = {}, '', None
+    for line in asm.split('\n'):
+        s = line.strip()
+        m = re.match(r'^\.section\s+([^,\s]+)', s)
+        if m:
+            sec = m.group(1)
+        m = re.match(r'^\.ent\s+([\w.$]+)$', s)
+        if m:
+            k = re.match(r'^\.ov(\d+)\.text\.', sec)
+            if k:
+                owner[m.group(1)] = int(k.group(1))
+    if not owner:
+        raise SystemExit('natbuild: SFNAT_OV=1 but no function of a set reached the assembly')
+    word = re.compile(r'(?<![\w.$])(%s)(?![\w.$])' % '|'.join(re.escape(n) for n in sorted(owner, key=len, reverse=True)))
+    out, sec, n, outside = [], '', 0, set()
+    for line in asm.split('\n'):
+        s = line.strip()
+        m = re.match(r'^\.section\s+([^,\s]+)', s)
+        if m:
+            sec = m.group(1)
+        elif s in ('.text', '.data', '.bss', '.rodata'):
+            sec = s
+        k = re.match(r'^\.ov(\d+)\.', sec)
+        here = int(k.group(1)) if k else 0
+        if s.startswith(('.globl', '.type', '.size', '.ent', '.end', '.section', '.local', '.weak', '.hidden', '#', '.file')) or \
+                re.match(r'^[\w.$]+:', s):
+            out.append(line)
+            continue
+        def sub(m):
+            nonlocal n
+            f = m.group(1)
+            if owner[f] == here:
+                return f
+            n += 1
+            outside.add(f)
+            return f + '__ov'
+        out.append(word.sub(sub, line))
+    bad = sorted(f for f in outside if f not in guest_ok)
+    if bad:
+        raise SystemExit('natbuild: reached from outside their set but without one guest address for a stub: ' + ' '.join(bad))
+    log.write('sets: %d references from outside a set go through stubs (%s)\n' % (n, ' '.join(sorted(outside))))
+    return '\n'.join(out), owner
+
+
+def pinned_align(txt):
+    """No load or store above the alignment of a pinned variable's GBA address (pin.py) in the whole-module optimiser's output either:
+    pin.py clamps what the per-file optimiser raised, this catches anything after it (none expected: a variable with a section and an
+    alignment is not realigned).  A word access at a halfword address is an address error on the console.  The bound is the address
+    itself, not the declared alignment: render.c clears its u16 bucket[] through a u32 pointer, word stores the word-aligned address
+    takes.  Returns (text, accesses)."""
+    from pin import clamp_accesses
+    bound = {}
+    for m in re.finditer(r'^@([\w.$]+) = [^\n]*section "\.(?:data|bss)\.sfv\.([0-9a-f]{8})"', txt, re.M):
+        a = int(m.group(2), 16)
+        bound[m.group(1)] = a & -a if a else 4096
+    return clamp_accesses(txt, bound)
+
+
+def cross_cc(txt):
+    """LLVM gives a function that only direct calls in its own module reach the fast calling convention (clang -Os per file, opt), and
+    on MIPS fastcc passes argument words 5 to 12 in $8..$15 where O32 passes them on the stack (and the caller keeps no 16-byte home area).
+    Three kinds of function cross a boundary that assumes O32: a declaration (guest code: its calls go to a guest stub, sf_gstub), a
+    definition that is not internal (an entry the guest calls, sf_native_call, or a runtime hook), and a function of a set called from
+    outside that set (its __ov stub uses $8 and $9, and while the set is out the call is a guest call).  They and their calls get the C
+    convention here; the rest keep fastcc.  (mission.c's crossed() had its fifth word, a pointer, come in as 0 from native armed_tick:
+    a null read and write every frame a ring was armed.)  txt: the optimised module as text.  Returns the text and the names changed."""
+    fns = {}
+    for m in re.finditer(r'^define ([^@\n]*)@([\w.$]+)\(.*$', txt, re.M):
+        end = txt.find('\n}\n', m.end())
+        sec = re.search(r' section "\.ov(\d+)\.', m.group(0))
+        fns[m.group(2)] = (m.end(), end if end >= 0 else len(txt), bool(re.match(r'(internal|private) ', m.group(1))),
+                           int(sec.group(1)) if sec else 0)
+    need = set(re.findall(r'^declare [^@\n]*@([\w.$]+)\(', txt, re.M)) | {n for n, f in fns.items() if not f[2]}
+    ref = re.compile(r'@([\w.$]+)')
+    for n, (s, e, _, k) in fns.items():
+        for r in set(ref.findall(txt, s, e)):
+            g = fns.get(r)
+            if g and g[3] and g[3] != k:
+                need.add(r)
+    fast = need & set(re.findall(r'^(?:define|declare) [^@\n]*\bfastcc\b[^@\n]*@([\w.$]+)\(', txt, re.M))
+    if fast:
+        txt = re.sub(r'\bfastcc ([^@\n]*@([\w.$]+)\()', lambda m: m.group(1) if m.group(2) in fast else m.group(0), txt)
+    return txt, fast
 
 
 def extract_stock_functions(ir_path, requested, guest, counts, log):
@@ -169,11 +315,29 @@ def main():
     inc = ['-nostdinc', '-isystem', os.path.join(HERE, 'libc'), '-isystem', os.path.join(subprocess.check_output(['clang','-print-resource-dir'],text=True).strip(),'include'),
            '-DMERGE', '-DPS1', '-I' + os.path.join(b, 'src'), '-I' + os.path.join(b, 'build', 'gen')]
     profile, only, keep_native, hot = choose_profile()
+    ov = os.environ.get('SFNAT_OV', '0')
+    if ov not in ('0', '1'):
+        raise SystemExit('SFNAT_OV must be 0 or 1')
+    if ov == '1' and not (os.environ.get('SFNAT_STOCK_FX', '0') == '1' and only):
+        raise SystemExit('SFNAT_OV needs the stock profile (SFNAT_STOCK_FX=1 and a file list)')
     partial = {}
     if os.environ.get('SFNAT_STOCK_FX', '0') == '1' and only:
         # An explicit whole-file request keeps the entire module.
-        partial = {n: funcs for n, funcs in STOCK_FUNCTIONS.items() if n not in only}
+        stock = {n: tuple(f) for n, f in STOCK_FUNCTIONS.items()}
+        if ov == '1':
+            for n, f in OVERLAY_STOCK.items():
+                stock[n] = stock.get(n, ()) + tuple(x for x in f if x not in stock.get(n, ()))
+        partial = {n: funcs for n, funcs in stock.items() if n not in only}
         only = only | partial.keys()
+    if ov == '1':
+        whole = {n for files in OVERLAYS.values() for n, f in files.items() if f == '*'}
+        only = only | whole                     # (a whole file in a set: all of it native, its resident functions as STOCK_FUNCTIONS names)
+        for n in whole:
+            partial.pop(n, None)
+        for k, files in OVERLAYS.items():
+            for n in files:
+                if n not in only:
+                    raise SystemExit('natbuild: set %d names %s.c, which is not native in this profile' % (k, n))
     gtecam = os.environ.get('SFNAT_GTECAM', '0')
     if gtecam not in ('0', '1'):
         raise SystemExit('SFNAT_GTECAM must be 0 or 1')
@@ -287,6 +451,10 @@ def main():
         pn = os.path.join(ir, n + '.pin.ll')
         run([sys.executable, os.path.join(HERE, 'pin.py'), rw, pn, os.path.basename(s), os.path.join(out, 'gba_ram.txt'),
              os.path.join(out, 'pin_report.txt')], log)
+        if ov == '1':
+            for k, files in OVERLAYS.items():
+                if n in files:
+                    ov_mark(pn, files[n], k, log, STOCK_FUNCTIONS.get(n, ()))
         lls.append(pn)
     mem = os.path.join(ir, 'sfmem.ll')
     run(['clang'] + CF + [opt] + os.environ.get('SFMEM_FLAGS', '').split() + ['-S', '-emit-llvm', os.path.join(HERE, 'sfmem.c'), '-o', mem], log)
@@ -339,6 +507,8 @@ def main():
     # ... and the stock functions asked for by name: a static one whose callers all stay interpreted (medals_init under sg_init) has no
     # caller in this module and the optimiser would drop it; the interpreter finds it through the entry table like any other
     want |= {f for fs in STOCK_FUNCTIONS.values() for f in fs}
+    if ov == '1':
+        want |= {f for fs in OVERLAY_STOCK.values() for f in fs}
     txt = run(['llvm-dis', linked, '-o', '-'], log)
     have = set(re.findall(r'^define [^@]*@([\w.$]+)\(', txt, re.M))
     keep = sorted(want & have)
@@ -354,6 +524,19 @@ def main():
     linked = os.path.join(out, 'sf.keep.ll')
     optd = os.path.join(out, 'sf.opt.bc')
     run(['opt', opt.replace('-O', '-O') if opt != '-Oz' else '-Oz', linked, '-o', optd], log)
+    # the C convention wherever a call crosses to or from guest code or between sets (cross_cc); codegen below runs no IR passes
+    # (-disable-llvm-optzns: opt has run them; a second -Os round changed under 0.1 % of the instructions), so this stays as written
+    cc_txt, cc_names = cross_cc(run(['llvm-dis', optd, '-o', '-'], log))
+    log.write('C convention for %d fastcc functions that cross to or from guest code or between sets: %s\n' % (
+        len(cc_names), ' '.join(sorted(cc_names))))
+    cc_txt, n_al = pinned_align(cc_txt)
+    log.write('pinned variables: %d accesses above the alignment of their GBA address after the whole-module optimiser (clamped; '
+              'pin.py clamps what the per-file optimiser raised)\n' % n_al)
+    if cc_names or n_al:
+        cc_ll = os.path.join(out, 'sf.cc.ll')
+        open(cc_ll, 'w').write(cc_txt)
+        optd = os.path.join(out, 'sf.cc.bc')
+        run(['llvm-as', cc_ll, '-o', optd], log)
     obj = os.path.join(out, 'sfnat.o')
     slots = os.environ.get('SFNAT_DELAY_SLOTS', '1')
     if slots not in ('0', '1'):
@@ -365,9 +548,11 @@ def main():
         import delayslot
         asm = os.path.join(out, 'sfnat.s')
         run(['clang'] + CF + [opt, '-ffunction-sections', '-fdata-sections', '-mllvm', '-disable-mips-df-forward-search=true',
-                              '-mllvm', '-disable-mips-df-succbb-search=true', '-S', optd, '-o', asm], log)
+                              '-mllvm', '-disable-mips-df-succbb-search=true', '-Xclang', '-disable-llvm-optzns', '-S', optd, '-o', asm], log)
         with open(asm) as f:
             fixed, st = delayslot.fix(f.read())
+        if ov == '1':
+            fixed, owner = ov_rewrite(fixed, {n for n, (a, t) in gs.items() if gc[n] == 1 and t in 'tT' and a >> 24 == 8}, log)
         with open(asm, 'w') as f:
             f.write(fixed)
         run(['clang'] + CF + ['-c', asm, '-o', obj], log)
@@ -378,20 +563,26 @@ def main():
         print('natbuild: delay slots %d of %d filled, %d loads taken out of slots, %d nops dropped, %d instructions' % (
             st2['filled'], st2['slots'], st['loads_moved'], st['nops_dropped'], st2['instructions']))
     else:
-        run(['clang'] + CF + [opt, '-ffunction-sections', '-fdata-sections', '-mllvm', '-disable-mips-delay-filler', '-c', optd, '-o', obj], log)
+        if ov == '1':
+            raise SystemExit('SFNAT_OV needs the assembly pass (SFNAT_DELAY_SLOTS=1)')
+        run(['clang'] + CF + [opt, '-ffunction-sections', '-fdata-sections', '-mllvm', '-disable-mips-delay-filler', '-Xclang', '-disable-llvm-optzns', '-c', optd, '-o', obj], log)
+    if ov != '1':
+        owner = {}
     # symbols: what the native object defines and needs
     nm = run(['llvm-nm', obj], log)
-    defined, undef = {}, set()
+    defined, undef, wundef = {}, set(), set()
     for line in nm.splitlines():
         p = line.split()
         if len(p) == 2 and p[0] == 'U':
             undef.add(p[1])
+        elif len(p) == 2 and p[0] in ('w', 'v'):
+            wundef.add(p[1])
         elif len(p) == 3:
             defined[p[2]] = p[1]
     # every symbol of the module gets the prefix sfn_ (Stunt Fox's names meet the runtime's: sv_load, __bss_start, ...), bar the runtime's own
     ren = os.path.join(out, 'sfnat_rename.txt')
     with open(ren, 'w') as f:
-        for n in sorted(set(defined) | undef):
+        for n in sorted(set(defined) | undef | wundef):
             if n not in RUNTIME:
                 f.write('%s sfn_%s\n' % (n, n))
     run(['llvm-objcopy', '--redefine-syms=' + ren, obj], log)
@@ -402,7 +593,7 @@ def main():
                 f.write('%s 0x%08x\n' % (n, a))
     stubs, absol, bad = [], [], []
     for u in sorted(undef):
-        if u in RUNTIME or LINKER.match(u):
+        if u in RUNTIME or LINKER.match(u) or (u.endswith('__ov') and u[:-4] in owner):
             continue
         if u in declared_fns and u in gsyms and gsyms[u][1] in 'Tt' and u not in PORTED:
             stubs.append((u, gsyms[u][0]))          # a Stunt Fox function left interpreted (SFNAT_ONLY): a guest call
@@ -416,6 +607,15 @@ def main():
             bad.append(u)
     if bad:
         raise SystemExit('natbuild: undefined and not provided: ' + ' '.join(bad))
+    # A weak reference asks "is that package there?" (spacegame.c's st_enter and st_tick, merge.c's st_city_fox).  Nothing native defined
+    # it, so at link time it would be 0 and the package would be missing on the PS1 (the hangar menu without its STATION line, the station
+    # never ticking): a function the GBA build defines (once) is there on the GBA, and here its guest stub stands in, as for a strong
+    # reference.  One the GBA build lacks stays 0, as there.
+    wstub = [(u, gsyms[u][0]) for u in sorted(wundef) if u not in RUNTIME and not LINKER.match(u) and u in gsyms and gcount[u] == 1
+             and gsyms[u][1] in 'Tt' and u not in PORTED]
+    stubs += wstub
+    log.write('weak references given guest stubs: %s\n' % ' '.join(n for n, _ in wstub))
+    log.write('weak references left 0 (not in the GBA build either): %s\n' % ' '.join(sorted(wundef - {n for n, _ in wstub})))
     # s2core.c gives every package's entry a weak stub (stage2.h); on the GBA the package's strong definition wins at link time.  A package
     # left interpreted (station.c's st_view, ...) is strong in the GBA build only: its guest stub (strong) overrides the native weak one
     weak_over = sorted(n for n, t in defined.items() if t in 'Ww' and n in gsyms and gsyms[n][1] in 'Tt' and n not in PORTED
@@ -431,6 +631,7 @@ def main():
     ents.sort()
     iw.sort()
     glob = [n for _, n in ents + iw if defined[n] == 't']           # static in Stunt Fox, but the guest reaches it: the entry table needs it global
+    glob += [n for n in owner if defined.get(n) == 't']             # (and the stubs of the sets name the functions of the sets)
     if glob:
         run(['llvm-objcopy'] + ['--globalize-symbol=sfn_' + n for n in sorted(set(glob))] + [obj], log)
     with open(os.path.join(out, 'sfnat_gen.c'), 'w') as f:
@@ -447,14 +648,23 @@ def main():
         f.write('"  move $4,$8\\n  jal sf_guest_call\\n  addiu $5,$29,16\\n  lw $31,84($29)\\n  nop\\n  jr $31\\n  addiu $29,$29,88\\n"\n')
         for n, a in stubs:
             f.write('".globl sfn_%s\\nsfn_%s:\\n  lui $8,0x%04x\\n  j sf_gstub\\n  ori $8,$8,0x%04x\\n"\n' % (n, n, a >> 16, a & 0xffff))
+        # SFNAT_OV: the stub of a function of set k: the function itself while set k is loaded (sf_ov_cur), else a guest call, as above
+        for n in sorted(owner):
+            if n not in gs or gc[n] != 1:
+                continue                    # (reached only from inside its set: ov_rewrite checked that)
+            a = gs[n][0]
+            f.write('".globl sfn_%s__ov\\nsfn_%s__ov:\\n  lui $8,%%hi(sf_ov_cur)\\n  lw $8,%%lo(sf_ov_cur)($8)\\n  addiu $9,$0,%d\\n'
+                    '  bne $8,$9,1f\\n  lui $8,0x%04x\\n  j sfn_%s\\n  nop\\n1:\\n  j sf_gstub\\n  ori $8,$8,0x%04x\\n"\n'
+                    % (n, n, owner[n], a >> 16, n, a & 0xffff))
         f.write('".set pop\\n");\n')
         names = sorted({n for _, n in ents + iw})
         for n in names:
             f.write('extern char sfn_%s[];\n' % n)
         f.write('const u32 sfnat_nent = %d;\nconst u32 sfnat_ent[][2] = {\n' % len(ents))
-        for a, n in ents:
-            f.write('  {0x%08xu, (u32)sfn_%s},\n' % (a, n))
+        for a, n in ents:              # (a function of set k: its address + k, sfglue.h sf_native_of)
+            f.write('  {0x%08xu, (u32)sfn_%s%s},\n' % (a, n, ' + %du' % owner[n] if n in owner else ''))
         f.write('};\n')
+        f.write('u32 sf_ov_cur;\n')
         f.write('const u32 sfnat_niw = %d;\nconst u32 sfnat_iw[][2] = {\n' % len(iw))
         for a, n in iw:
             f.write('  {0x%08xu, (u32)sfn_%s},\n' % (a, n))
@@ -462,6 +672,26 @@ def main():
     with open(os.path.join(out, 'sfnat_syms.ld'), 'w') as f:
         for n, a in absol:
             f.write('sfn_%s = 0x%08x;\n' % (n, a))
+    # SFNAT_OV: the sets for place.py (and the variable that chooses between them, as the GBA build has it)
+    with open(os.path.join(out, 'sfnat_overlays.txt'), 'w') as f:
+        if owner:
+            at = [r.split() for r in open(os.path.join(out, 'gba_ram.txt')) if r.split()[:2] == list(OV_MODE[:2])]
+            if len(at) != 1 or int(at[0][3]) not in (1, 2, 4):
+                raise SystemExit('natbuild: %s %s is not one variable of the GBA build' % OV_MODE[:2])   # (sfglue.h reads its low byte)
+            f.write('mode 0x%s %d\n' % (at[0][2], OV_MODE[2]))
+            var, typ, field, k3, hdr = OV_ROOM
+            if k3 in owner.values():            # (the field's place in the struct, from the header as both builds compile it)
+                probe = os.path.join(out, 'ov_room.c')
+                open(probe, 'w').write('#include "stage2.h"\n#include "%s"\nconst unsigned ov_room[2] = { __builtin_offsetof(%s, %s), '
+                                       'sizeof(((%s *)0)->%s) };\n' % (hdr, typ, field, typ, field))
+                ll = run(['clang'] + CF + ['-O0'] + inc + ['-S', '-emit-llvm', probe, '-o', '-'], log)
+                m = re.search(r'^@ov_room = [^\n]*\[2 x i32\] \[i32 (\d+), i32 (\d+)\]', ll, re.M)
+                at = [r.split() for r in open(os.path.join(out, 'gba_ram.txt')) if r.split()[:2] == ['-', var]]
+                if not m or m.group(2) != '1' or len(at) != 1 or int(m.group(1)) >= int(at[0][3]):
+                    raise SystemExit('natbuild: %s.%s is not one byte of the variable %s of the GBA build' % (typ, field, var))
+                f.write('room 0x%08x %d\n' % (int(at[0][2], 16) + int(m.group(1)), k3))
+            for n in sorted(owner):
+                f.write('%d %s\n' % (owner[n], n))
     # input sections and their sizes (placement)
     hdr = run(['llvm-readelf', '-S', '-W', obj], log)
     secs = []

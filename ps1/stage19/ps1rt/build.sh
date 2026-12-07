@@ -66,6 +66,10 @@ PZ=0; case " $CFL " in *" -DPZBLOCK "*) PZ=1 ;; esac
 if [ "$PZ" = 1 ] && [ ! -f ../${PZLIST:-t/pause_pages.txt} ]; then echo "Missing input: ../${PZLIST:-t/pause_pages.txt}" >&2; missing=1; fi
 if [ -n "${LVLIST:-}" ] && [ ! -f "$LVLIST" ]; then echo "Missing input: $LVLIST" >&2; missing=1; fi
 if [ -n "${LDLIST:-}" ] && [ ! -f "$LDLIST" ]; then echo "Missing input: $LDLIST" >&2; missing=1; fi
+# Stock speed, B3 phase 4: native Stunt Fox with sets of code that take turns in one slot (ps1/merged/place.py wrote SF_OV_LO): the sets
+# leave the EXE and go to the disc as OVL.BIN, which the runtime reads into the slot when the game's mode changes (merged/sfglue.h)
+OVL=0
+if [ -n "${SFNAT:-}" ] && grep -q '^#define SF_OV_LO ' "$SFNAT/sfnat_place.h" 2>/dev/null; then OVL=1; fi
 [ "$missing" = 0 ] || fail 'assemble the source tree and generate its private translation/map inputs first; see ps1/STATUS.md'
 # B3's GPU producer is currently a compile/probe target, not a connected
 # disc profile. In particular SFNAT substitutes sf3stub.c and uses the
@@ -204,13 +208,14 @@ PY
     # LOAD.BIN (LDLIST: the pages the level loader reads before the level runs, in the order of its first reads); rt.c lv_block.
     # Their sectors are the last fields of LBAS, LOAD.BIN's after LEVEL.BIN's; 0 in the first pass and without a list, and the runtime
     # then reads no block.
-    run "lvsyms-$PASS" python3 - "$WORK/syms.c" "${LBAS:-}" "${LVLIST:-}" "${LDLIST:-}" <<'PY'
+    run "lvsyms-$PASS" python3 - "$WORK/syms.c" "${LBAS:-}" "${LVLIST:-}" "${LDLIST:-}" "$OVL" <<'PY'
 import sys
 lb = sys.argv[2].split(',') if sys.argv[2] else []
+ov = int(lb.pop()) if lb and sys.argv[5] == '1' else 0
 ld = int(lb.pop()) if lb and sys.argv[4] else 0
 lv = int(lb.pop()) if lb and sys.argv[3] else 0
 with open(sys.argv[1], 'a') as f:
-    f.write('const unsigned CD_LV_LBA=%d, CD_LD_LBA=%d;\n' % (lv, ld))
+    f.write('const unsigned CD_LV_LBA=%d, CD_LD_LBA=%d, CD_OV_LBA=%d;\n' % (lv, ld, ov))
 PY
     if [ -z "$NO_INTERP" ]; then
         case " $CFL " in *" -DB3_IP_CACHE "*) ip_cache=-DB3_IP_CACHE ;; *) ip_cache= ;; esac
@@ -267,7 +272,38 @@ PY
     if [ -z "$NO_INTERP" ]; then run "intro-site-$PASS" python3 ../tools/check_intro_site.py ${MERGED:+--merged} "$WORK/payback.elf"; fi
     # the dispatch boot patch words (rt.c dsp_new, PLAN.md Stage 2) decode to the blob stubs they assume; without dispatch code nothing is checked
     run "disp-patch-check-$PASS" python3 ../tools/disp_patch_check.py "$WORK/payback.elf"
-    run "binary-$PASS" "$PS1_OBJCOPY" -O binary "$WORK/payback.elf" "$WORK/payback.bin"
+    if [ "$OVL" = 1 ]; then
+        # the sets (sections .ov1, .ov2, ...: one address, load addresses outside RAM) go to OVL.BIN, the rest to the EXE as before
+        run "sets-$PASS" python3 - "$WORK/payback.elf" "$WORK" "$PS1_OBJCOPY" <<'PY'
+import os, re, struct, subprocess, sys
+elf, work, objcopy = sys.argv[1:4]
+hdr = subprocess.run([objcopy.replace('objcopy', 'readelf'), '-S', '-W', elf], capture_output=True, text=True, check=True).stdout
+sets = sorted(int(m) for m in re.findall(r'\]\s+\.ov(\d+)\s+PROGBITS', hdr))
+if not sets or sets != list(range(1, len(sets) + 1)):
+    raise SystemExit('sets: .ov1 .. .ovN expected in the ELF, found %s' % sets)
+subprocess.run([objcopy, '-O', 'binary'] + [a for k in sets for a in ('-R', '.ov%d' % k)] + [elf, os.path.join(work, 'payback.bin')], check=True)
+imgs = []
+for k in sets:
+    p = os.path.join(work, 'ov%d.bin' % k)
+    subprocess.run([objcopy, '-O', 'binary', '--only-section=.ov%d' % k, elf, p], check=True)
+    d = open(p, 'rb').read()
+    d += b'\0' * (-len(d) % 4)
+    if not d:
+        raise SystemExit('sets: .ov%d is empty' % k)
+    imgs.append(d)
+dirs, first = [], 1
+for d in imgs:
+    n = (len(d) + 2047) // 2048
+    dirs.append((first, n, len(d), sum(struct.unpack('<%dI' % (len(d) // 4), d)) & 0xffffffff))
+    first += n
+head = struct.pack('<4sI', b'OVL1', len(imgs)) + b''.join(struct.pack('<4I', *r) for r in dirs)
+out = head.ljust(2048, b'\0') + b''.join(d.ljust((len(d) + 2047) // 2048 * 2048, b'\0') for d in imgs)
+open(os.path.join(work, 'OVL.BIN'), 'wb').write(out)
+print('OVL.BIN: ' + ', '.join('set %d %d B (%d sectors)' % (k, r[2], r[1]) for k, r in zip(sets, dirs)))
+PY
+    else
+        run "binary-$PASS" "$PS1_OBJCOPY" -O binary "$WORK/payback.elf" "$WORK/payback.bin"
+    fi
     # B2: the .data image merge.c start() copies at every level start holds every Stunt Fox file's GBA initial values (native and interpreted)
     if [ -n "${SFNAT:-}" ]; then run "sfdata-check-$PASS" python3 ../merged/datacheck.py "$WORK/payback.elf" "$WORK/payback.bin" "$SFNAT" "../out/$PRD/payback_P.map"; fi
     if [ "$EXEPACK" = 1 ]; then
@@ -296,6 +332,7 @@ mkiso() {
     cp "$WORK/$NAME.exe" "$ISO_DIR/PSX.EXE"
     cp "$ROM" "$ISO_DIR/ROM.BIN"
     if [ -f "../out/$PRD/cold_P.bin" ]; then cp "../out/$PRD/cold_P.bin" "$ISO_DIR/COLD.BIN"; fi
+    if [ "$OVL" = 1 ]; then cp "$WORK/OVL.BIN" "$ISO_DIR/OVL.BIN"; fi
     cp ../out/SF3M.BIN "$ISO_DIR/SF3M.BIN"
     if [ -n "$SNAPFILE" ]; then cp "../out/$SNAPFILE" "$ISO_DIR/SNAPST.BIN"; fi
     if [ "$SNAP" = 1 ]; then cp ../out/SNAP.BIN "$ISO_DIR/SNAP.BIN"; fi
@@ -331,7 +368,7 @@ PY
 
 lbas() {
     run "isoinfo-$PASS" "$PS1_ISOINFO" -l -i "$WORK/$NAME.iso" || return $?
-    python3 - "$WORK/logs/isoinfo-$PASS.log" "../out/$PRD/cold_P.bin" "$SNAP" "$SNAPFILE" "$PZ" "${LVLIST:-}" "${LDLIST:-}" <<'PY'
+    python3 - "$WORK/logs/isoinfo-$PASS.log" "../out/$PRD/cold_P.bin" "$SNAP" "$SNAPFILE" "$PZ" "${LVLIST:-}" "${LDLIST:-}" "$OVL" <<'PY'
 import re, sys
 from pathlib import Path
 entries = {}
@@ -347,6 +384,7 @@ if sys.argv[4]: required.append('SNAPST.BIN')
 if sys.argv[5] == '1': required.append('PAUSE.BIN')
 if sys.argv[6]: required.append('LEVEL.BIN')
 if sys.argv[7]: required.append('LOAD.BIN')
+if sys.argv[8] == '1': required.append('OVL.BIN')
 for name in required:
     if name not in entries:
         raise SystemExit('missing ISO directory entry: ' + name)
@@ -356,7 +394,8 @@ print(','.join(map(str, (entries['ROM.BIN'], entries.get('COLD.BIN', 0), pages,
                        entries.get('SNAP.BIN', 0), entries.get('SNAPST.BIN', 0))
                + ((entries['PAUSE.BIN'],) if sys.argv[5] == '1' else ())
                + ((entries['LEVEL.BIN'],) if sys.argv[6] else ())
-               + ((entries['LOAD.BIN'],) if sys.argv[7] else ()))))
+               + ((entries['LOAD.BIN'],) if sys.argv[7] else ())
+               + ((entries['OVL.BIN'],) if sys.argv[8] == '1' else ()))))
 PY
 }
 

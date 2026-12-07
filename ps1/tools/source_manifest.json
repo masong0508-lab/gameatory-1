@@ -147,7 +147,7 @@
     {
       "source": "stage19/ps1rt/build.sh",
       "target": "ps1rt/build.sh",
-      "sha256": "1eb871eb52f986b5cb29dc5bfde6242160dfdb7a867b2871d891d7edc3cc5be8"
+      "sha256": "d9da90e344cdd98748db2f5136c65ed19448fcf66b754fda4abb2b837dc956d5"
     },
     {
       "source": "stage19/ps1rt/clk.h",
@@ -222,7 +222,7 @@
     {
       "source": "stage19/ps1rt/rt.c",
       "target": "ps1rt/rt.c",
-      "sha256": "d11d893d9243fd279f76760a2c1d4ce4d899e3850adad041da2349728b622b37"
+      "sha256": "dad8cf6b4569686c9040e96a45a9f5fb418ec9eeecad5029feb50f4df21b4f00"
     },
     {
       "source": "stage19/rd/doll.c",
@@ -817,7 +817,7 @@
     {
       "source": "merged/README.md",
       "target": "merged/README.md",
-      "sha256": "8ddd2801dfefee3c70a26ccedfbde884e5b6efc5b15e51b4064dca00395c3893"
+      "sha256": "70cfac6cc55afe4a76eaf22bb634e05f87e9bb41f87f2cbc035019ab5a11ecc8"
     },
     {
       "source": "merged/irmem.py",
@@ -827,12 +827,12 @@
     {
       "source": "merged/natbuild.py",
       "target": "merged/natbuild.py",
-      "sha256": "5452709bab13caf7fffd35668edca1b58016d86d857583760b90930515885a70"
+      "sha256": "68910154d154fe1d46d6226cef63e82479b17d7a85f8b1bdf454755454156457"
     },
     {
       "source": "merged/pin.py",
       "target": "merged/pin.py",
-      "sha256": "8f78d4ee0e0e5236c7e390d84359e0f95d88bac41f32e85eecab5d1765831f86"
+      "sha256": "8777191589f898770904dbd0d3279451b17e7a2a633445cd1fc80ab15aab5418"
     },
     {
       "source": "merged/datacheck.py",
@@ -842,7 +842,7 @@
     {
       "source": "merged/place.py",
       "target": "merged/place.py",
-      "sha256": "b7b3d7b1230676e03ea57e6a04b0f535984f5cf0167e642f892d4d0ef883696d"
+      "sha256": "6e05e8e293b2e588b65ff8aae78b875629d5a3406eb227d2405c9ba47500f284"
     },
     {
       "source": "merged/sf3stub.c",
@@ -852,7 +852,7 @@
     {
       "source": "merged/sfglue.h",
       "target": "merged/sfglue.h",
-      "sha256": "d4be650d918c4aec72db64a0fe0c6c22c951ff87597e44b84df58433540e7434"
+      "sha256": "8b14000833e3f8c3dca4fbab34abda2629639e13d34d3acf15efd4d477700ceb"
     },
     {
       "source": "merged/sfmem.c",
@@ -952,7 +952,7 @@
     {
       "source": "stage19/ps1rt/b3_spu_cache.h",
       "target": "ps1rt/b3_spu_cache.h",
-      "sha256": "cdbb480575ce1843f52698b4e9ad1c66da58ef91013a547bbdbad0ce306e6224"
+      "sha256": "5cf2df26d8c5a7762edcdb18b49153bca19f37a420103b108ad4d1c6296338ad"
     },
     {
       "source": "stage19/ps1rt/b3_key_edges.h",
