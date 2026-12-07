@@ -11,6 +11,16 @@ python3 ps1/rebuild/merged/build_b3.py --rom "/path/to/Payback Europe.gba" \
 
 The Amiga folder contains `maps/` and supplies bridge and water annotations. Omit `--amiga` for a cartridge-only build. Open `disc/Star-FlyBack-Coast.cue` alongside its BIN. If you use CHD, convert that CUE with `chdman createcd` to preserve all four audio tracks.
 
+### Stock-speed inputs (December 7)
+
+The stock-speed test discs add three optional inputs, each recorded from your own cartridge in the emulator rig. They are private, like the disc, and none of them is in the repository.
+
+- `--play-weights FILE`: a play profile of the merged game. Translated code that a level really runs is laid out first, so less of it is left to the interpreter.
+- `--level-pages FILE`: the cartridge pages a level reads in play, coldest first. They become `LEVEL.BIN`, read in one go when the level clock starts instead of one disc seek per page during play.
+- `--load-pages FILE`: the pages the level loader reads, in the order of its first reads. They become `LOAD.BIN`, read when loading begins.
+
+A page list holds hexadecimal 4 KiB page numbers separated by spaces or new lines; `#` starts a comment, a repeated number is ignored, and 1 to 1000 pages are allowed. Without the two page lists the disc still works, but at stock settings the wait before a level grows from about 6 to about 21 seconds and walking loses about a third of its pictures (SwanStation, emulator only). To confirm that both blocks reached a disc, look at the "disc LBAs" line in the build's `logs/03-physical-iso.log`: its last three numbers are all non-zero when `LEVEL.BIN` and `LOAD.BIN` are present.
+
 ### Stock-speed preview
 
 Add `--scratchpad-registers` to the build command above to try the December 3 performance preview. Keep the emulator at 100% speed with normal CD read and seek speeds. The interpreter keeps its guest registers in the PS1 CPU's 1 KiB scratchpad. The change applies to the merged PS1 game. The measured driving results vary by city, so the standard build remains available through the command above.

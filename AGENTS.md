@@ -31,7 +31,21 @@ previous mainline and its tested campaign into this branch.
 | `wip/gba-v12.29` | GBA v12.29, merged into the main line (6d03321); kept for reference |
 | `wip/ps1-rc7` | PS1 original port: intro, vehicle and quit fixes, timer wrap fix (draft PR #3) |
 | `wip/ps1-speed-clock`, `wip/ps1-speed-dispatch`, `wip/ps1-speed-boot`, later `wip/ps1-speed` | PS1 speed work, wave 1 (see `ps1/STATUS.md`) |
+| `wip/ps1-stock` | Star-FlyBack on PS1 at stock emulator speed, by Claude (2026-12-07); see `ps1/STATUS.md`, "B3 at stock speed" |
 | `wip/*-unsaved` | Automatic snapshots of edits not yet committed, refreshed every few minutes; may not build |
+
+## Claude has the PS1 stock-speed work (2026-12-07)
+
+On 2026-12-07 the user asked Claude to make Star-FlyBack run at stock emulator
+settings (100 % CPU clock, normal CD read and seek), PlayStation first. Claude
+therefore owns Milestone B on PS1, the merged Star-FlyBack disc, from that date.
+It works on `wip/ps1-stock` and merges into `main` through pull requests once CI
+is green. While it does, please leave these files to Claude and open an issue or
+a pull request into `wip/ps1-stock` instead: `ps1/stage19/ps1rt/`,
+`ps1/stage19/tools12/`, `ps1/stage19/t2m.py`, `ps1/merged/`,
+`ps1/rebuild/merged/` and the tests in `ps1/tests/` that cover them. Results and
+what is still open are in `ps1/STATUS.md`, "B3 at stock speed". The Fox Station
+round 2 is parked behind this work; the station files stay Claude's.
 
 ## Historical coordination from November 22
 
@@ -113,7 +127,7 @@ finds.
 The user brought Claude back for Fox Station. Claude owns the station files
 (`stuntfox/src/station*.c`, `stuntfox/tools/content/st*.py`, its tests, and the
 outside-of-station code in `spacegame.c`) until it says otherwise. Everything else, including
-Milestone B on PS1, stays with GPT-6 as written below. Because Claude's weekly usage ran out on
+Milestone B on PS1 until 2026-12-07 (see "Claude has the PS1 stock-speed work" above), stays with GPT-6 as written below. Because Claude's weekly usage ran out on
 2026-12-02, GPT-6 may continue the station from `docs/STATION_ROADMAP.md` until Claude says it is back. Claude pushes only to its own branches and
 `wip/*` and merges through a PR once CI is green; it does not push straight to `main`.
 

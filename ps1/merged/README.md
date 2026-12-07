@@ -449,3 +449,28 @@ code reservations also regressed walking. The 30 FPS stock target
 remains open: native raster work and interpreted gameplay both
 exceed the frame budget. No texture or draw-distance reductions
 were made to obtain these measurements.
+
+## Stock speed (2026-12-07)
+
+Measurements and the full list of changes are in `ps1/STATUS.md`, "B3 at
+stock speed". Three pieces live here:
+
+- `delayslot.py` lets clang fill branch delay slots and repairs what the
+  R3000's load delay forbids: a load clang put into a slot goes back above
+  its branch. `check` then reads the object and fails the build if a load
+  sits in a slot or an instruction reads a register the instruction before
+  it loads. `natbuild.py` uses it for native Stunt Fox, and
+  `stage19/ps1rt/build.sh` uses it for the runtime when `RT_DSLOT=1` (on in
+  the stock profile of `tools12/build_msb.sh`; 0 puts a nop in every slot as
+  before). The runtime then goes through `clang -S`, which drops a MIPS
+  `.set sym, value` (write `sym = value`) and prints `addu rd,rs,$0` as
+  `move`, which reassembles to `or`.
+- `sf_fast_water_span` in `sfspan.c` also takes a wave tile that lives in
+  the ROM copy, as the coast's does, instead of leaving every coast water
+  line to the general path. It resolves the tile's page first and checks
+  with `sf_mapped` that the reflection's fetches left it mapped; if not, it
+  tries once more, then falls back to the general path.
+- `PP_OBJ2` in `stage19/ps1rt/ppu12.h` builds the sprite layer in one pass
+  over the sprite table and sends each piece straight to the GPU.
+  `tests/test_b3_ppuobj.py` compares the GPU words with the two-pass layer
+  on random screens.

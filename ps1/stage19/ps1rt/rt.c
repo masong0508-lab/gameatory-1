@@ -1072,6 +1072,8 @@ static __attribute__((noinline)) const u8 *cd_fetch(u32 pg){
 #else
   int b3_active=b3_cache_active();
 #endif
+#else
+  const int b3_active=0;      /* no second-level store or extension frames: pool_victim and pool_take get the plain pool */
 #endif
 #ifdef POOL_THRASH
   /* pool_back: in the FIFO again after a menu pool, a resident page that is not in RAM is read into its own frame */
@@ -1112,7 +1114,7 @@ static __attribute__((noinline)) const u8 *cd_fetch(u32 pg){
 #endif
   else f=pool_victim(b3_active);
 #ifdef POOL_THRASH
-rd:
+rd:;
 #endif
   u8 *d=pool_take(f,pg,b3_active);
 #ifdef B3_SPU_CACHE
