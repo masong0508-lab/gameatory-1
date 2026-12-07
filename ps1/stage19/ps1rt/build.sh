@@ -58,6 +58,16 @@ case " $CFL " in
         done
         ;;
 esac
+# round 5 (-DB3_IW_LOOP in CFL): the IWRAM block runs in the runtime with the guest registers in C locals (merged/iwloop.py;
+# guestblock.h holds it); IW_LOOPS=1 also covers the static loops around the block (larger code)
+IW_LOOP=; IWL_INC=
+case " $CFL " in
+    *" -DB3_IW_LOOP "*)
+        [ "$IW_BLOCK" = 1 ] || fail 'the native IWRAM block needs -DB3_IW_BLOCK'
+        [ -f ../merged/iwloop.py ] || { echo 'Missing input: ../merged/iwloop.py' >&2; missing=1; }
+        IW_LOOP=--native; [ "${IW_LOOPS:-0}" != 1 ] || IW_LOOP=--loops
+        ;;
+esac
 # speed item M11 (-DEXEPACK in CFL): a packed PSX.EXE, rebuilt by crt0 before main (exepack.py)
 EXEPACK=0; case " $CFL " in *" -DEXEPACK "*) EXEPACK=1 ;; esac
 if [ "$EXEPACK" = 1 ] && [ ! -f exepack.py ]; then echo 'Missing input: exepack.py' >&2; missing=1; fi
@@ -227,9 +237,10 @@ PY
         case " $CFL " in *" -DB3_IP_LOOP "*) ip_cache="$ip_cache -DB3_IP_LOOP" ;; esac
         if [ "$IW_BLOCK" = 1 ]; then
             if [ "$PASS" = 1 ]; then
-                run iw-block python3 ../merged/iwblock.py ../out/iw.bin "$WORK/guestblock.h"
+                run iw-block python3 ../merged/iwblock.py $IW_LOOP ../out/iw.bin "$WORK/guestblock.h"
             fi
             ip_cache="$ip_cache -DB3_IW_BLOCK"
+            if [ -n "$IW_LOOP" ]; then ip_cache="$ip_cache -DB3_IW_LOOP"; IWL_INC="-I$WORK"; fi
         fi
         run "interp-$PASS" "$PS1_CC" $F $ip_cache -Os -I"$WORK" -I../interp -c ../interp/interp.c -o "$WORK/interp.o"
         run "interp-asm-$PASS" "$PS1_CC" $F -c ../interp/interp_asm.s -o "$WORK/interp_asm.o"
@@ -242,12 +253,12 @@ PY
         # delay by ps1/merged/delayslot.py as natbuild.py does for native Stunt Fox, and checked: no load in a delay slot and no instruction
         # reading the register the instruction before it loads, or the build fails.  RT_DSLOT=0: a nop in every slot, as before.
         FD=$(printf '%s\n' "$F" | sed 's/-mllvm -disable-mips-delay-filler/-mllvm -disable-mips-df-forward-search=true -mllvm -disable-mips-df-succbb-search=true/')
-        run "runtime-s-$PASS" "$PS1_CC" $FD $CFL $CFL_IP $PZI ${SFNAT:+-I$SFNAT} ${SFNAT:+-DSF3_STUB_LINKED} ${RTOPT:--Os} "$@" -S rt.c -o "$WORK/rt.filled.s"
+        run "runtime-s-$PASS" "$PS1_CC" $FD $CFL $CFL_IP $PZI $IWL_INC ${SFNAT:+-I$SFNAT} ${SFNAT:+-DSF3_STUB_LINKED} ${RTOPT:--Os} "$@" -S rt.c -o "$WORK/rt.filled.s"
         run "runtime-dslot-$PASS" python3 ../merged/delayslot.py fix "$WORK/rt.filled.s" "$WORK/rt.s"
         run "runtime-$PASS" "$PS1_CC" $F -c "$WORK/rt.s" -o "$WORK/rt.o"
         run "runtime-dcheck-$PASS" python3 ../merged/delayslot.py check "$WORK/rt.o"
     else
-        run "runtime-$PASS" "$PS1_CC" $F $CFL $CFL_IP $PZI ${SFNAT:+-I$SFNAT} ${SFNAT:+-DSF3_STUB_LINKED} ${RTOPT:--Os} "$@" -c rt.c -o "$WORK/rt.o"
+        run "runtime-$PASS" "$PS1_CC" $F $CFL $CFL_IP $PZI $IWL_INC ${SFNAT:+-I$SFNAT} ${SFNAT:+-DSF3_STUB_LINKED} ${RTOPT:--Os} "$@" -c rt.c -o "$WORK/rt.o"
     fi
     if [ "$EXEPACK" = 1 ]; then ASF=-Wa,-defsym,EXEPACK=1; else ASF=; fi
     run "startup-$PASS" "$PS1_CC" $F $ASF -c crt0.s -o "$WORK/crt0.o"

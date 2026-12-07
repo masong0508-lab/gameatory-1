@@ -4,6 +4,10 @@
 Each operation checks the current instruction immediately before execution.
 Unsupported instructions and live immediate-provenance state use interp.c.
 Only the generator belongs in source control.
+
+usage: iwblock.py [--native|--loops] IW.BIN GUESTBLOCK.H
+  --native: the block runs in the runtime with the guest registers in C locals (iwloop.py) instead of interp.c
+  --loops:  so do the static loops around it (larger code)
 """
 
 from dataclasses import dataclass
@@ -164,5 +168,29 @@ def generate(data):
     return '\n'.join(lines) + '\n'
 
 
+def loop_block(data):
+    """(start, end, period) of the image's block in guest addresses, or None"""
+    run = longest_run([decode(word) for (word,) in struct.iter_unpack('<I', data)])
+    return (0x03000000 + run[0] * 4, 0x03000000 + run[1] * 4, run[2]) if run else None
+
+
+def header(data, native=None):
+    """guestblock.h: the block for interp.c (iw_try_block); with native ('block' or 'loops') the block runs in the
+    runtime instead (iwloop.py: iw_try_loop, compiled where interp_glue.h includes the header again with
+    IW_LOOP_BODY defined), and with 'loops' so do the static loops around it."""
+    if not native:
+        return generate(data)
+    import iwloop
+    found = loop_block(data)
+    body = iwloop.generate(data, *found, loops=native == 'loops') if found else '#define IW_LOOP_AVAILABLE 0\n'
+    return '#ifndef IW_LOOP_BODY\n#define IW_BLOCK_AVAILABLE 0\n#endif\n' + body
+
+
 if __name__ == '__main__':
-    Path(sys.argv[2]).write_text(generate(Path(sys.argv[1]).read_bytes()))
+    native = {'--native': 'block', '--loops': 'loops'}.get(sys.argv[1])
+    image, out = sys.argv[1 + bool(native):3 + bool(native)]
+    data = Path(image).read_bytes()
+    Path(out).write_text(header(data, native))
+    if native and loop_block(data):
+        import iwloop
+        print(iwloop.summary(data, *loop_block(data), loops=native == 'loops'))

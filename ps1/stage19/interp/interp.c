@@ -330,9 +330,13 @@ u32 interp_step(IS*s){
   return u; }
 /* ---------------------------------------------------------------- run loop */
 #ifdef B3_IW_BLOCK
+#ifndef IW_BLOCK_WORD                   /* (ps1/tests/iwloop.c brings its own) */
 extern unsigned char ip_guest_iw[];
 #define IW_BLOCK_WORD(pc) (*(const volatile u32*)(ip_guest_iw+((pc)&0x7fffu)))
+#endif
 #include <guestblock.h>
+#elif defined(B3_IW_LOOP)
+#error "B3_IW_LOOP needs B3_IW_BLOCK (guestblock.h)"
 #endif
 static u32 interp_run1(IS*s);
 /* A run nested in another one (SWI 5 in interpreted code -> h_vbl and the translated IRQ handler -> a miss into the interpreter) starts with no immediates
@@ -354,6 +358,13 @@ static u32 interp_run1(IS*s){
     if(pc-IW_BLOCK_START < IW_BLOCK_END-IW_BLOCK_START && iw_try_block(s)) continue;
 #endif
     if(pc>=0x80000000u){ u32 g=ip_is_host_iw(pc&~1u); if(g) s->pc=g|(pc&1); else return pc&~3u; }     /* leaving to translated code (a host return address) */
+#if defined(B3_IW_LOOP) && IW_LOOP_AVAILABLE
+    /* round 5: the IWRAM block (and with iwblock.py --loops the loops around it) runs natively from a block word or a
+       loop head (ps1/merged/iwloop.py; iw_try_block is then not generated).  A run that ends with a jump (ev 3) takes the
+       jump below; one that ends where it began leaves that instruction to interp_step */
+    if(IW_LOOP_ENTRY(pc) && !ip_km && iw_try_loop(s) && (s->pc!=pc || s->ev)){ if(!s->ev) continue; }
+    else
+#endif
     if(interp_step(s)) { ip_stat_undef++; continue; }       /* undefined instruction: counted and skipped */
     u32 ev=s->ev;
     if(ev==2){ ip_swi(s,s->r[15]); continue; }

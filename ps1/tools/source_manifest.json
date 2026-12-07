@@ -57,7 +57,7 @@
     {
       "source": "stage19/interp/interp.c",
       "target": "interp/interp.c",
-      "sha256": "5b5e132c32615f812a05e0d75955dbd9da78ce2cb1526a86922c8f90fd37fe37"
+      "sha256": "76035224db85bab697185c2e67dad3938d09ab02e392585594c471193bb0e03c"
     },
     {
       "source": "stage19/interp/interp.h",
@@ -147,7 +147,7 @@
     {
       "source": "stage19/ps1rt/build.sh",
       "target": "ps1rt/build.sh",
-      "sha256": "790d1bdf3270a5c93ff0c3e0f8153856a542d8587fc2574776ec3046049099d5"
+      "sha256": "e829bf111fc0bda92b7a0b7f600d00865bde2ceb8650a1f20e1cd6ef2a60eec0"
     },
     {
       "source": "stage19/ps1rt/clk.h",
@@ -192,7 +192,7 @@
     {
       "source": "stage19/ps1rt/interp_glue.h",
       "target": "ps1rt/interp_glue.h",
-      "sha256": "9e735d1b2656708d4e6404502db7b968fe8571b28dc5afb4d5976685d3d8ed88"
+      "sha256": "e354f4efecd52eb5b456b0c528ffb82089fe2ec07713b4c4f26ffe916b56da40"
     },
     {
       "source": "stage7/integration/ps1rt/mkfont.py",
@@ -797,7 +797,7 @@
     {
       "source": "stage19/tools12/build_msb.sh",
       "target": "tools12/build_msb.sh",
-      "sha256": "ff892091616de2ceec08743868fb0bc823ee52bdd29c37f24b2e5b6ed13ea499"
+      "sha256": "8f5c549faad78de190ad0e135b01811e241d07d3e33863752f63ad9bc27a0661"
     },
     {
       "source": "stage19/tools12/translate_msb.sh",
@@ -997,7 +997,12 @@
     {
       "source": "merged/iwblock.py",
       "target": "merged/iwblock.py",
-      "sha256": "ac40b0596899ce8bb53e81ae573ff4afb672fc568d22260a92f27d53aa1c5b19"
+      "sha256": "c9db27c452295a77bceafe551bff4be47f181f972bbe32cb056280c50f904885"
+    },
+    {
+      "source": "merged/iwloop.py",
+      "target": "merged/iwloop.py",
+      "sha256": "883d1025f6e09274fd4bc97e177040a88549f60cd211fe52a997c0b0e06edf51"
     },
     {
       "source": "merged/delayslot.py",

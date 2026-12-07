@@ -59,7 +59,8 @@ static inline const u8 *ip_direct(u32 ea){
   if(ea-0x80180000u<0x19000u || ea-0x801b0000u<0x48000u) return (const u8*)ea;    /* host PAL, OAM, VRAM (to its end), EWRAM, IWRAM */
   return 0;
 }
-u32 ip_rd(u32 ea,u32 size){
+/* a plain pointer for a read: the direct regions above, or a ROM page that is in RAM; 0: h_memrd */
+static inline __attribute__((always_inline)) const u8 *ip_rdptr(u32 ea){
   const u8*p; u32 r=ea>>24;
   #ifdef MERGED
   if(r==8||r==9){ u32 pg=(ea>>12)&0x1fffu; p=pg<ROM_NPG?rom_pg[pg]:0; if(p) p+=ea&4095; }      /* past the image: h_memrd -> rom_page stops */
@@ -67,6 +68,10 @@ u32 ip_rd(u32 ea,u32 size){
   if(r==8||r==9){ u32 pg=(ea>>12)&2047; p=rom_pg[pg]; if(p) p+=ea&4095; }
 #endif
   else p=ip_direct(ea);
+  return p;
+}
+u32 ip_rd(u32 ea,u32 size){
+  const u8*p=ip_rdptr(ea);
   if(p) return size==4?*(const u32*)p:size==2?(u32)*(const u16*)p:(u32)*p;
   return h_memrd(ea,size==1?0:size==2?2:4);
 }
@@ -85,6 +90,30 @@ u32 ip_map(u32 v){
   return v;
 }
 u32 ip_is_host_iw(u32 a){ return (a-(u32)IW<0x8000u)?0x03000000u+(a-(u32)IW):0; }
+#ifdef B3_IW_LOOP
+/* round 5 (-DB3_IW_LOOP): the IWRAM block runs as C with the guest registers in locals (iw_try_loop: ps1/merged/iwloop.py
+   output in the build directory's guestblock.h, made from the owner's IWRAM image; interp.c calls it at a block word in
+   place of iw_try_block).  It also runs the register copies the game plants in the block and takes the planted branch
+   that ends a row.  Loads and stores take the plain pointers of ip_rd/ip_wr, else ip_rd/ip_wr themselves; with the
+   loops around the block covered too (iwblock.py --loops) an access that needs h_memrd/h_memwr ends the native run
+   before the instruction instead.  ip_map folds literals as interp.c does. */
+#define IWL_IW IW
+#define IWL_WORD(a) (*(const volatile u32*)(IW+((a)&0x7fffu)))
+#define IWL_RDPTR(ea) ip_rdptr(ea)
+#define IWL_WRPTR(ea) ((u8*)ip_direct(ea))
+#define IWL_RD(ea,n) ip_rd(ea,n)
+#define IWL_WR(ea,n,v) ip_wr(ea,n,v)
+#define IWL_MAP(v) ip_map(v)
+#define IW_LOOP_BODY 1
+#include <guestblock.h>
+#undef IW_LOOP_BODY
+#if IW_LOOP_AVAILABLE && IW_LOOP_STATIC
+u32 iw_loop_key;
+/* a covered address that is a translated entry, a prune stub or a native Stunt Fox entry would make the interpreter leave
+   when it jumps there, which the native run does not: then the loops stay interpreted (checked once at boot) */
+static RTCOLD void iw_loop_guard(u32 g){ if(iw_loop_on && iw_loop_covers(g&~1u)){ iw_loop_on=0; iw_loop_key=g; } }
+#endif
+#endif
 u32 ip_arm_code(u32 a){
   if((a>>24)!=8) return (a>>24)==3||(a>>24)==2;
   u32 lo=0,hi=ARMTAB_N; while(lo<hi){ u32 m=(lo+hi)>>1; if(a<ARMTAB[2*m]) hi=m; else if(a>=ARMTAB[2*m+1]) lo=m+1; else return 1; }
@@ -242,6 +271,19 @@ static __attribute__((noinline)) void iwk_init(void){
   const u32*ct=(const u32*)coldtab; for(u32 i=0;i<ct[0];i++) iwk_add(ct[1+4*i]);
   *IP_CANARY_AT=IP_CANARY;
   dbg("IWRAM keys "); dec(iwk_n); dbg("\n");
+#if defined(B3_IW_LOOP) && IW_LOOP_AVAILABLE && IW_LOOP_STATIC
+  for(u32 i=0;i<HASH_NSLOTS;i++) if(t[2*i]) iw_loop_guard(t[2*i]);
+  for(u32 i=0;i<ct[0];i++) iw_loop_guard(ct[1+4*i]);
+  for(u32 k=0;k<STUBTAB_N;k++) iw_loop_guard(STUBTAB[2*k]);
+#ifdef MERGED_NATIVE
+  for(u32 i=0;i<sfnat_nent;i++) iw_loop_guard(sfnat_ent[i][0]);
+  for(u32 i=0;i<sfnat_niw;i++) iw_loop_guard(sfnat_iw[i][0]);
+#endif
+  iw_loop_guard(RAW_TIMER); iw_loop_guard(OV_LOADER); iw_loop_guard(FILM_PLAY); iw_loop_guard(OV1_INIT);
+  if(iw_loop_on) dbg("IWRAM loops native\n"); else { dbg("IWRAM loops interpreted: an entry at "); hex(iw_loop_key); dbg("\n"); }
+#elif defined(B3_IW_LOOP) && IW_LOOP_AVAILABLE
+  dbg("IWRAM block native\n");
+#endif
 }
 static int iwk_stale(u32 t){
   if(t-0x03000000u>=0x7ffcu) return 0; u32 o=t&0x7ffeu, lo=0, hi=iwk_n;
