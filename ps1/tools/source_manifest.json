@@ -57,7 +57,7 @@
     {
       "source": "stage19/interp/interp.c",
       "target": "interp/interp.c",
-      "sha256": "5b5e132c32615f812a05e0d75955dbd9da78ce2cb1526a86922c8f90fd37fe37"
+      "sha256": "abe8b56cfb4eb234c673c5265d690363b6009aa07ce65d9fa1feacb06c91950b"
     },
     {
       "source": "stage19/interp/interp.h",
@@ -207,7 +207,7 @@
     {
       "source": "stage19/ps1rt/ps1.ld",
       "target": "ps1rt/ps1.ld",
-      "sha256": "b8c3556ee558ba0bbde3ddde22158a02470e2ac888289573b034f0a2abdf3c27"
+      "sha256": "9f43e20a6dc9b79e588991018701b94cfdd7c0485308e54791c4e12dcc322b42"
     },
     {
       "source": "stage16/merge/ps1rt/ps1_f.ld",
@@ -817,7 +817,7 @@
     {
       "source": "merged/README.md",
       "target": "merged/README.md",
-      "sha256": "acac66da4c400420852472f4f766dc0bdf2a6220051b4bcd54d82c74a831356d"
+      "sha256": "e78907a32635dd853d4ef9aaaceb38091dd7d8b17e7291a31aae8d296c72be7b"
     },
     {
       "source": "merged/irmem.py",
@@ -842,7 +842,7 @@
     {
       "source": "merged/place.py",
       "target": "merged/place.py",
-      "sha256": "ba898f2513078309e7d93aeca7e9592ac909cf09822faae5ba5503ceb4cb50bf"
+      "sha256": "435ce0b0a766f7f4f1703d4109b061b6b73cc151f0339b268be153bc5ede59da"
     },
     {
       "source": "merged/sf3stub.c",
@@ -997,7 +997,7 @@
     {
       "source": "merged/iwblock.py",
       "target": "merged/iwblock.py",
-      "sha256": "ac40b0596899ce8bb53e81ae573ff4afb672fc568d22260a92f27d53aa1c5b19"
+      "sha256": "41e26cafe0b18aefe2bc36eff6675278eb4a567e040ca1f803be2bfbf3ab32f4"
     },
     {
       "source": "merged/delayslot.py",

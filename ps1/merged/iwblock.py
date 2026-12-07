@@ -2,7 +2,8 @@
 """Specialize a repeated ARM block from the owner's private IWRAM input.
 
 Each operation checks the current instruction immediately before execution.
-Unsupported instructions and live immediate-provenance state use interp.c.
+A register copy written over a block word (mov rd,rm) runs here too; other
+unsupported instructions and live immediate-provenance state use interp.c.
 Only the generator belongs in source control.
 """
 
@@ -138,8 +139,10 @@ def generate(data):
         '#define IW_BLOCK_AVAILABLE 1',
         f'#define IW_BLOCK_START 0x{0x03000000 + start * 4:08x}u',
         f'#define IW_BLOCK_END 0x{0x03000000 + end * 4:08x}u',
-        'u32 iw_block_hits,iw_block_steps;',
-        'static __attribute__((noinline,section(".sf.text.iwblock"))) int iw_try_block(IS *s){',
+        'u32 iw_block_hits,iw_block_steps,iw_block_copies=1;   /* (rig: iw_block_copies=0 leaves the copies to interp.c) */',
+        # ps1.ld puts .iwblock.text after the rest of the runtime's code, so the block moves no other function (its 1.9 KB
+        # in the middle of .text shifted the interpreter's entry and return code, and Beetle's cached timing with it).
+        'static __attribute__((noinline,section(".iwblock.text"))) int iw_try_block(IS *s){',
         '  u32 pc=s->pc, *r=s->r, iw;',
         '  if(pc-IW_BLOCK_START>=IW_BLOCK_END-IW_BLOCK_START || (pc&3u) || ip_km) return 0;',
         '  u32 first=pc;',
@@ -148,15 +151,29 @@ def generate(data):
     lines.extend(f'  case {i}: goto op{i};' for i in range(1, count))
     lines.extend(['  }', '  do{'])
     for i, op in enumerate(operations[start:start + count]):
-        if i:
-            lines.append(f'op{i}:')
+        lines.append(f'op{i}:')
         lines.extend([
             f'    iw=IW_BLOCK_WORD(pc); if((iw&0x{op.mask:08x}u)!=0x{op.expected:08x}u) goto stop;',
             '    pc+=4; s->pc=pc; ' + op.statement,
         ])
     lines.extend([
         '  }while(pc<IW_BLOCK_END);',
+        '  goto done;',
         'stop:',
+        # A guest that writes a register copy over a block word (mov rd,rm: no shift, no flags, no condition, neither
+        # register r15) gets it run here instead of a return to the interpreter per copy.  ip_km is 0 here, so the
+        # interpreter would have no immediate provenance to carry from rm to rd either.  The block is entered again by
+        # a switch of its own: with the one above as a shared loop head, the compiler hoisted the block's constants
+        # out of that loop onto the stack (a RAM load per word) and the function grew by a third.
+        '  if((iw&0xfff00ff0u)==0xe1a00000u && (iw&0xf000u)!=0xf000u && (iw&15u)!=15u && iw_block_copies){',
+        '    r[(iw>>12)&15u]=r[iw&15u]; pc+=4; s->pc=pc;',
+        f'    if(pc<IW_BLOCK_END) switch(((pc-IW_BLOCK_START)>>2)%{count}u){{',
+    ])
+    lines.extend(f'    case {i}: goto op{i};' for i in range(count))
+    lines.extend([
+        '    }',
+        '  }',
+        'done:',
         '  if(pc==first) return 0;',
         '  u32 steps=(pc-first)>>2; ip_stat_steps+=steps; iw_block_steps+=steps; iw_block_hits++; s->ev=0; return 1;',
         '}',

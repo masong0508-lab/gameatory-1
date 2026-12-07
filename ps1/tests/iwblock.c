@@ -40,6 +40,17 @@ static void reset(const u32 *original,int mutation,unsigned flags)
     memcpy(code,original,sizeof code);
     if(mutation==1) code[0x98/4]=0xe2833002u;  /* different operation */
     if(mutation==3) code[0x88/4]=0xe5754004u;  /* immediate negative read */
+    if(mutation==4){                           /* register copies written over block words: run in the block */
+        code[0x84/4]=0xe1a03004u;              /* mov r3,r4 */
+        code[0xa0/4]=0xe1a04003u;              /* mov r4,r3 */
+        code[0xfc/4]=0xe1a06005u;              /* mov r6,r5 (the last word) */
+    }
+    if(mutation==5){                           /* copies the block leaves to the interpreter */
+        code[0x84/4]=0xe1b03004u;              /* movs r3,r4 (flags) */
+        code[0x94/4]=0x01a03004u;              /* moveq r3,r4 (condition) */
+        code[0xa4/4]=0xe1a03104u;              /* mov r3,r4,lsl #2 (shift) */
+        code[0xb4/4]=0xe1a0300fu;              /* mov r3,pc (r15) */
+    }
     patch_next=mutation==2;
     ip_km=0;
     for(unsigned i=0;i<sizeof data;i++) data[i]=(unsigned char)(7*i+flags);
@@ -59,12 +70,14 @@ static void compare(const u32 *original,int mutation,unsigned flags,unsigned ent
     while(reference.pc!=0x03000100u) assert(!interp_step(&reference));
     memcpy(expected,data,sizeof expected);
     reset(original,mutation,flags);
-    unsigned used=0;
+    unsigned used=0,stepped=0;
     while(state.pc!=0x03000100u){
         if(iw_try_block(&state)) used++;
-        else assert(!interp_step(&state));
+        else { assert(!interp_step(&state)); stepped++; }
     }
     assert(used && !memcmp(&state,&reference,sizeof state));
+    if(mutation==0||mutation==4) assert(used==1 && !stepped);
+    if(mutation==5) assert(stepped>=(entry<=1?4u:3u));   /* 0x84 is before the later entries */
     assert(!memcmp(data,expected,sizeof data));
 }
 
@@ -77,7 +90,7 @@ int main(int argc,char **argv)
     fclose(input);
     for(unsigned entry=0;entry<4;entry++)
         for(unsigned flags=0;flags<16;flags++)
-            for(int mutation=0;mutation<4;mutation++)
+            for(int mutation=0;mutation<6;mutation++)
                 compare(original,mutation,flags,entry);
     IS state={.pc=0x03000080};
     ip_km=2;

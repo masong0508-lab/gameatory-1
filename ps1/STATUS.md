@@ -1287,6 +1287,67 @@ minimap blitter at IWRAM `0x03002e14` (the largest part of the interpreter's 6.7
 path (`sfn_poly` 4 %), `sfn_model_draw` (3.9 %) and the sprite layer (`pp_obj_spr` 3.6 %); then the boarding hold and
 Beetle's driving.
 
+### B3 at stock speed, round 5: register copies in the IWRAM block (2026-12-07)
+
+Test disc 6 is build r5c from `wip/ps1-stock5`. Pictures per second in emulated time at stock settings, emulator only (no
+phone or hardware run).
+
+The same disc, the same save state and the same recorded input, with the new path off (`iw_block_copies` set to 0 by a rig
+poke after the state loads) and on:
+
+| Same disc, same recorded play | SwanStation, off | SwanStation, on | Beetle, off | Beetle, on |
+| --- | --- | --- | --- | --- |
+| Walking | 15.05 | 15.05 | 10.89 | 10.89 |
+| Driving | 11.49 | 12.32 | 6.66 | 7.66 |
+
+The replays against test disc 5 (each disc's own states, the same recorded input, routes that end within 5 units), test 5
+then test 6. SwanStation: walking 15.2 and 15.1, driving 10.5 and 12.3 (disc reads 0.43 and 0.23 a second), flying 17.0
+and 17.4, space 21.3 and 21.2. Beetle: walking 11.0 and 10.9, driving 7.0 and 7.7 (0.2 and 0.2), flying 11.8 and 12.2,
+space 15.8 and 15.8. The modes, each from its own route on each disc, test 5 then test 6: SwanStation flying 21.4 and
+20.1, space 20.4 and 21.5, hangar 15.5 and 15.5, walking in the station hub 27.9 and 28.0; Beetle 15.3 and 16.3, 16.0 and
+16.2, 12.3 and 12.2, 25.7 and 25.7. Ten minutes of random play: SwanStation 16.9 and 17.0 (seed 3), Beetle 12.5 and 12.6
+(seed 5). The scripted standing, walking and driving scenes start from each disc's own walk and car and went different ways
+on this disc, so they are not compared.
+
+What changed:
+
+- Register copies in the IWRAM block (`merged/iwblock.py`, `B3_IW_BLOCK`): the guest writes plain register copies (`mov rd,
+  rm`) over words of the loop the block specializes. Each one stopped the block, the interpreter ran that one instruction
+  and the block was entered again. The block now runs such a copy itself (no shift, no flags, no condition, neither
+  register `pc`) while the interpreter carries no immediate provenance (`ip_km` is 0, which the block already requires), and
+  goes on at the next word through a switch of its own. With the first switch as a shared loop head, clang hoisted the
+  block's constants out of the loop onto the stack (548 bytes more, a RAM load per word); the second switch keeps the
+  block at 1,864 bytes. `iw_block_copies` (1) is the rig's switch for the comparison above.
+- Placement (`stage19/ps1rt/ps1.ld`, `merged/place.py`): test disc 5 kept the block in native Stunt Fox's R3; grown, it no
+  longer fits there. In the middle of the runtime's code it moved the interpreter's entry and return code, which cost
+  Beetle 4 % walking on the same replay (11.0 to 10.6; SwanStation unchanged). Its section `.iwblock.text` now comes after
+  the runtime's other code, so no runtime function moves; native Stunt Fox in R3 moved down 1,488 bytes (the block's old
+  room). The runtime has 1,244 bytes left below `0x80028000` (test 5: 3,212) and R3 1,560 (72).
+- `tests/iwblock.c`: copies written over three loop words run inside the block; flag-setting, conditional, shifted and
+  `pc`-writing moves still stop it.
+
+Checked on test disc 6: the station test on both cores (all good); the canal spot on both cores (clean water); a flash scan
+of walking, driving, boarding, flying, space, launch, the station, its hub and standing (no flashes, no black frames; picture
+changes without a display flip, the ticker's text, 18 per 30 s flying and 4 in space, test 5 16 and 3); ten minutes of
+random play on both cores (nine of nine checks each); the four audio tracks are byte for byte test disc 5's; the CHD unpacks
+to the tested image byte for byte; all port tests and `tools/check.py`. Delivered as
+`builds/ps1/Star-FlyBack-PS1-stock-test6-US.chd` in the project files (not in the repository).
+
+Traps found on the way:
+
+- A section that a linker script does not name is an orphan placed after the image; the native build links with
+  `place.py`'s script, not `ps1.ld`, so a new code section needs a rule in both.
+- Code placement moves Beetle's timing by several percent and SwanStation's not at all: compare a change on one disc with a
+  rig poke before reading numbers across discs.
+- The longest holds while driving (up to 45 frames on SwanStation's drive replay, on the same frames on every run) are disc
+  reads: two thirds to three quarters of the samples inside the two longest wait on the CD. They are not a slowdown that
+  builds up.
+
+Still open: nothing but the station hub reaches 24 pictures a second. Next levers while driving (SwanStation, test 6
+replay): the sprite layer (`pp_obj_spr` 4.7 %), the wall and polygon paths (`sfn_sf_fast_wall` 4.5 %, `sfn_poly` 4.5 %,
+`sfn_sf_fast_fill_trap` 3.4 %, `sfn_model_draw` 3.1 %), CD waits (`clk_poll` and `cd_waitint` 3.8 %, the long holds), the
+block's guest reads (`ip_rd` from inside the block, 1.3 %) and Payback's `0x08019b80` interpreted (1.3 %).
+
 ## What the existing stages actually contain
 
 | Area | Current source state | Remaining acceptance |
