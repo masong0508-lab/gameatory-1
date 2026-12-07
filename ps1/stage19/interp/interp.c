@@ -330,8 +330,10 @@ u32 interp_step(IS*s){
   return u; }
 /* ---------------------------------------------------------------- run loop */
 #ifdef B3_IW_BLOCK
+#ifndef IW_BLOCK_WORD                   /* (a test harness may bring its own) */
 extern unsigned char ip_guest_iw[];
 #define IW_BLOCK_WORD(pc) (*(const volatile u32*)(ip_guest_iw+((pc)&0x7fffu)))
+#endif
 #include <guestblock.h>
 #endif
 static u32 interp_run1(IS*s);

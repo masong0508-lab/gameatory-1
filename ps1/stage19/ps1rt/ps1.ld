@@ -1,6 +1,7 @@
 ENTRY(_start)
 SECTIONS{ . = 0x80010000;
- .text : { *(.text.start) *(.text*) *(.rodata*) *(.data*) *(.sdata*) }
+ .text : { *(.text.start) *(.text*) *(.iwblock.text) *(.rodata*) *(.data*) *(.sdata*) }
+ /* round 5: the IWRAM block of interp.c (iwblock.py, .iwblock.text) comes after the other code, which keeps its addresses */
  . = ALIGN(4); __bss_start = .; .bss : { *(.bss*) *(.sbss*) *(COMMON) } __bss_end = .;
  ASSERT(. < 0x80028000, "C runtime overlaps the helper table at 0x80028000")
  /* rc8: the dispatch tables of speed wave 1 (D1 dsp_mcache 4 KB, D2 dsp_lq 1 KB) are BSS arrays inside this bound; wave 1 had them at 0x80028400,
