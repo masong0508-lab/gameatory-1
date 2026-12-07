@@ -2714,6 +2714,20 @@ static void rag_knock(u8 *e, V3 blast, int big)
         rags[s].due = 1;                               /* (lying there till then: ragdoll.c) */
 }
 
+#if defined(PS1) && defined(MERGE)
+/* PS1 merged disc (ps1/merged, native build only): the ragdoll code is in the ground's set of native code (natbuild.py OVERLAYS), so in
+   the air and in space a call of it runs interpreted, though with no body down it does nothing: skipped then */
+static int rag_idle(void)
+{
+    for (int i = 0; i < RAG_N; i++)
+        if (rags[i].state)
+            return 0;
+    return 1;
+}
+#else
+#define rag_idle() 0
+#endif
+
 /* once a frame: who went down, and the bodies that stand for someone who got up go */
 static void rag_scan(int ticks)
 {
@@ -2791,7 +2805,8 @@ static void rag_scan(int ticks)
         if (!r->rec && r->state == RAG_REST && (r->age > 1800 || iabs(d.x) + iabs(d.z) > 14000))
             r->state = RAG_FREE;                       /* lain long enough, or left far behind */
     }
-    rag_tick(ticks);
+    if (!rag_idle())
+        rag_tick(ticks);
 }
 
 /* ---- bailing out ----
@@ -4139,8 +4154,11 @@ int sf_draw(int view)
         world_draw(), props_draw(), rings_draw();
     sel_look();
     space_draw();
-    if (!hangar)
-        draw_entities(me), draw_ladders(), rag_draw();   /* (the ladders after him: he is on top where they tie) */
+    if (!hangar) {
+        draw_entities(me), draw_ladders();                /* (the ladders after him: he is on top where they tie) */
+        if (!rag_idle())
+            rag_draw();
+    }
     sg_draw(&ship);
     s2_draw3d();
     /* the phone's pointer down in the city, by the view's eased height over it (see world_draw:

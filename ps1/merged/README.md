@@ -309,6 +309,26 @@ space lock-on scan got garbage past the fourth word: a ring armed for a
 mission read and wrote address 0 at every frame (`BADRD 00000000` on the
 console, `tests/test_native_cc.py`).
 
+Parameter lists (round 4): the per-file optimiser also rewrites a static
+function that only direct calls in its file reach. It drops dead
+arguments and splits a struct passed by value into the words its body
+reads. merge.c's `entity_put(e, V3 p, heading, V3 vel)` came out as six
+words where the C prototype has eight, so while the ground's set was out
+its `__ov` stub handed six words to the GBA copy: Payback's man followed
+the Arwing with his z taken from the heading (test disc 4), and `dress`
+wrote people's clothes through two stale registers. natbuild now compiles
+each file in two steps, clang's IR before any pass (which records every C
+prototype) and then `opt -Os` (the same code as `clang -Os`). In the
+second step `@llvm.used` keeps the C list of the functions the guest
+enters by design (build.py's hooks, the assembly's calls), of a function
+asked for by name that a function left interpreted calls (`medals_init`)
+and of every set function that code outside its set still calls after the
+optimiser (`set_outside`, repeated till nothing new). After the
+whole-module optimiser the build stops if any of those differs from its C
+prototype in convention, parameter words or result (`guest_abi`). Any
+other native function that differs gets no entry in the table, so the
+guest runs its own copy (`tests/test_native_cc.py`).
+
 ## B3 phase 5: compact native lookup tables
 
 Set `SFNAT_COMPACT_MATH=1` on the private native build to select the

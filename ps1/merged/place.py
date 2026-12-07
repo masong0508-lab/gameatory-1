@@ -19,7 +19,7 @@ import re
 import sys
 import json
 import os
-from b3_profile import align_up, pack_text, upper_bound
+from b3_profile import align_up, pack_text, layout_bound
 from b3_ext import plan as ext_plan, generate as ext_generate, stock_pages
 
 EW = 0x801b0000
@@ -51,10 +51,10 @@ def main():
         m = re.match(r'\.ov(\d+)\.text\.', s[0])
         if m:
             ovs.setdefault(int(m.group(1)), []).append(s)
-    slot = (max(upper_bound(v) for v in ovs.values()) + 2047) & ~2047 if ovs else 0
+    slot = (max(layout_bound(v) for v in ovs.values()) + 2047) & ~2047 if ovs else 0
     if ovs and sorted(ovs) != list(range(1, len(ovs) + 1)):
         raise ValueError('the sets must be numbered 1..n: %s' % sorted(ovs))
-    r1 = upper_bound([s for s in secs if s[0] in set(where['R1'])]) + upper_bound(ro) + slot
+    r1 = layout_bound([s for s in secs if s[0] in set(where['R1'])]) + layout_bound(ro) + slot
     if cache_sizes['r1'] or scalar_sets:
         r1 += cache_sizes['r1'] + scalar_sets * 4 + 16
     g = open(natdir + '/sfnat_gen.c').read()            # the entry table (8 bytes an entry), the guest stubs (12 bytes each) and sf_gstub
@@ -63,8 +63,9 @@ def main():
     nent = int(re.search(r'sfnat_nent = (\d+)', g).group(1))
     niw = int(re.search(r'sfnat_niw = (\d+)', g).group(1))
     r1 += 8 * (nent + niw + 1) + 12 * g.count('  j sf_gstub') + 24 * g.count('__ov:') + 256 + 0x200
-    # Stock speed: runtime code that has no room in the runtime's own region (rt.c RTSPILL) lies behind the native code.
-    rt_spill = int(os.environ.get('RT_SPILL', '0x1800'), 0)
+    # Stock speed: runtime code that has no room in the runtime's own region (rt.c RTSPILL) lies behind the native code (4,992 bytes in
+    # round 4; the linker script below fails the build if it outgrows this).
+    rt_spill = int(os.environ.get('RT_SPILL', '0x1400'), 0)
     if rt_spill < 0 or rt_spill & 15:
         raise ValueError('RT_SPILL must be a multiple of 16')
     r1 += rt_spill
@@ -139,7 +140,7 @@ def main():
         gl.append('sfn_%s = 0x%08x;' % (n, host(v) if v >> 24 == 2 else v))
     gl = ' '.join(gl)
     unpinned = ' '.join('*sfnat.o(%s)' % n for n in unp)
-    r1 += upper_bound([s for s in secs if s[0] in set(unp) or
+    r1 += layout_bound([s for s in secs if s[0] in set(unp) or
                       s[0] in ('.data', '.sdata', '.bss', '.sbss')]) + (D1 - D0) + 32
     lo = stack_lo - r1
     k = (lo - cold_host) // 16384
@@ -236,7 +237,7 @@ SECTIONS{ . = 0x80010000;
     print('place: R3 %d B (%d functions), R2 %d B (%d), R1 %d B from 0x%08x (cold groups from %d interpreted), stack 0x%08x..0x%08x'
           % (used['R3'], len(where['R3']), used['R2'], len(where['R2']), r1, nat_lo, k, stack_lo, top))
     if ovs:
-        print('place: sets %s take turns in a slot of %d B at 0x%08x' % (', '.join('%d: %d B (%d functions)' % (k, upper_bound(v), len(v))
+        print('place: sets %s take turns in a slot of %d B at 0x%08x' % (', '.join('%d: %d B (%d functions)' % (k, layout_bound(v), len(v))
                                                                             for k, v in sorted(ovs.items())), slot, nat_lo))
     with open(natdir + '/b3_placement_census.json', 'w') as report:
         json.dump(dict(projected_only=True, region_capacity=caps, text_used=used,

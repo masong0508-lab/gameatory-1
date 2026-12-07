@@ -49,6 +49,15 @@ def upper_bound(sections):
                for _, _, size, alignment in sections)
 
 
+def layout_bound(sections):
+    """Bytes the sections take laid out one after another in any order, padding included: still a bound, but exact for whole-word code.
+    Padding only appears in front of a section aligned to more than a word (alignment - 1 at most, and the offset stays word-aligned
+    after it) or after a section whose size is not whole words (3 bytes bring the offset back to a word); 3 more for the start.
+    upper_bound charged 3 bytes to every MIPS function, about 1 KB over native Stunt Fox's R1: a 16 KiB cold group (place.py)."""
+    return min(upper_bound(sections), 3 + sum(size + (alignment - 1 if alignment > 4 else 0) + (3 if size % 4 else 0)
+                                              for _, _, size, alignment in sections))
+
+
 def pack_text(sections, caps):
     """Place large text sections first, accounting for each section's alignment."""
     used = {r: 0 for r in caps}

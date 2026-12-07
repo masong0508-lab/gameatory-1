@@ -1982,8 +1982,44 @@ u32 h_miss(u32 addr,u32 ra){ (void)ra; SP_INC(SP_MISS); DSP_PROF(dsp_nmiss++); u
 #define HK_N 32u
 u32 hk_fn[HK_N], hk_tg[HK_N], hk_n, hk_calls, hk_full;
 extern void hk_thunks(void);
+#if __has_include("sfnat_hooks.h")
+#include "sfnat_hooks.h"            /* natbuild.py: guest addresses of the assembly hooks that have a MIPS twin here */
+#endif
+#ifdef SF_HK_TRAFFIC
+/* Round 4: keyhook.s sf_hook_traffic (Payback's cap on the people and traffic it adds, moved by traffic_add) is Thumb assembly, so it
+   has no native C twin and every call from translated Payback took RT_MISS -> h_miss -> interp_enter (0.4 to 2 % of a picture in every
+   mode).  hk_traffic does the same on the live guest registers (t2m.py GM: r1 = $17, r3 = $19) and returns to the caller's $31:
+   r3 = min([0x02001dfc] + 8, 20) (signed), r1 = traffic_add, 8 when past 20 (unsigned), r3 += r1 - 8; r0 and r2 stay.  The flags are
+   not set: at each of the three call sites the next instruction that reads them is cmp r2, r3.  Temporaries $1 and $2 only. */
+extern void hk_traffic(void);
+#define HK_S2(x) #x
+#define HK_X2(x) HK_S2(x)
+__asm__(
+  ".pushsection .text,\"ax\",@progbits\n.set push\n.set noreorder\n.set noat\n.align 2\n"
+  ".globl hk_traffic\nhk_traffic:\n"
+  "  lui $1,0x801b\n"
+  "  lw $19,0x1dfc($1)\n"                  /* r3 = [0x02001dfc] (EW + 0x1dfc) */
+  "  lui $2," HK_X2(SF_HK_TRAFFIC_ADD_HI) "\n"
+  "  lbu $17," HK_X2(SF_HK_TRAFFIC_ADD_LO) "($2)\n"   /* r1 = traffic_add */
+  "  addiu $19,$19,8\n"
+  "  slti $1,$19,21\n"
+  "  bnez $1,1f\n"
+  "  nop\n"
+  "  addiu $19,$0,20\n"                    /* (ble: r3 <= 20 stays) */
+  "1:sltiu $1,$17,21\n"
+  "  bnez $1,2f\n"
+  "  nop\n"
+  "  addiu $17,$0,8\n"                     /* (bls: r1 <= 20 stays) */
+  "2:addu $19,$19,$17\n"
+  "  jr $31\n"
+  "  addiu $19,$19,-8\n"
+  ".set pop\n.popsection\n");
+#endif
 static u32 hk_host(u32 addr){
   u32 g=addr&~1u;
+#ifdef SF_HK_TRAFFIC
+  if(g==SF_HK_TRAFFIC) return (u32)hk_traffic;
+#endif
   for(u32 k=0;k<hk_n;k++) if(hk_tg[k]==g) return (u32)hk_thunks+8u*k;
   void*f=sf_native_of(g); if(!f) return 0;
 #ifdef SF_OV_LO

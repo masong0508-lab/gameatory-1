@@ -1212,6 +1212,81 @@ Still open: nothing but the station hub reaches 24 pictures a second. Next lever
 minimap blitter above (native or a cheaper path), the wall routine (`sf_fast_wall`, 9 %), the sprite layer (`pp_obj_spr`,
 5 %), and Beetle, which shows 70 to 80 % of SwanStation's pictures everywhere.
 
+### B3 at stock speed, round 4: flight and space helpers, parameter lists, map pages (2026-12-07)
+
+Test disc 5 is build 36i from `wip/ps1-stock4`. Pictures per second in emulated time at stock settings, emulator only (no
+phone or hardware run).
+
+| Where | SwanStation, test 4 | SwanStation, test 5 | Beetle, test 4 | Beetle, test 5 |
+| --- | --- | --- | --- | --- |
+| Standing in the city | 18.4 | 19.4 | 13.5 | 13.2 |
+| Walking | 16.3 | 19.1 | 11.8 | 12.0 |
+| Driving | 14.0 | 14.2 | 7.1 | 6.4 |
+| Flying over the city | 15.6 | 21.4 | 11.5 | 15.3 |
+| Space | 16.1 | 20.4 | 12.1 | 16.0 |
+| Hangar | 14.5 | 15.5 | 11.7 | 12.3 |
+| Fox Station hub, walking | 26.4 | 27.9 | 24.6 | 25.7 |
+| Ten minutes of random play | 15.8 | 16.8 | 12.5 | 12.5 |
+
+The replays (the same recorded input from each disc's own state), test 4 then test 5. SwanStation: walking 14.7 and 15.2,
+driving 10.3 and 10.5, flying 15.3 and 17.0 (disc reads 0.3 and 0.45 a second), space 15.8 and 21.3 (0.2 and 0). Beetle:
+walking 11.1 and 11.0, driving 7.4 and 7.0 (both drives end within 2 units of each other), flying 10.5 and 11.8, space 12.2
+and 15.8 (0 and 0). Beetle's 5 % less on the same drive is not traced: interpretation fell (16,200 to 14,200 steps a
+second), cold calls fell (477 to 437 a second) and the pages read are the same, while `cold_find`'s share doubled (0.6 to
+1.3 % of the samples) and call dispatch and translated resident code rose about 1 % each. SwanStation shows none of that,
+which points at code placement under Beetle's cache timing (a guess, not measured). Replays of builds whose native code is
+identical differ by up to 7 %.
+
+What changed:
+
+- Flight and space helpers (`natbuild.py` `OVERLAY_STOCK`, `OVERLAYS` set 1): a static helper whose name is unique in the GBA
+  build stays interpreted behind a guest stub, so the ones set 1 calls every picture are named: the planet's ground (`gv`,
+  once a vertex, and `covers`), the space display's markers (`marker`, `project`), the foe counts and the boss bar
+  (`sgx_foes`, `sgx_boss_bar`, `sgx_boss_text`). Interpreting them took about 12 % of a picture in space and 4 % flying.
+  `entity_put` and `swim_hold` are resident: flying calls them every tick (`man_follow` keeps Payback's man under the ship).
+- Traffic hook (`rt.c` `hk_traffic`, `natbuild.py` writes `SF_HK_TRAFFIC` into the build's `sfnat_hooks.h`): keyhook.s's
+  `sf_hook_traffic` is Thumb assembly with no C twin, so every call from translated Payback missed into the interpreter
+  (0.4 to 2 % of a picture in every mode). The twin works on the live guest registers.
+- Idle ragdolls (`merge.c` `rag_idle`, PS1 merged build only): `rag_tick` and `rag_draw` are in the ground's set, so in the
+  air and in space they ran interpreted with no body down; they are skipped then. The GBA ROM is byte for byte the same.
+- Parameter lists (`natbuild.py` two-step compile, `set_outside`, `add_used`, `guest_abi`; README "Parameter lists (round
+  4)"): the per-file optimiser dropped dead arguments and split structs passed by value in static functions, so calls between
+  native code and the guest's copy passed the wrong words. On test disc 4 that put Payback's man under the Arwing with his z
+  taken from the heading (Payback then streamed the wrong map cells from the disc while flying), dressed people who appeared
+  in flight through two stale registers (`dress`) and searched the wrong cells for the bank after a bail-out over water
+  (`shore_find`). The build now stops if a function that crosses keeps a list other than its C one, and leaves any other
+  such function out of the guest's entry table (the guest runs its own copy); natbuild.log lists both.
+- RAM estimate (`b3_profile.py` `layout_bound`, `place.py`): the bound charged 3 bytes of padding to every MIPS function,
+  about 1 KB over on native Stunt Fox's R1, which is what decides the cold groups. With the exact bound for whole-word code
+  the new helpers fit: set 1 takes 73,719 bytes of its 73,728-byte slot, R1 268,065 bytes with the cold groups from 36, as on
+  test 4. `RT_SPILL` defaults to 0x1400 (4,992 bytes used; the linker script fails the build if it outgrows that).
+- Map pages in the space and flight blocks (the private page lists `SPLIST`/`FLLIST` only): Payback keeps streaming its
+  level's map cells around its man (48 pages on the coast level), and in flight and space he travels under the Arwing; the
+  lists now carry those pages and four code pages flying read. Space read no page from the disc in any test on either core.
+  Boarding the Arwing holds the game's clock about 2 s on both cores (test 4: about 1.8 s on SwanStation, 1.4 s on Beetle).
+
+Checked on test disc 5: the station test on both cores (all good); the canal spot on both cores (clean water); a flash scan
+of walking, driving, boarding, flying, space, launch, the station, its hub and standing (no flashes, no black frames;
+picture changes without a display flip: 16 per 30 s flying and 3 in space, test 4 10 and 10); ten minutes of random play on both cores
+(nine of nine checks each; SwanStation seed 3, Beetle seed 5); the four audio tracks are byte for byte test disc 4's; the
+CHD unpacks to the tested image byte for byte; all port tests (200) and `tools/check.py`. Delivered as
+`builds/ps1/Star-FlyBack-PS1-stock-test5-US.chd` in the project files (not in the repository).
+
+Traps found on the way:
+
+- A function that is native in one set and called from resident code or another set reaches the guest's copy through its
+  `__ov` stub while its set is out, so its parameter list must stay the C one even when every caller in its own file is
+  native. Same-set interpreted callers are harmless: they only reach the native entry while the set is in.
+- Keeping a function's C list with `@llvm.used` also keeps it from being inlined away, so requesting more functions by name
+  grows a set: set 1 has 9 bytes left in its slot, and the next helper moved into it needs room found first.
+- Replays diverge chaotically across builds: a change to the flight and space page lists alone moved the driving replay by
+  6 %, so compare several modes and both cores before calling a change a gain or a loss.
+
+Still open: nothing but the station hub reaches 24 pictures a second. Next levers while driving (SwanStation, test 5): the
+minimap blitter at IWRAM `0x03002e14` (the largest part of the interpreter's 6.7 %), CD waits (`clk_poll` 4 %), the polygon
+path (`sfn_poly` 4 %), `sfn_model_draw` (3.9 %) and the sprite layer (`pp_obj_spr` 3.6 %); then the boarding hold and
+Beetle's driving.
+
 ## What the existing stages actually contain
 
 | Area | Current source state | Remaining acceptance |
