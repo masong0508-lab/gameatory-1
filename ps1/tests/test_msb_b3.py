@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "merged"))
 from b3_profile import (B2_FILES, B2_CONST, choose_profile, align_up,
-                        upper_bound, pack_text, linked_ram_census)
+                        upper_bound, layout_bound, pack_text, linked_ram_census)
 
 
 class B3ProfileTests(unittest.TestCase):
@@ -40,6 +40,22 @@ class B3ProfileTests(unittest.TestCase):
         self.assertEqual(used["R3"], 62)
         self.assertEqual(where["R2"], [".text.c"])
         self.assertEqual(upper_bound(secs), 178)
+
+    def test_layout_bound_is_exact_for_word_code_and_safe_otherwise(self):
+        import itertools
+        def laid(order):
+            o = 0
+            for _, _, size, al in order:
+                o = align_up(o, al) + size
+            return o
+        words = [(".text.%d" % i, "PROGBITS", 4 * (i + 1), 4) for i in range(5)]
+        self.assertEqual(layout_bound(words), 3 + sum(s[2] for s in words))
+        mixed = [(".rodata.a", "PROGBITS", 5, 1), (".rodata.b", "PROGBITS", 6, 2), (".text.c", "PROGBITS", 12, 4),
+                 (".rodata.d", "PROGBITS", 3, 16), (".rodata.e", "PROGBITS", 7, 8), (".text.f", "PROGBITS", 8, 4)]
+        for order in itertools.permutations(mixed):
+            for start in range(4):
+                self.assertLessEqual(laid([("", "", start, 1)] + list(order)) - start, layout_bound(mixed))
+        self.assertLessEqual(layout_bound(mixed), upper_bound(mixed))
 
     def test_overflow_spills_to_R1_without_silent_overbook(self):
         secs = [(".text.a", "PROGBITS", 41, 4),

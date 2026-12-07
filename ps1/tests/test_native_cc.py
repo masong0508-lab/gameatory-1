@@ -105,5 +105,101 @@ class CrossCCTests(unittest.TestCase):
                 self.assertEqual('16($sp)' in body, want_stack, body)
 
 
+# Round 4: per-file -Os rewrites a static function that only direct calls in its file reach.  merge.c's entity_put(e, V3 p, heading,
+# V3 vel) came out as (e, p.x, p.z, heading, vel.x, vel.z): the y words are dead in its body.  Its __ov stub then handed those six
+# words to the interpreted GBA copy, which reads eight (Payback's man followed the Arwing with his z taken from the heading).
+PUT_C = '''typedef struct { int x, y, z; } V3;
+static __attribute__((noinline)) void put(int *e, V3 p, int heading, V3 vel)
+{
+    e[0] = p.x, e[1] = p.z, e[2] = heading, e[3] = vel.x, e[4] = vel.z;
+}
+void tick(int *e, const V3 *at, const V3 *v, int h)
+{
+    put(e, *at, h, *v);
+}
+'''
+
+OPTIMISED = '''define internal fastcc void @entity_put(ptr nocapture noundef %arg, i32 inreg %arg1, i32 inreg %arg2, i32 noundef signext %arg3, i32 inreg %arg4, i32 inreg %arg5) unnamed_addr #27 {
+  ret void
+}
+define internal range(i32 0, 2) i32 @shore_find(i32 inreg %arg, i32 inreg %arg1, i32 inreg %arg2) #26 section ".ov2.text.shore_find" {
+  ret i32 0
+}
+define internal fastcc void @pull(ptr noundef %arg) #3 section ".ov2.text.pull" {
+  ret void
+}
+define internal fastcc void @keep(ptr noundef %a, i32 %b, i32 %c, i32 %d, i32 %e) #3 section ".ov2.text.keep" {
+  call fastcc void @pull(ptr %a)
+  ret void
+}
+define internal void @dropped_result(i32 %a) #3 {
+  ret void
+}
+define hidden void @sf_draw(ptr %p) #3 {
+  %r = call i32 @shore_find(i32 inreg 1, i32 inreg 2, i32 inreg 3)
+  call fastcc void @entity_put(ptr %p, i32 inreg 1, i32 inreg 2, i32 signext 3, i32 inreg 4, i32 inreg 5)
+  ret void
+}
+'''
+
+C_PROTOS = {
+    'entity_put': {('void', ('ptr', 'i32/inreg', 'i32/inreg', 'i32/inreg', 'i32', 'i32/inreg', 'i32/inreg', 'i32/inreg'))},
+    'shore_find': {('i32', ('i32/inreg', 'i32/inreg', 'i32/inreg'))},
+    'pull': {('void', ('ptr',))},
+    'keep': {('void', ('ptr', 'i32', 'i32', 'i32', 'i32'))},
+    'dropped_result': {('i32', ('i32',))},
+}
+
+
+class GuestAbiTests(unittest.TestCase):
+    def test_ir_abis_reads_convention_result_and_words(self):
+        abis = nb.ir_abis(OPTIMISED)
+        self.assertEqual(abis['entity_put'], (True, 'void', ('ptr', 'i32/inreg', 'i32/inreg', 'i32', 'i32/inreg', 'i32/inreg')))
+        self.assertEqual(abis['shore_find'], (False, 'i32', ('i32/inreg', 'i32/inreg', 'i32/inreg')))
+        self.assertEqual(abis['sf_draw'], (False, 'void', ('ptr',)))
+
+    def test_guest_abi(self):
+        final = nb.ir_abis(OPTIMISED)
+        self.assertFalse(nb.guest_abi(final, C_PROTOS, 'entity_put', False))      # two words dropped
+        self.assertTrue(nb.guest_abi(final, C_PROTOS, 'shore_find', True))         # its C list, the C convention
+        self.assertTrue(nb.guest_abi(final, C_PROTOS, 'pull', False))              # fastcc with one word: the O32 registers
+        self.assertFalse(nb.guest_abi(final, C_PROTOS, 'pull', True))              # ... but a crossing call needs the C convention
+        self.assertFalse(nb.guest_abi(final, C_PROTOS, 'keep', False))             # fastcc's fifth word is in $8, not on the stack
+        self.assertFalse(nb.guest_abi(final, C_PROTOS, 'dropped_result', False))   # the guest reads r0
+        self.assertTrue(nb.guest_abi(final, C_PROTOS, 'sf_draw', True))            # no C prototype known (generated code)
+
+    def test_set_outside(self):
+        sets = {2: ('shore_find', 'pull', 'keep')}
+        self.assertEqual(nb.set_outside(OPTIMISED, sets), {'shore_find'})           # pull: only keep (its own set) calls it
+        # '*': every function bar the resident ones and those with a section of their own (ov_mark), so entity_put is in the set
+        self.assertEqual(nb.set_outside(OPTIMISED, {2: '*'}, resident=('sf_draw',)), {'entity_put'})
+
+    def test_add_used(self):
+        once = nb.add_used('define void @f() {\n  ret void\n}\n', {'f'})
+        self.assertIn('@llvm.used = appending global [1 x ptr] [ptr @f], section "llvm.metadata"', once)
+        twice = nb.add_used(once, {'f', 'g'})
+        self.assertIn('@llvm.used = appending global [2 x ptr] [ptr @f, ptr @g], section "llvm.metadata"', twice)
+        self.assertEqual(nb.add_used(twice, {'g'}), twice)
+
+    @unittest.skipUnless(has_mips_clang(), 'needs clang 19 with the MIPS target (PATH=/usr/lib/llvm-19/bin:$PATH)')
+    def test_two_phase_compile_keeps_the_c_list(self):
+        """clang -Os drops put's dead words; the build's two steps (IR before any pass, @llvm.used, opt -Os) keep them, and without
+        additions the two steps give clang -Os's code."""
+        with tempfile.TemporaryDirectory() as d:
+            src, one, raw, two = (Path(d) / n for n in ('t.c', 'one.ll', 'raw.ll', 'two.ll'))
+            src.write_text(PUT_C)
+            subprocess.run(['clang'] + CF + ['-Os', '-S', '-emit-llvm', str(src), '-o', str(one)], check=True, capture_output=True)
+            subprocess.run(['clang'] + CF + ['-Os', '-Xclang', '-disable-llvm-passes', '-S', '-emit-llvm', str(src), '-o', str(raw)],
+                           check=True, capture_output=True)
+            protos = {n: {(r, s)} for n, (_, r, s) in nb.ir_abis(raw.read_text()).items()}
+            self.assertEqual(len(next(iter(protos['put']))[1]), 8)
+            self.assertFalse(nb.guest_abi(nb.ir_abis(one.read_text()), protos, 'put', False))
+            subprocess.run(['opt', '-Os', '-S', str(raw), '-o', str(two)], check=True, capture_output=True)
+            self.assertEqual(nb.ir_abis(two.read_text())['put'], nb.ir_abis(one.read_text())['put'])
+            raw.write_text(nb.add_used(raw.read_text(), {'put'}))
+            subprocess.run(['opt', '-Os', '-S', str(raw), '-o', str(two)], check=True, capture_output=True)
+            self.assertTrue(nb.guest_abi(nb.ir_abis(two.read_text()), protos, 'put', True))
+
+
 if __name__ == '__main__':
     unittest.main()

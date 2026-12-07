@@ -9,7 +9,9 @@ usage: natbuild.py STUNTFOX_DIR GBA_BUILD_DIR OUT_DIR
                  function, the guest-call stubs of Stunt Fox's assembly functions), sfnat_syms.ld (guest addresses of the tables left in the
                  ROM), sfnat_sections.txt (input section sizes, for the placement) and natbuild.log.
 Steps: copy the sources into OUT_DIR/b (gba.h replaced by ps1/merged/include/gba.h; tex.c's target("arm") attributes dropped in the copy),
-clang -Os -emit-llvm per file, irmem.py (guest memory model), llvm-link with sfmem.c, opt -Os (inlines the helpers), codegen for MIPS-I."""
+clang -emit-llvm per file before any pass (the C prototypes) and opt -Os on it (the functions that cross between native code and the
+interpreter in @llvm.used: their C parameter lists), irmem.py (guest memory model), llvm-link with sfmem.c, opt -Os (inlines the helpers),
+codegen for MIPS-I."""
 import os, re, shutil, subprocess, sys, json
 from b3_profile import choose_profile
 
@@ -113,22 +115,26 @@ STOCK_FUNCTIONS = {
 # Sets 1 and 2 come from a play profile of the merged game (private): what ran only while flying, and only on the ground.  Interpreted, the
 # flight bodies called each other through guest stubs and flying ran at 1.3 pictures a second at stock; the station's rooms, 18 pictures
 # a second walking, 27 with set 3 (emulated, stock).
+# Round 4: a static helper whose name is unique in the GBA build stays interpreted behind a guest stub (extract_stock_functions), so the
+# helpers the sets call every picture are named here: the planet's ground (gv, once a vertex, and covers), the space HUD's markers (marker,
+# project) and the foe counts and boss bar (sgx_*): about 12 % of a picture in space and 4 % flying went to interpreting them.
+# entity_put and swim_hold are resident (no set): flying calls them every tick too (man_follow puts Payback's man under the ship).
 OVERLAY_STOCK = {           # (with SFNAT_OV=1: native too, the flight bodies the interpreter otherwise runs)
-    'spacegame': ('sg_tick', 'sg_hud', 'lock_scan', 'sg_select', 'sg_ship_visible'),
-    'sgx': ('body_of', 'sgx_pickups', 'sgx_tick'),
-    'planet': ('pl_draw', 'horizon_quad', 'horizon_v', 'ring'),
+    'spacegame': ('sg_tick', 'sg_hud', 'lock_scan', 'sg_select', 'sg_ship_visible', 'marker', 'project'),
+    'sgx': ('body_of', 'sgx_pickups', 'sgx_tick', 'sgx_foes', 'sgx_boss_bar', 'sgx_boss_text'),
+    'planet': ('pl_draw', 'horizon_quad', 'horizon_v', 'ring', 'gv', 'covers'),
 }
 OVERLAYS = {
-    1: {'spacegame': ('sg_tick', 'sg_hud', 'lock_scan', 'sg_select'),
-        'sgx': ('sgx_tick', 'sgx_pickups'),
-        'planet': ('pl_draw', 'horizon_quad', 'horizon_v', 'ring'),
+    1: {'spacegame': ('sg_tick', 'sg_hud', 'lock_scan', 'sg_select', 'marker', 'project'),
+        'sgx': ('sgx_tick', 'sgx_pickups', 'sgx_foes', 'sgx_boss_bar', 'sgx_boss_text'),
+        'planet': ('pl_draw', 'horizon_quad', 'horizon_v', 'ring', 'gv', 'covers'),
         'ship': ('ship_update', 'look'),
         'props': ('hit_cell', 'prop_hit2', 'prop_hit'),
         'physics': ('space_hit',),
         'merge': ('city_near', 'city_hit', 'ent_box', 'street_at', 'vehicle_fire', 'ent_hurt', 'city_tag')},
     2: {'car': ('car_update',),
-        'merge': ('car_bump', 'draw_wet', 'draw_swimmer', 'swim_move', 'call_ship', 'swim_tick', 'camera_eyes', 'swim_in', 'entity_put',
-                  'car_kick', 'board', 'car_scale', 'car_take', 'sf_kick_far', 'swim_hold', 'dress',
+        'merge': ('car_bump', 'draw_wet', 'draw_swimmer', 'swim_move', 'call_ship', 'swim_tick', 'camera_eyes', 'swim_in',
+                  'car_kick', 'board', 'car_scale', 'car_take', 'sf_kick_far', 'dress',
                   'rag_knock', 'shore_find'),      # (these and car_knock: not in the play profile, but people knocked down on foot and by
         'ragdoll': ('pull', 'rag_throw', 'keep', 'settle', 'floor_at', 'blocked', 'limb', 'rag_pelvis', 'rag_tick', 'rag_draw',
                     'car_knock'),                   #  the car, a body in the water: with the ground's ragdolls; room in R1 for set 3)
@@ -249,6 +255,100 @@ def cross_cc(txt):
     if fast:
         txt = re.sub(r'\bfastcc ([^@\n]*@([\w.$]+)\()', lambda m: m.group(1) if m.group(2) in fast else m.group(0), txt)
     return txt, fast
+
+
+def _params(s):
+    """The parameters of one IR define line's argument list (top-level commas)."""
+    out, d, cur = [], 0, ''
+    for ch in s:
+        if ch in '([{<':
+            d += 1
+        elif ch in ')]}>':
+            d -= 1
+        if ch == ',' and d == 0:
+            out.append(cur)
+            cur = ''
+        else:
+            cur += ch
+    return [p.strip() for p in out + [cur] if p.strip()]
+
+
+_NOT_TYPE = {'internal', 'private', 'dso_local', 'hidden', 'protected', 'fastcc', 'ccc', 'noundef', 'signext', 'zeroext', 'nonnull',
+             'noalias', 'inreg', 'local_unnamed_addr', 'unnamed_addr', 'weak', 'external', 'default', 'nocapture', 'readonly', 'writeonly'}
+
+
+def ir_abis(txt):
+    """{function: (fastcc, return type, parameter shapes)} of every definition in an IR module's text: what decides how a caller hands over
+    the arguments (types, inreg, byval, sret) and reads the result, not the optimiser's other attributes."""
+    out = {}
+    for m in re.finditer(r'^define ([^@\n]*)@([\w.$]+)\((.*)\)([^\n]*)\{$', txt, re.M):
+        pre = re.sub(r'\b(?:range|dereferenceable|dereferenceable_or_null|nofpclass|align)\s*\([^)]*\)|\balign \d+', ' ', m.group(1))
+        ret = ' '.join(w for w in pre.split() if w not in _NOT_TYPE)
+        shape = []
+        for p in _params(m.group(3)):
+            d, q = 0, len(p)
+            for i, ch in enumerate(p):          # (the type: up to the first space outside brackets)
+                if ch in '([{<':
+                    d += 1
+                elif ch in ')]}>':
+                    d -= 1
+                elif ch == ' ' and d == 0:
+                    q = i
+                    break
+            w = p.split()
+            flags = [f for f in ('inreg', 'byval', 'sret') if f in w or any(x.startswith(f + '(') for x in w)]
+            shape.append(p[:q] + ''.join('/' + f for f in flags))
+        out[m.group(2)] = ('fastcc' in m.group(1).split(), ret, tuple(shape))
+    return out
+
+
+def set_outside(txt, sets, resident=()):
+    """The functions of a set that a function outside the set refers to, in one file's optimised IR (sets: {k: names or '*'}, as ov_mark
+    takes them).  Each goes through its __ov stub, which hands the C words to the interpreter while the set is out: its parameter list
+    must stay the C one (main: @llvm.used, guest_abi)."""
+    mine = {}
+    for k, fns in sets.items():
+        if fns == '*':
+            fns = [m.group(2) for m in re.finditer(r'^define ([^@\n]*)@([\w.$]+)\(([^\n]*)$', txt, re.M)
+                   if m.group(2) not in resident and 'alwaysinline' not in m.group(3) and ' section ' not in m.group(3)]
+        for f in fns:
+            mine[f] = k
+    out = set()
+    for m in re.finditer(r'^define [^@\n]*@([\w.$]+)\(', txt, re.M):
+        end = txt.find('\n}\n', m.end())
+        here = mine.get(m.group(1), 0)
+        for r in set(re.findall(r'@([\w.$]+)', txt[m.end():end if end >= 0 else len(txt)])):
+            if r in mine and mine[r] != here:
+                out.add(r)
+    return out
+
+
+def add_used(txt, names):
+    """names into the module's @llvm.used (no optimiser changes how a function in it is called, or drops it)."""
+    um = re.search(r'^@llvm\.used = appending global \[(\d+) x ptr\] \[(.*)\], section "llvm.metadata"$', txt, re.M)
+    have = set(re.findall(r'@([\w.$]+)', um.group(2))) if um else set()
+    names = sorted(set(names) - have)
+    if not names:
+        return txt
+    arr = ', '.join('ptr @%s' % n for n in names)
+    if um:
+        return txt[:um.start()] + '@llvm.used = appending global [%d x ptr] [%s, %s], section "llvm.metadata"' % (
+            int(um.group(1)) + len(names), um.group(2), arr) + txt[um.end():]
+    return txt + '\n@llvm.used = appending global [%d x ptr] [%s], section "llvm.metadata"\n' % (len(names), arr)
+
+
+def guest_abi(final, protos, name, strict):
+    """Does the optimised definition of name take its arguments and give its result as its C prototype does under O32 (the guest's and
+    the runtime's calls)?  fastcc differs from O32 only from the fifth argument word on (MIPS fastcc: $8..$15 for the stack words) and for
+    64-bit or byval arguments; strict: the C convention itself (cross_cc gives it to every function that crosses).  A function with no C
+    definition (sfport.c's, generated code) counts as right."""
+    f, ps = final.get(name), protos.get(name)
+    if f is None or not ps:
+        return True
+    fast, ret, shape = f
+    if (ret, shape) not in ps:
+        return False
+    return not fast or (not strict and len(shape) <= 4 and not any(s.split('/')[0] in ('i64', 'double') or 'byval' in s for s in shape))
 
 
 def extract_stock_functions(ir_path, requested, guest, counts, log):
@@ -396,6 +496,17 @@ def main():
     # Selected native scalar tables must never be classified as guest ROM
     # globals by irmem. All generated assets remain in the private build.
     rom -= keep_native
+    # Round 4 (rt.c B3_HOOK_FAST): keyhook.s's sf_hook_traffic stays Thumb assembly in the ROM, so every call from translated Payback went
+    # through the interpreter (three call sites in the loops that add people and traffic).  rt.c runs a MIPS twin of it, hk_traffic, on the
+    # live guest registers: its guest address and the host address of the byte it reads (traffic_add) come from the GBA build.
+    with open(os.path.join(out, 'sfnat_hooks.h'), 'w') as f:
+        f.write('/* generated by ps1/merged/natbuild.py from the GBA build (build directory only) */\n')
+        hk, ta = gs.get('sf_hook_traffic'), gs.get('traffic_add')
+        if hk and ta and gc['sf_hook_traffic'] == 1 and gc['traffic_add'] == 1 and hk[1] in 'tT' and ta[1] in 'dDbB' \
+                and ta[0] - 0x02000000 < 0x40000:
+            h = 0x801b0000 + ta[0] - 0x02000000         # (rt.c's EW: guest EWRAM in PS1 RAM; the asm takes its lui half and signed offset)
+            f.write('#define SF_HK_TRAFFIC 0x%08x\n#define SF_HK_TRAFFIC_ADD_HI 0x%04x\n#define SF_HK_TRAFFIC_ADD_LO %d\n'
+                    % (hk[0] & ~1, (h + 0x8000) >> 16, h - (((h + 0x8000) >> 16) << 16)))
     open(os.path.join(out, 'rom_globals.txt'), 'w').write('\n'.join(sorted(rom)) + '\n')
     open(os.path.join(out, 'native_globals.txt'), 'w').write('\n')
     lls = []
@@ -408,8 +519,25 @@ def main():
         m = re.match(r'\s*\[\s*\d+\]\s+\.data\s+\S+\s+([0-9a-f]+)\s+\S+\s+([0-9a-f]+)', line)
         if m:
             open(os.path.join(out, 'gba_data.txt'), 'w').write('0x%s 0x%s\n' % (m.group(1), m.group(2)))
+    # the functions the guest enters: the ROM's patches (build.py names them) and Stunt Fox's assembly (interpreted; its relocations name
+    # them): kept whole (@llvm.used) though the optimiser inlines them, so that the guest reaches native code, never the GBA copy
+    want = set(re.findall(r"'([A-Za-z_]\w*)'", open(os.path.join(sfdir, 'build.py')).read()))
+    for o in os.listdir(os.path.join(gbadir, 'merge')):
+        if o.endswith('.s.o'):
+            for line in run(['llvm-objdump', '-r', os.path.join(gbadir, 'merge', o)], log).splitlines():
+                p = line.split()
+                if len(p) == 3 and re.match(r'^[A-Za-z_]\w*$', p[2]):
+                    want.add(p[2])
+    want_guest = set(want)          # (the guest's own way in: these keep their C parameter lists in every file, below)
+    # ... and the stock functions asked for by name: a static one whose callers all stay interpreted (medals_init under sg_init) has no
+    # caller in this module and the optimiser would drop it; the interpreter finds it through the entry table like any other
+    want |= {f for fs in STOCK_FUNCTIONS.values() for f in fs}
+    if ov == '1':
+        want |= {f for fs in OVERLAY_STOCK.values() for f in fs}
     if os.path.exists(os.path.join(out, 'pin_report.txt')):
         os.remove(os.path.join(out, 'pin_report.txt'))
+    protos = {}                 # {function: {(return type, parameter shapes)}} as each file's C declares it (ir_abis, before any pass)
+    all_kept = set()
     for s in srcs:
         n = os.path.basename(s)[:-2]
         ll = os.path.join(ir, n + '.ll')
@@ -420,7 +548,40 @@ def main():
             gte_flags.append('-DSFNAT_PROJECTIVE_WALL')
         if fastwall == '1' and n == 'tex':
             gte_flags.append('-DSFNAT_FASTWALL')
-        run(['clang'] + CF + [opt, '-ffunction-sections', '-fdata-sections'] + inc + gte_flags + ['-S', '-emit-llvm', s, '-o', ll], log)
+        # clang's IR before any pass (the C prototypes), then the same -Os pipeline in opt (byte for byte the code of clang -Os) with the
+        # functions that cross between native code and the interpreter in @llvm.used (set_outside; guest_abi checks the result below)
+        raw = os.path.join(ir, n + '.raw.ll')
+        run(['clang'] + CF + [opt, '-ffunction-sections', '-fdata-sections'] + inc + gte_flags +
+            ['-Xclang', '-disable-llvm-passes', '-S', '-emit-llvm', s, '-o', raw], log)
+        rtxt = open(raw).read()
+        for f, (_, ret, shape) in ir_abis(rtxt).items():
+            protos.setdefault(f, set()).add((ret, shape))
+        # Kept: the functions the guest enters by design (want: build.py's hooks, the assembly's calls, the stock functions asked for by
+        # name; in a partial file, the functions asked for), and the functions of a set that code outside the set still calls once the
+        # file is optimised (set_outside; again with those kept, till nothing new).  Per-file -Os rewrites a static function that only
+        # direct calls in its file reach (dead arguments dropped, a struct by value split into the words its body reads): a call between
+        # native code and the interpreter then passes the wrong words (merge.c's entity_put in round 4, in the ground's set: Payback's man
+        # followed the Arwing with his z taken from the heading).
+        sets = {k: files[n] for k, files in OVERLAYS.items() if n in files} if ov == '1' else {}
+        defs = set(ir_abis(rtxt))
+        kept = want_guest & defs
+        if n in partial:                # (a function asked for that a function left interpreted calls: sg_init's medals_init; one the
+            for m in re.finditer(r'^define [^@\n]*@([\w.$]+)\(', rtxt, re.M):     # GBA build inlined calls nothing)
+                if m.group(1) not in partial[n] and m.group(1) in gs and gs[m.group(1)][1] in 'tT':
+                    end = rtxt.find('\n}\n', m.end())
+                    kept |= set(re.findall(r'@([\w.$]+)', rtxt[m.end():end if end >= 0 else len(rtxt)])) & set(partial[n]) & defs
+        for _ in range(4):
+            open(raw, 'w').write(add_used(rtxt, kept))
+            run(['opt', opt, '-S', raw, '-o', ll], log)
+            more = set_outside(open(ll).read(), sets, STOCK_FUNCTIONS.get(n, ())) - kept
+            if not more:
+                break
+            kept |= more
+        else:
+            raise SystemExit('natbuild: %s: the functions its sets share with other code keep changing' % n)
+        if kept:
+            log.write('C parameter lists kept in %s: %s\n' % (n, ' '.join(sorted(kept))))
+        all_kept |= kept
         run(['opt', '-passes=instnamer', '-S', ll, '-o', ll], log)     # (named values: the rewrite adds and drops instructions)
         if n in partial:
             extract_stock_functions(ll, partial[n], gs, gc, log)
@@ -496,20 +657,6 @@ def main():
     run([sys.executable, os.path.join(HERE, 'irmem.py'), port, prw, os.path.join(out, 'native_globals.txt'), os.path.join(out, 'rom_globals.txt')], log)
     linked = os.path.join(out, 'sf.bc')
     run(['llvm-link', '-o', linked, mem, prw] + span_ll + lls, log)
-    # the functions the guest enters: the ROM's patches (build.py names them) and Stunt Fox's assembly (interpreted; its relocations name
-    # them): kept whole (@llvm.used) though the optimiser inlines them, so that the guest reaches native code, never the GBA copy
-    want = set(re.findall(r"'([A-Za-z_]\w*)'", open(os.path.join(sfdir, 'build.py')).read()))
-    for o in os.listdir(os.path.join(gbadir, 'merge')):
-        if o.endswith('.s.o'):
-            for line in run(['llvm-objdump', '-r', os.path.join(gbadir, 'merge', o)], log).splitlines():
-                p = line.split()
-                if len(p) == 3 and re.match(r'^[A-Za-z_]\w*$', p[2]):
-                    want.add(p[2])
-    # ... and the stock functions asked for by name: a static one whose callers all stay interpreted (medals_init under sg_init) has no
-    # caller in this module and the optimiser would drop it; the interpreter finds it through the entry table like any other
-    want |= {f for fs in STOCK_FUNCTIONS.values() for f in fs}
-    if ov == '1':
-        want |= {f for fs in OVERLAY_STOCK.values() for f in fs}
     txt = run(['llvm-dis', linked, '-o', '-'], log)
     have = set(re.findall(r'^define [^@]*@([\w.$]+)\(', txt, re.M))
     keep = sorted(want & have)
@@ -530,6 +677,25 @@ def main():
     cc_txt, cc_names = cross_cc(run(['llvm-dis', optd, '-o', '-'], log))
     log.write('C convention for %d fastcc functions that cross to or from guest code or between sets: %s\n' % (
         len(cc_names), ' '.join(sorted(cc_names))))
+    # the guest's calls of native code and native code's guest calls pass their words as the C prototype says (O32): a function of a set
+    # called from outside it (its __ov stub, the guest copy while the set is out) and a function the guest enters by design must take them
+    # so, or the build stops; any other native function that does not is left out of the entry table (the guest runs its own copy)
+    final = ir_abis(cc_txt)
+    setof = {f: int(k) for f, k in re.findall(r'^define [^@\n]*@([\w.$]+)\([^\n]* section "\.ov(\d+)\.', cc_txt, re.M)}
+    crossing = set()
+    for m in re.finditer(r'^define [^@\n]*@([\w.$]+)\(', cc_txt, re.M):
+        end = cc_txt.find('\n}\n', m.end())
+        for r in set(re.findall(r'@([\w.$]+)', cc_txt[m.end():end if end >= 0 else len(cc_txt)])):
+            if r in setof and setof[r] != setof.get(m.group(1), 0):
+                crossing.add(r)
+    wrong = sorted(f for f in crossing if not guest_abi(final, protos, f, True)) + \
+        sorted(f for f in ((want_guest & set(keep)) | all_kept) - crossing if not guest_abi(final, protos, f, False))
+    if wrong:
+        raise SystemExit('natbuild: native functions the guest calls, or that call the guest copy of each other, without their C parameter '
+                         'list or convention (natbuild.log: "C parameter lists kept"; set_outside): ' + ' '.join(wrong))
+    abi_bad = {f for f in final if not guest_abi(final, protos, f, False)}
+    log.write('native functions whose optimised parameter list or convention is not their C one (no entry for the guest): %s\n'
+              % ' '.join(sorted(abi_bad)))
     cc_txt, n_al = pinned_align(cc_txt)
     log.write('pinned variables: %d accesses above the alignment of their GBA address after the whole-module optimiser (clamped; '
               'pin.py clamps what the per-file optimiser raised)\n' % n_al)
@@ -625,7 +791,7 @@ def main():
     log.write('weak native entries overridden by interpreted strong ones: %s\n' % ' '.join(weak_over))
     ents, iw = [], []
     for n, t in defined.items():
-        if t in 'Tt' and n in gsyms and gcount[n] == 1 and gsyms[n][1] in 'Tt' and not n.startswith('__sf_'):
+        if t in 'Tt' and n in gsyms and gcount[n] == 1 and gsyms[n][1] in 'Tt' and not n.startswith('__sf_') and n not in abi_bad:
             # Stunt Fox's IWRAM code (0x03...) goes to a table of its own: on the PS1 IWRAM keeps Payback's code at those addresses
             # (hot_install copies nothing), so sfglue.h takes such a target as ours only when Stunt Fox's interpreted code calls it
             (iw if gsyms[n][0] >> 24 == 3 else ents).append((gsyms[n][0] & ~1, n))

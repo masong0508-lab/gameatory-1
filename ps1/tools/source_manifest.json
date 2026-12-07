@@ -222,7 +222,7 @@
     {
       "source": "stage19/ps1rt/rt.c",
       "target": "ps1rt/rt.c",
-      "sha256": "bb9bb0eae39b5ef4ecc687a58df71bd2171ce02bcc06ae73e68f420bebea2068"
+      "sha256": "ed73d696b7bae16dc65c1a168f9ee325a950ee6829867d0a772aba41e0445201"
     },
     {
       "source": "stage19/rd/doll.c",
@@ -817,7 +817,7 @@
     {
       "source": "merged/README.md",
       "target": "merged/README.md",
-      "sha256": "70cfac6cc55afe4a76eaf22bb634e05f87e9bb41f87f2cbc035019ab5a11ecc8"
+      "sha256": "acac66da4c400420852472f4f766dc0bdf2a6220051b4bcd54d82c74a831356d"
     },
     {
       "source": "merged/irmem.py",
@@ -827,7 +827,7 @@
     {
       "source": "merged/natbuild.py",
       "target": "merged/natbuild.py",
-      "sha256": "fed6c7b0bc3f8ca456d22a252fdb5e898d344b1e4633b3aeda68edcad3b53df1"
+      "sha256": "ebef37960cf4d1632ae783f357f4b18fd4c9972c0d8c0b1f0b869efe5bf95456"
     },
     {
       "source": "merged/pin.py",
@@ -842,7 +842,7 @@
     {
       "source": "merged/place.py",
       "target": "merged/place.py",
-      "sha256": "70085de334136cd18779a09829a38891a94ebca96cc35b51984b4a107375e5c7"
+      "sha256": "ba898f2513078309e7d93aeca7e9592ac909cf09822faae5ba5503ceb4cb50bf"
     },
     {
       "source": "merged/sf3stub.c",
@@ -887,7 +887,7 @@
     {
       "source": "merged/b3_profile.py",
       "target": "merged/b3_profile.py",
-      "sha256": "9d2ca3a2859b933191b9b96fbdce51452c4446ab5d4cd1fed5be662ce27b850c"
+      "sha256": "c5c7eb6d76071913079300e367548cd636c5bc1e7a6cc2ab1231a1827c66651c"
     },
     {
       "source": "stage19/ps1rt/b3_cache.h",
