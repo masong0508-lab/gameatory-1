@@ -50,6 +50,13 @@ _Static_assert(B3_EXT_SEED_COUNT<=SF_NAT_EXT_N,"expanded cache seed bounds");
    between the helper table and the ROM page-table area (0x80028040..0x8002a000) that nothing else uses; it is part of the EXE image (the BIOS loads and
    flushes it with the rest), so it needs no loading of its own */
 #define RTCOLD __attribute__((noinline,section(".rtcold.text")))
+/* Stock speed: runtime code behind native Stunt Fox (merged/place.py keeps RT_SPILL bytes for it).  The runtime's own region is full; what
+   goes there runs a few hundred times a second at most. */
+#ifdef MERGED_NATIVE
+#define RTSPILL __attribute__((noinline,section(".rt.spill.text")))
+#else
+#define RTSPILL __attribute__((noinline))
+#endif
 #define EW ((u8*)0x801b0000)
 #define IW ((u8*)0x801f0000)
 #define PAL ((u8*)0x80180000)
@@ -97,9 +104,9 @@ void fl_poll(void);
 #define ROM_NPG 2048u
 #endif
 #ifdef B3_IW_BLOCK
-__asm__(".globl ip_guest_iw\n.set ip_guest_iw, 0x801f0000\n");
+__asm__(".globl ip_guest_iw\nip_guest_iw = 0x801f0000\n");
 #endif
-__asm__(".globl rom_pg\n.set rom_pg, 0x8002a000\n");
+__asm__(".globl rom_pg\nrom_pg = 0x8002a000\n");
 static u32 g_pres, g_gframes;   /* presented pictures, guest (GBA) frames */
 u32 g_flips;                    /* display-start changes (flip_to, the CD error and fatal screens): g_pres counts present() STARTS, so a picture
                                    can reach the screen with no g_pres step between two looks (issue #15); count pictures with this one */
@@ -153,6 +160,236 @@ u32 pad_cd_off;   /* TEST ONLY: P6 on and off from one level state.  The session
 #define CD2 (*(volatile u8*)0x1F801802)
 #define CD3 (*(volatile u8*)0x1F801803)
 #define IMASK (*(volatile u32*)0x1F801074)
+/* Stock speed (FL_IRQ, with B3_NATIVE_VBLANK): the finished picture is shown by the vertical-blank interrupt itself.  Polled (fl_poll), a
+   flip needs a poll point within the blank's first 16 lines; native Stunt Fox code has few, so a finished picture waited about two more
+   blanks for one, and the next present() waited for a blank in a loop when none had come (vsync: 2 to 9 % of the time in a level).
+   The handler (the only interrupt source is the vertical blank; the test-only PC sampler adds root counter 0) counts the blank (fl_vbl)
+   (only while it is enabled in I_MASK) and, if a flip is asked for (fl_cmd: the GP1 display-start word) and the GPU has finished drawing (no DMA2, ready for commands and
+   DMA), writes it and sets fl_done; the bookkeeping (fl_fin) stays with fl_poll/fl_sync in the main code.  It uses $k0/$k1 only and
+   keeps $at/$v0 in fixed words, never on a stack: translated code uses $29 as a scratch register.  An exception that is not an
+   interrupt goes on to the kernel's vector code (its four words are copied to irq_orig).  As the kernel does, the handler returns
+   behind a GTE command at EPC: the CPU has run it already when it takes the interrupt. */
+#if defined(B3_NATIVE_VBLANK) && !defined(CDSIM) && !defined(NO_FL_IRQ)
+#define FL_IRQ 1
+#define FL_IMASK 1u
+volatile u32 fl_vbl, fl_cmd, fl_done;
+u32 fl_irq_on, fl_nirq;        /* (rig) the handler is in; flips it did */
+#define FL_IRQ_ASM \
+"  lui   $27,0x1f80\n" \
+"  lw    $1,0x1070($27)\n" \
+"  lw    $2,0x1074($27)\n" \
+"  nop\n" \
+"  and   $1,$1,$2\n" \
+"  andi  $1,$1,1\n" \
+"  beqz  $1,15f\n" \
+"  nop\n" \
+"  lui   $2,%hi(fl_vbl)\n" \
+"  lw    $1,%lo(fl_vbl)($2)\n" \
+"  nop\n" \
+"  addiu $1,$1,1\n" \
+"  sw    $1,%lo(fl_vbl)($2)\n" \
+"  lui   $2,%hi(fl_cmd)\n" \
+"  lw    $1,%lo(fl_cmd)($2)\n" \
+"  nop\n" \
+"  beqz  $1,14f\n" \
+"  nop\n" \
+"  lw    $2,0x10a8($27)\n" \
+"  nop\n" \
+"  srl   $2,$2,24\n" \
+"  andi  $2,$2,1\n" \
+"  bnez  $2,14f\n" \
+"  nop\n" \
+"  lw    $2,0x1814($27)\n" \
+"  nop\n" \
+"  srl   $2,$2,26\n" \
+"  andi  $2,$2,5\n" \
+"  xori  $2,$2,5\n" \
+"  bnez  $2,14f\n" \
+"  nop\n" \
+"  sw    $1,0x1814($27)\n" \
+"  lui   $2,%hi(fl_cmd)\n" \
+"  sw    $0,%lo(fl_cmd)($2)\n" \
+"  lui   $2,%hi(fl_done)\n" \
+"  sw    $1,%lo(fl_done)($2)\n" \
+"  lui   $2,%hi(fl_nirq)\n" \
+"  lw    $1,%lo(fl_nirq)($2)\n" \
+"  nop\n" \
+"  addiu $1,$1,1\n" \
+"  sw    $1,%lo(fl_nirq)($2)\n" \
+"14: addiu $1,$0,-2\n" \
+"  sw    $1,0x1070($27)\n" \
+"15:\n"
+#else
+#define FL_IMASK 0u
+#define FL_IRQ_ASM
+#endif
+#ifdef PCSAMP
+/* TEST-ONLY (-DPCSAMP): where the CPU's time goes, without the bias of one sample per emulated picture.  Root counter 0 (system clock, back
+   to 0 at PCSAMP_TGT) raises an interrupt about 2000 times a second; pcs_handler notes the interrupted pc, $ra, the guest pc of the innermost
+   interpreter frame, the interpreter depth and the region tag (pcs_tag) in pcs_ring, which the rig reads after every emulated frame.  The
+   handler uses $k0/$k1 only and keeps $at/$v0 in fixed words, never on a stack: translated code uses $29 as a scratch register.  An
+   exception that is not an interrupt goes on to the kernel's vector code (its four words are copied to pcs_orig).  As the kernel does, the
+   handler returns behind a GTE command at EPC: the CPU has run it already when it takes the interrupt. */
+#ifndef PCSAMP_TGT
+#define PCSAMP_TGT 16927
+#endif
+#define PCS_N 64u
+#define PCS_RING 0x80179c00u       /* the last 1 KiB below the PPU scratch (0x8017a000), free behind native Stunt Fox's R2 part (checked at boot): the runtime's own BSS has no room */
+u32 pcs_n, pcs_tag, pcs_save[2], pcs_other_n, pcs_gte_n, pcs_orig[6];
+#define PCS_TAG(v,x) u32 v=pcs_tag; pcs_tag=(x)
+#define PCS_UNTAG(v) (pcs_tag=(v))
+#define PCS_NOINLINE __attribute__((noinline))    /* one copy of a tagged wait: the cold runtime code has no room for more */
+extern void pcs_handler(void);
+extern u32 ip_depth;
+__asm__(
+".set push\n.set noreorder\n.set noat\n.text\n.globl pcs_handler\n.type pcs_handler,@function\n"
+"pcs_handler:\n"
+"  lui   $26,%hi(pcs_save)\n"
+"  addiu $26,$26,%lo(pcs_save)\n"
+"  sw    $1,0($26)\n"
+"  sw    $2,4($26)\n"
+"  mfc0  $27,$13\n"
+"  nop\n"
+"  andi  $27,$27,0x7c\n"
+"  bnez  $27,2f\n"
+"  nop\n"
+FL_IRQ_ASM
+"  lui   $27,0x1f80\n"
+"  lw    $1,0x1070($27)\n"
+"  nop\n"
+"  andi  $1,$1,0x10\n"
+"  beqz  $1,6f\n"
+"  nop\n"
+"  lui   $27,%hi(pcs_n)\n"
+"  addiu $27,$27,%lo(pcs_n)\n"
+"  lw    $2,0($27)\n"
+"  nop\n"
+"  addiu $1,$2,1\n"
+"  sw    $1,0($27)\n"
+"  andi  $2,$2,63\n"
+"  sll   $2,$2,4\n"
+"  lui   $27,0x8017\n"
+"  ori   $27,$27,0x9c00\n"
+"  addu  $27,$27,$2\n"
+"  mfc0  $1,$14\n"
+"  nop\n"
+"  sw    $1,0($27)\n"
+"  sw    $31,4($27)\n"
+"  lui   $1,%hi(pcs_tag)\n"
+"  addiu $1,$1,%lo(pcs_tag)\n"
+"  lw    $1,0($1)\n"
+"  lui   $2,%hi(ip_depth)\n"
+"  addiu $2,$2,%lo(ip_depth)\n"
+"  lw    $2,0($2)\n"
+"  sll   $1,$1,16\n"
+"  or    $1,$1,$2\n"
+"  sw    $1,12($27)\n"
+"  blez  $2,1f\n"
+"  move  $1,$0\n"
+"  addiu $2,$2,-1\n"
+"  sll   $2,$2,7\n"
+"  lui   $1,%hi(ip_slab)\n"
+"  addiu $1,$1,%lo(ip_slab)\n"
+"  addu  $2,$2,$1\n"
+"  lw    $1,68($2)\n"
+"  nop\n"
+"1: sw   $1,8($27)\n"
+"  lui   $27,0x1f80\n"
+"  addiu $1,$0,-17\n"
+"  sw    $1,0x1070($27)\n"
+"  lw    $1,0x1104($27)\n"
+"6: lw   $2,4($26)\n"
+"  lw    $1,0($26)\n"
+"  mfc0  $26,$14\n"
+"  nop\n"
+"  lw    $27,0($26)\n"
+"  nop\n"
+"  srl   $27,$27,25\n"
+"  xori  $27,$27,0x25\n"
+"  bnez  $27,3f\n"
+"  nop\n"
+"  lui   $27,%hi(pcs_gte_n)\n"
+"  addiu $27,$27,%lo(pcs_gte_n)\n"
+"  sw    $26,0($27)\n"
+"  addiu $26,$26,4\n"
+"3: jr   $26\n"
+"  .word 0x42000010\n"        /* rfe */
+"2: lui  $27,%hi(pcs_other_n)\n"
+"  addiu $27,$27,%lo(pcs_other_n)\n"
+"  lw    $2,0($27)\n"
+"  nop\n"
+"  addiu $2,$2,1\n"
+"  sw    $2,0($27)\n"
+"  lw    $2,4($26)\n"
+"  lw    $1,0($26)\n"
+"  lui   $26,%hi(pcs_orig)\n"
+"  addiu $26,$26,%lo(pcs_orig)\n"
+"  jr    $26\n"
+"  nop\n"
+".size pcs_handler,.-pcs_handler\n.set pop\n");
+#else
+#define PCS_TAG(v,x) do{}while(0)
+#define PCS_UNTAG(v) ((void)0)
+#define PCS_NOINLINE
+#ifdef FL_IRQ
+u32 pcs_save[2], pcs_orig[6];
+extern void pcs_handler(void);
+__asm__(
+".set push\n.set noreorder\n.set noat\n.text\n.globl pcs_handler\n.type pcs_handler,@function\n"
+"pcs_handler:\n"
+"  lui   $26,%hi(pcs_save)\n"
+"  addiu $26,$26,%lo(pcs_save)\n"
+"  sw    $1,0($26)\n"
+"  sw    $2,4($26)\n"
+"  mfc0  $27,$13\n"
+"  nop\n"
+"  andi  $27,$27,0x7c\n"
+"  bnez  $27,2f\n"
+"  nop\n"
+FL_IRQ_ASM
+"  lw    $2,4($26)\n"
+"  lw    $1,0($26)\n"
+"  mfc0  $26,$14\n"
+"  nop\n"
+"  lw    $27,0($26)\n"
+"  nop\n"
+"  srl   $27,$27,25\n"
+"  xori  $27,$27,0x25\n"
+"  bnez  $27,3f\n"
+"  nop\n"
+"  addiu $26,$26,4\n"
+"3: jr   $26\n"
+"  .word 0x42000010\n"        /* rfe */
+"2: lw   $2,4($26)\n"
+"  lw    $1,0($26)\n"
+"  lui   $26,%hi(pcs_orig)\n"
+"  addiu $26,$26,%lo(pcs_orig)\n"
+"  jr    $26\n"
+"  nop\n"
+".size pcs_handler,.-pcs_handler\n.set pop\n");
+#endif
+#endif
+#ifdef IPTRACE
+/* TEST-ONLY (-DIPTRACE): who enters the interpreter and which cold calls keep reaching cold_find.  Two tables of 96 x {key, count, sum, last}
+   in the free end of R2 (below the PC sampler's ring), cleared and read by the test rig: IPT_A by interpreter entry (sum = instructions
+   interpreted, last = the guest lr), IPT_B by h_miss target that cold_find knew (sum = times the call site was linked or queued,
+   last = the host return address). */
+#define IPT_A 0x80179000u
+#define IPT_B 0x80179600u
+u32 ipt_over;
+static __attribute__((noinline)) void ipt_note(u32 tab,u32 key,u32 add,u32 last){
+  volatile u32*t=(volatile u32*)tab; u32 k=((key>>1)^(key>>9))%96u;
+  for(u32 q=0;q<96;q++){ volatile u32*e=t+4*((k+q)%96u); if(e[0]==key||!e[0]){ e[0]=key; e[1]++; e[2]+=add; e[3]=last; return; } }
+  ipt_over++; }
+#define IPT_NOTE(tab,key,add,last) ipt_note((tab),(key),(add),(last))
+#else
+#define IPT_NOTE(tab,key,add,last) ((void)0)
+#endif
+#ifdef PCSAMP
+#define PCS_IMASK (0x10u|FL_IMASK)
+#else
+#define PCS_IMASK FL_IMASK
+#endif
 extern const u32 CD_ROM_LBA, CD_COLD_LBA, CD_COLD_PAGES, CD_SNAP_LBA, CD_SNAP_N, CD_SNAPST_LBA;
 #ifndef PCACHE_ADDR
 #define PCACHE_ADDR 0x80138000
@@ -173,8 +410,9 @@ extern const u32 CD_ROM_LBA, CD_COLD_LBA, CD_COLD_PAGES, CD_SNAP_LBA, CD_SNAP_N,
  * variants reject overlap with resident pages or a relocated ragdoll module.
  */
 __attribute__((used)) static void ps1_memory_layout(void){
-  __asm__ volatile(".globl __ps1_pcache_start\n.set __ps1_pcache_start, %0\n"
-                   ".globl __ps1_pcache_end\n.set __ps1_pcache_end, %1\n"
+  /* (sym = value, not .set sym, value: clang -S drops a MIPS .set assignment, and RT_DSLOT=1 assembles the runtime from clang -S) */
+  __asm__ volatile(".globl __ps1_pcache_start\n__ps1_pcache_start = %0\n"
+                   ".globl __ps1_pcache_end\n__ps1_pcache_end = %1\n"
                    : : "i"(PCACHE_ADDR), "i"(PCACHE_ADDR+NSLOT*4096u));
 }
 static u32 slot_owner[NSLOT], slot_next, cd_ready;
@@ -187,6 +425,19 @@ u32 cd_retries, cd_timeouts, cd_int5, cd_badsec, cd_reinits, cd_drained, cd_fail
 u32 cdda_ended;          /* INT4 (end of a CD-DA track) seen by the data driver; hw_cdda.h acts on it */
 static u32 cd_mode=0xffu, cd_reading;   /* the drive's mode as last set (Setmode), and "ReadN still running" (the Pause is sent lazily) */
 static u8 cd_stat;
+#ifdef CDT_PROF
+/* TEST-ONLY: hblank lines spent in each step of the data reads (rig): 0 music hold, 1 Setmode, 2 Setloc, 3 ReadN answer, 4 first
+   sector (the seek), 5 the other sectors, 6 reads, 7 Pause at a picture, 8 those pauses, 9 music resume, 10 resumes, 11 sectors */
+u32 cdt[12]; static u32 cdt_t;
+static u32 cdt_lap(void){ u32 t=RC1_VAL&0xffff, d=(t-cdt_t)&0xffff; cdt_t=t; return d; }
+#define CDT(i) (cdt[i]+=cdt_lap())
+#define CDT0() ((void)cdt_lap())
+#define CDTN(i) (cdt[i]++)
+#else
+#define CDT(i) ((void)0)
+#define CDT0() ((void)0)
+#define CDTN(i) ((void)0)
+#endif
 #ifndef CDSIM
 /* psx-spx "CDROM Controller I/O Ports": 1F801800h = index/status (bit 5 response FIFO not empty, bit 6 DRQSTS data request, bit 7 BUSYSTS);
    index 1: 1F801803h read = interrupt flags (bits 0-2 = INT1..INT5), write = acknowledge (bits 0-4) / bit 6 reset the parameter FIFO;
@@ -207,9 +458,22 @@ static u32 cd_waitint(u32 lim){
    psx-spx: responses queue up behind an unacknowledged one, so a command must never be sent with an interrupt pending */
 static void cd_drain(void){
   for(u32 k=0;k<16;k++){ u32 f=cd_flags(); if(!f) return; if(f==4) cdda_ended=1; cd_result(0); cd_ack(); cd_drained++; for(volatile u32 d=0;d<64;d++){} } }
+#ifdef CD_LAZY_PAUSE
+/* Stock speed: the Pause sent at a picture after a data read (cd_idle) no longer waits there for its second response.  On SwanStation at
+   stock that wait was 46-60 ms after every page read from the disc (a third of each miss; 5 % of a walk that reads pages), while the game
+   could have run.  The second response is taken before the next command instead (cd_pdone), by which time it has nearly always come: a
+   command is never sent with the Pause still running.  cd_idle_mode: 0 waits as before, 1 (the default) takes it later, 2 sends no Pause
+   at a picture at all (TEST-ONLY: the drive reads on, which a data read past the end of the track would report as the music's end). */
+static u32 cd_done(u8*r);
+static u32 cd_pdone;
+u32 cd_idle_mode=CD_LAZY_PAUSE;
+#endif
 /* send a command: returns the interrupt of its first response (3 = acknowledged, 5 = error, 0 = no answer), the response bytes in r.
    Sector interrupts (INT1) of a read still in progress and INT4 (end of track) that arrive first are acknowledged and skipped. */
 static u32 cd_cmd(u8 c,const u8*p,int n,u8*r){
+#ifdef CD_LAZY_PAUSE
+  if(cd_pdone){ u8 q[8]; cd_pdone=0; CDT0(); cd_done(q); CDT(7); }
+#endif
   cd_drain();
   hl_start(); while(CD0&0x80){ if(hl_past()>HL_RESP){ cd_timeouts++; break; } }        /* BUSYSTS: the previous command is still being taken */
   CD0=1; CD3=0x40;                                                                        /* reset the parameter FIFO */
@@ -251,7 +515,7 @@ int sv_load(u8*ee,u32 n) RTCOLD;          /* rc7: once, at the first save-chip a
 #endif
 #if defined(CDPADPOLL) && !defined(CDSIM)
 __attribute__((noinline)) static void cd_padpoll(u32 lines){ u32 t=RC1_VAL&0xffff; if(((t-pad_cdt)&0xffff)<lines) return; pad_cdt=t;
-  u32 dn=0x3ffu&~runtime_pad_poll(); pad_cdlat|=dn&~pad_cddn; pad_cddn=dn; pad_latch|=pad_raw; CDSTAT_INC(pad_cdpolls); }
+  PCS_TAG(pt,5); u32 dn=0x3ffu&~runtime_pad_poll(); PCS_UNTAG(pt); pad_cdlat|=dn&~pad_cddn; pad_cddn=dn; pad_latch|=pad_raw; CDSTAT_INC(pad_cdpolls); }
 #endif
 #ifndef CDSIM
 void cdda_init(void) RTCOLD;              /* rc7: once, at boot */
@@ -288,7 +552,10 @@ static void cd_resume(void){}
    924h bytes: the address header comes with the data; the data mode is hw_cdda.h cdda_dmode) */
 static RTCOLD void cd_init(void){      /* rc7 .rtcold: at the first read and on every fourth failed pass */
 
-  u8 r[8]; IMASK=0; if(cd_ready) cd_reinits++; cd_ready=1;
+  u8 r[8]; IMASK=PCS_IMASK; if(cd_ready) cd_reinits++; cd_ready=1;
+#ifdef CD_LAZY_PAUSE
+  cd_pdone=0;                                                     /* Init aborts whatever the drive does; its answers are acknowledged below */
+#endif
   cd_ack(); CD0=0; CD3=0x00; CD0=1; CD2=0x1f;                     /* acknowledge everything, data FIFO reset, all interrupt sources enabled (HINTMSK 1Fh) */
   cd_cmd(0x01,0,0,r);                                             /* Getstat */
   if(cd_cmd(0x0a,0,0,r)==3) cd_done(r);                           /* Init */
@@ -311,11 +578,18 @@ static int cd_pass(u32 lba,u32 n,u8*dst,u32*left){
   CDSTAT_INC(cd_npass);
   u32 first=0; while(first<n&&((cd_map[first>>5]>>(first&31))&1)) first++;
   u32 a=lba+first+150; u8 p[3]={bcd(a/4500),bcd((a/75)%60),bcd(a%75)}, r[8];
+  CDT0();
   if(cd_cmd(0x02,p,3,r)!=3) return -1;                            /* Setloc */
+  CDT(2);
   if(cd_cmd(0x06,0,0,r)!=3) return -1;                            /* ReadN: INT3 now, then INT1 for every sector */
+  CDT(3);
   cd_reading=1; u32 lim=HL_LONG, got=0, junk=0;
   while(*left){
     u32 f=cd_waitint(lim); cd_result(r);
+#ifdef CDT_PROF
+    if(lim==HL_LONG) CDT(4); else CDT(5);
+    CDTN(11);
+#endif
     if(f!=1){ cd_ack(); if(f==4){ cdda_ended=1; continue; } if(f==5) cd_int5++; return -1; }
     CD0=0; CD3=0x00; CD3=0x80;                                    /* BFRD: reset the data FIFO, then load this sector into it */
     hl_start(); while(!(CD0&0x40)&&hl_past()<200){}               /* DRQSTS: the data is there */
@@ -346,11 +620,18 @@ static void cd_read0(u32 lba,u32 nsec,u8*dst);
 static void cd_read(u32 lba,u32 nsec,u8*dst){ u32 t=sp_now(); cd_read0(lba,nsec,dst); u32 l=sp_now()-t; sp_acc[SP_CDL]+=l; if(!sp_inpres) sp_acc[SP_CDX]+=l; }
 #define cd_read cd_read0
 #endif
+#if defined(PCSAMP) && !defined(SPEEDPROF)
+static void cd_read0(u32 lba,u32 nsec,u8*dst);
+static void cd_read(u32 lba,u32 nsec,u8*dst){ PCS_TAG(t,2); cd_read0(lba,nsec,dst); PCS_UNTAG(t); }
+#define cd_read cd_read0
+#endif
 /* read nsec consecutive 2048-byte sectors starting at disc LBA into dst.  The drive is left reading: cd_idle() (once per presented picture)
    pauses it, so a read that follows at once costs no Pause and no seek back.  CD audio stays held until cd_resume() finds the disc quiet. */
 static void cd_read(u32 lba,u32 nsec,u8*dst){
   while(nsec>CD_RUN){ cd_read(lba,CD_RUN,dst); lba+=CD_RUN; nsec-=CD_RUN; dst+=CD_RUN*2048; }
+  CDT0();
   cdda_hold();                                                    /* a data seek ends CD-DA playback: remember the position, pause */
+  CDT(0); CDTN(6);
   CDSTAT_INC(cd_nreq);
   if(!cd_ready) cd_init();
   for(u32 i=0;i<CD_RUN/32;i++) cd_map[i]=0;
@@ -366,7 +647,10 @@ static void cd_read(u32 lba,u32 nsec,u8*dst){
 #ifdef CD_FAILTEST
     if(ft_left){ ft_left--; hl_start(); while(hl_past()<1600u){} } else
 #endif
-    if(cd_setmode(cdda_dmode())==3) e=cd_pass(lba,nsec,dst,&left);
+    CDT0();
+    u32 sm=cd_setmode(cdda_dmode());
+    CDT(1);
+    if(sm==3) e=cd_pass(lba,nsec,dst,&left);
     if(!e) break;
     if(left<l0) fails=0;
     fails++; cd_retries++;
@@ -381,13 +665,26 @@ static void cd_read(u32 lba,u32 nsec,u8*dst){
   cd_sectors+=nsec; cd_rd_gf=g_gframes;
   if(cd_err_on) cd_error_gone();                                  /* the disc reads again: the next picture replaces the message */
 }
-#ifdef SPEEDPROF
+#if defined(SPEEDPROF) || defined(PCSAMP)
 #undef cd_read
 #endif
 /* at the start of present(): pause a data read left running since the last picture */
-static void cd_idle(void){ if(cd_reading) cd_pause(); }
+static void cd_idle(void){
+  if(!cd_reading) return;
+#ifdef CD_LAZY_PAUSE
+  if(cd_idle_mode==2) return;
+  if(cd_idle_mode==1){ u8 r[8]; CDT0(); u32 f=cd_cmd(0x09,0,0,r); cd_reading=0; if(f==3) cd_pdone=1; CDT(7); CDTN(8); return; }
+#endif
+  CDT0(); cd_pause(); CDT(7); CDTN(8); }
 /* at the end of present(): CD audio held for data reads comes back once the disc has been quiet for a while (hw_cdda.h) */
-static void cd_resume(void){ cdda_idle(); }
+static void cd_resume(void){
+#ifdef CDT_PROF
+  extern u32 cdda_resumes;
+  u32 r0=cdda_resumes; CDT0(); cdda_idle(); if(cdda_resumes!=r0){ CDT(9); CDTN(10); }
+#else
+  cdda_idle();
+#endif
+}
 #endif
 #ifdef DISP_PROF
 /* TEST-ONLY (stage 20 dispatch measurements): where the time of a level-loop iteration goes, in hblank lines (RC1, 15734 per second).  RC1 is
@@ -431,7 +728,6 @@ static void dsp_phase(u32 ra){
 #if !defined(MERGED_NATIVE) || !defined(MERGED) || !defined(PCACHE1) || !defined(B3_SPU_CDDA_ONLY) || defined(CDSIM)
 #error "B3_SPU_CACHE requires hardware merged native single-page CDDA-only profile and explicit B3_SPU_CDDA_ONLY reservation"
 #endif
-#include "b3_spu_cache.h"
 #endif
 #define RP_MAX 64
 static u16 fr_pg[RP_MAX+NSLOT+SF_NAT_EXT_N];         /* page+1 held by each frame, 0 = empty: frames 0..pool_rp-1 are resident pages (rompack), then the slots */
@@ -441,6 +737,17 @@ static u8 pg_fr[ROM_NPG] __attribute__((section(".dl.bss.pg_fr")));       /* (B1
 static u8 pg_fr[2048] __attribute__((section(".sf.bss.pg_fr")));
 #endif                  /* frame+1 that holds each page (mapped or unmapped by the hand), 0 = not in RAM */
 _Static_assert(RP_MAX+NSLOT+SF_NAT_EXT_N<255, "pg_fr holds frame+1 in a byte");
+#ifdef B3_SPU_CACHE
+/* The second-level store (b3_spu_cache.h): its tables lie in the renderer region's BSS (cleared in main), the copy of a page
+   that sits in a RAM frame is the first to be replaced, and a copy that changes tier passes through the cold loader's 4 KiB scratch (rt.c
+   cold loading reads into it and looks at it at once: no page fault falls in between). */
+#define B3_L2_NPG ROM_NPG
+#define B3_L2_DATA __attribute__((section(".sf.bss.l2")))
+#define B3_L2_RESIDENT(pg) (pg_fr[(pg)]!=0)
+#define B3_L2_BOUNCE ((u8*)__veneer_scratch)
+#define B3_L2_CODE RTSPILL
+#include "b3_spu_cache.h"
+#endif
 static u32 rom_pool, pool_rp, pool_hand, rom_soft;
 #if SF_NAT_EXT_N
 static u32 b3_ext_hand;
@@ -461,11 +768,20 @@ static u32 cold_m5; static void cold_all(void); static int pal_bg_zero(void);
 #ifdef PCPAIR
 static u32 rom_pairs;   /* speed item M3: fetches that read the aligned page pair */
 #endif
+#ifdef B3_MISS_RUN
+/* frames that hold a page read ahead (mr_read) that nothing has read yet: when such a page leaves RAM, its copy in the store is made the
+   oldest, so a read-ahead page that was not wanted never pushes out a page that was */
+static u32 mr_pf[(RP_MAX+NSLOT+SF_NAT_EXT_N+31)/32];
+u32 mr_unused;          /* read-ahead pages that left RAM unread (rig) */
+#define MR_SET(f) (mr_pf[(f)>>5]|=1u<<((f)&31))
+#define MR_CLR(f) (mr_pf[(f)>>5]&=~(1u<<((f)&31)))
+#define MR_TEST(f) ((mr_pf[(f)>>5]>>((f)&31))&1u)
+#else
+#define MR_CLR(f) ((void)0)
+#endif
 /* frame f gets page pg (data already in it): the maps both ways */
 static void pool_set(u32 f,u32 pg){
-#ifdef B3_SPU_CACHE
-  b3_spu_forget(pg);
-#endif
+  MR_CLR(f);
   fr_pg[f]=pg+1; pg_fr[pg]=f+1; rom_pg[pg]=pool_frame(f); if(POOL_SLOT(f)) slot_owner[f-pool_rp]=pg+1;
 }
 /* frame f is reused: its page (if any) leaves RAM */
@@ -601,8 +917,139 @@ static u32 b3_boot_pick(u32 first,u32 end,u32 *hand,const u16 *owners,const u8 *
 }
 /* B3_BOOT_PICK_END */
 #endif
+/* The frame a new page goes into while the pool runs.  Second chance: a mapped page under the hand is unmapped and keeps its data. */
+static u32 pool_victim(int b3_active){
+  u32 f, n=pool_rp+NSLOT;
+#if SF_NAT_EXT_N
+  /* Keep a single owner/reverse map for all frames, including pause
+     preloads and paired reads. The menu hand never addresses extension
+     frames, while existing extra pages can still be soft-remapped. */
+  u32 *hand=&pool_hand;
+  if(b3_active){
+    u32 first=n; n+=SF_NAT_EXT_N; hand=&b3_ext_hand;
+    if(*hand>=n) *hand=0;
+    for(f=first;f<n;f++) if(!fr_pg[f]) goto ext_victim;
+  }
+#ifdef B3_CACHE
+  f=b3_clock_victim(n,hand,fr_pg,rom_pg,b3_preferred,b3_active);
+#else
+  for(;;){ f=*hand; *hand=f+1<n?f+1:0; u32 o=fr_pg[f]; if(!o||!rom_pg[o-1]) break; rom_pg[o-1]=0; }
+#endif
+ext_victim:
+  if(f>=pool_rp+NSLOT) b3_ext_live=1;
+#else
+#ifdef B3_CACHE
+  f=b3_clock_victim(n,&pool_hand,fr_pg,rom_pg,b3_preferred,b3_active);
+#else
+  for(;;){ f=pool_hand; pool_hand=f+1<n?f+1:0; u32 o=fr_pg[f]; if(!o||!rom_pg[o-1]) break; rom_pg[o-1]=0; }
+#endif
+#endif
+  return f;
+}
+/* Frame f gives its page up for page pg: with the second-level store on, that page keeps a copy there. */
+static RTSPILL u8 *pool_take(u32 f,u32 pg,int b3_active){
+  u8 *d=pool_frame(f);
+#ifdef B3_SPU_CACHE
+  if(b3_active && fr_pg[f]) b3_spu_store(fr_pg[f]-1,d,pg);
+#ifdef B3_MISS_RUN
+  if(MR_TEST(f)){ MR_CLR(f);
+    if(b3_active && fr_pg[f]){ u32 s=b3_pg_slot[fr_pg[f]-1]; if(s) b3_l2_used[s-1]=b3_l2_now-0x40000000u; mr_unused++; } }
+#endif
+#else
+  (void)pg; (void)b3_active;
+#endif
+  pool_drop(f);
+  return d;
+}
+#if defined(B3_SPU_CACHE) && defined(PZBLOCK) && defined(RTC_GFRAMES)
+/* The level block, LEVEL.BIN (build.sh LVLIST; CD_LV_LBA is 0 without one): a sector with "LVP1", n and n page numbers, then those ROM
+   pages, two sectors each: what a level reads in play, coldest first.  Without it every one of those pages costs a seek the first time
+   the level reads it, about 126 ms each on SwanStation at stock, two a second in a level's first half minute.  When the level clock
+   starts, the pages of the block that are neither in RAM nor in the second-level store are read in runs of up to eight.  Each goes
+   through a RAM frame like a missed page and is left unmapped: the pages the load left behind move to the second-level store, the
+   block's last pages are in RAM when play starts, and a page of the block that the level never reads is the first to go.
+   Guest time stands still meanwhile: the limiter would make up for those seconds with logic steps nobody sees.
+   The load block, LOAD.BIN (build.sh LDLIST; CD_LD_LBA), has the same form and holds what the level loader reads before the level
+   runs, in the order of its first reads: about 150 pages, a seek each, 19 of the 22 seconds of the wait before a level without it.
+   It is read when the load begins (ld_start): at the first call into the level loader's own code that reaches cold_find (Payback's
+   loader, LD_CODE; its call sites are linked after that, D2), else, in a later load of the same session, at the first disc read
+   after the game left its menus (the word at IW+0xc is below 0 in the menus).  ld_state: 0 at boot and in a level, 1 in the menus
+   (set by present()), 2 from the block until the level runs: the pool and the second-level store then work as in a level.
+   The copies that the store already holds of a block's pages count as used when the block is read: the pages that have to make
+   room are the menus' own. */
+#ifndef LV_MAX
+#define LV_MAX 256u
+#endif
+extern const u32 CD_LV_LBA, CD_LD_LBA;
+u32 lv_pages, lv_runs;      /* pages and read requests of the level and load blocks so far (rig) */
+static u32 ld_state, ld_quiet;
+#define LD_CODE(g) ((g)-0x0803c4ccu<0xa64u)
+static RTSPILL void lv_block(u32 lba){
+  if(!lba) return;
+  u16 lst[LV_MAX]; u32 n;
+  u32 cl=clk_lines, ch=clk_hi, gl=gf_last, gr=gf_rem, gf=g_gframes;
+  { u8 *h=B3_L2_BOUNCE; cd_read(lba,1,h); const u32 *w=(const u32*)h;
+    n=w[0]==0x3150564cu?w[1]:0; if(n>LV_MAX) n=LV_MAX;
+    memcpy(lst,h+8,2*n); }
+  for(u32 i=0;i<n;i++) if(lst[i]<ROM_NPG) b3_l2_touch(lst[i]);
+  for(u32 i=0;i<n;){
+    u8 *dst[8]; u32 k=0;
+    while(k<8 && i+k<n){ u32 pg=lst[i+k];
+      if(pg>=ROM_NPG || pg_fr[pg] || b3_pg_slot[pg]) break;
+      u32 f=pool_victim(1); dst[k]=pool_take(f,pg,1); pool_set(f,pg); k++; }
+    if(!k){ i++; continue; }
+    cd_scat=(u8*const*)dst; cd_read(lba+1+2*i,2*k,0); cd_scat=0;
+    for(u32 j=0;j<k;j++) rom_pg[lst[i+j]]=0;
+    i+=k; lv_pages+=k; lv_runs++;
+  }
+  clk_poll(); clk_lines=cl; clk_hi=ch; gf_last=gl; gf_rem=gr; g_gframes=gf; cd_rd_gf=gf; if(cdda_held) cdda_hgf=gf;
+}
+#define LV_PRELOAD() lv_block(CD_LV_LBA)
+#define LD_BLOCK 1
+static RTSPILL void ld_start(void){ ld_state=2; ld_quiet=0; rom_pool=1; lv_block(CD_LD_LBA); }
+#else
+#define LV_PRELOAD() ((void)0)
+#endif
+#ifdef B3_MISS_RUN
+#if !defined(B3_SPU_CACHE) || !defined(PZBLOCK) || !defined(RTC_GFRAMES)
+#error "B3_MISS_RUN needs the level block's machinery (B3_SPU_CACHE, PZBLOCK, RTC_GFRAMES)"
+#endif
+/* Stock speed: a page that is in neither RAM nor the second-level store is read with the pages around it that are missing too, in one
+   request, from the aligned block of mr_n pages it lies in.  A walk onto a bridge read 35 pages from the disc in 30 seconds, each a seek
+   of 126 to 255 ms with the music held (30 % of the time), and most of them came in runs from the same few blocks (0xdf-0xe8, 0xd3-0xdb):
+   the extra sectors cost about 7 ms a page, the seek is paid once.  Each extra page goes through a RAM frame like a missed one and is left
+   unmapped, as the level block does: the hand takes it first if it is not read soon, and it leaves a copy in the store when it goes,
+   the oldest one there while nothing has read it (mr_pf): standing still, where the misses are a slow churn of the store and not new
+   ground, the first try without that lost 11 % (the unwanted neighbours pushed wanted copies out).
+   mr_n = 1 turns it off (the rig's A/B runs from one state). */
+#ifndef MR_N
+#define MR_N 8u
+#endif
+_Static_assert(MR_N>=2u && MR_N<=16u && !(MR_N&(MR_N-1u)), "read-ahead block: a power of two, 16 at most");
+u32 mr_n=MR_N, mr_runs, mr_pages;
+static RTSPILL void mr_read(u32 f,u32 pg,u8 *d){
+  u32 n=mr_n-1u<MR_N?mr_n:1u, lo=pg&~(n-1u), hi=lo+n, a=pg, b=pg+1u;
+  if(hi>ROM_NPG) hi=ROM_NPG;
+  while(a>lo && !pg_fr[a-1u] && !b3_pg_slot[a-1u]) a--;
+  while(b<hi && !pg_fr[b] && !b3_pg_slot[b]) b++;
+  if(b-a<2u){ cd_read(CD_ROM_LBA+pg*2u,2,d); return; }
+  u8 *dst[MR_N];
+  pool_set(f,pg); dst[pg-a]=d;
+  for(u32 q=a;q<b;q++){
+    if(q==pg) continue;
+    for(u32 r=a;r<b;r++) if(r==pg||(r<q)) rom_pg[r]=dst[r-a];    /* the hand passes the run's frames and never takes one */
+    u32 f2=pool_victim(1); dst[q-a]=pool_take(f2,q,1); pool_set(f2,q);
+  }
+  cd_scat=(u8*const*)dst; cd_read(CD_ROM_LBA+a*2u,2u*(b-a),0); cd_scat=0;
+  for(u32 q=a;q<b;q++) if(q!=pg){ rom_pg[q]=0; MR_SET(pg_fr[q]-1u); }
+  mr_runs++; mr_pages+=b-a-1u;
+}
+#endif
+#ifdef PCSAMP
+#define cd_fetch cd_fetch_
+#endif
 static __attribute__((noinline)) const u8 *cd_fetch(u32 pg){
-  { u32 f1=pg_fr[pg]; if(f1){ rom_pg[pg]=pool_frame(f1-1); rom_soft++; return rom_pg[pg]; } }   /* read again after the hand unmapped it: no disc read */
+  { u32 f1=pg_fr[pg]; if(f1){ MR_CLR(f1-1); rom_pg[pg]=pool_frame(f1-1); rom_soft++; return rom_pg[pg]; } }   /* read again after the hand unmapped it: no disc read */
 #if defined(POOL_THRASH) && !defined(B3_BOOT_CACHE)
   if(!rom_pool || pool_menu){ u32 k=0; while(k<16 && ev_ring[k]!=pg+1) k++;
     if(k<16){ if(pool_refetch<POOL_THRASH) pool_refetch++; } else { u32 d=rom_pool?4u:1u; pool_refetch=pool_refetch>d?pool_refetch-d:0; }
@@ -613,11 +1060,20 @@ static __attribute__((noinline)) const u8 *cd_fetch(u32 pg){
 #if defined(B3_CACHE) || SF_NAT_EXT_N || defined(B3_SPU_CACHE)
 #ifdef B3_BOOT_CACHE
   int b3_loading=*(volatile u32*)(EW+0x1e00)!=0 && *(volatile s16*)(IW+0xc)>=0 && !nat_lvl;
+#ifdef LD_BLOCK
+  if(!nat_lvl){
+    if(ld_state==1 && *(volatile s16*)(IW+0xc)>=0){ ld_start();
+      u32 f1=pg_fr[pg]; if(f1){ rom_pg[pg]=pool_frame(f1-1); rom_soft++; return rom_pg[pg]; } }
+    if(ld_state==2) b3_loading=1;
+  }
+#endif
   if(b3_loading) rom_pool=1;
   int b3_active=b3_cache_active() || !rom_pool || b3_loading;
 #else
   int b3_active=b3_cache_active();
 #endif
+#else
+  const int b3_active=0;      /* no second-level store or extension frames: pool_victim and pool_take get the plain pool */
 #endif
 #ifdef POOL_THRASH
   /* pool_back: in the FIFO again after a menu pool, a resident page that is not in RAM is read into its own frame */
@@ -656,41 +1112,11 @@ static __attribute__((noinline)) const u8 *cd_fetch(u32 pg){
 #else
   if(!rom_pool){ f=pool_rp+slot_next; slot_next=(slot_next+1)%NSLOT; }
 #endif
-  else {
-    u32 n=pool_rp+NSLOT;
-#if SF_NAT_EXT_N
-    /* Keep a single owner/reverse map for all frames, including pause
-       preloads and paired reads. The menu hand never addresses extension
-       frames, while existing extra pages can still be soft-remapped. */
-    u32 *hand=&pool_hand;
-    if(b3_active){
-      u32 first=n; n+=SF_NAT_EXT_N; hand=&b3_ext_hand;
-      if(*hand>=n) *hand=0;
-      for(f=first;f<n;f++) if(!fr_pg[f]) goto ext_victim;
-    }
-#ifdef B3_CACHE
-    f=b3_clock_victim(n,hand,fr_pg,rom_pg,b3_preferred,b3_active);
-#else
-    for(;;){ f=*hand; *hand=f+1<n?f+1:0; u32 o=fr_pg[f]; if(!o||!rom_pg[o-1]) break; rom_pg[o-1]=0; }
-#endif
-ext_victim:
-    if(f>=pool_rp+NSLOT) b3_ext_live=1;
-#else
-#ifdef B3_CACHE
-    f=b3_clock_victim(n,&pool_hand,fr_pg,rom_pg,b3_preferred,b3_active);
-#else
-    for(;;){ f=pool_hand; pool_hand=f+1<n?f+1:0; u32 o=fr_pg[f]; if(!o||!rom_pg[o-1]) break; rom_pg[o-1]=0; }
-#endif
-#endif
-  }   /* second chance: unmap, keep the data */
+  else f=pool_victim(b3_active);
 #ifdef POOL_THRASH
-rd:
+rd:;
 #endif
-  u8 *d=pool_frame(f);
-#ifdef B3_SPU_CACHE
-  if(b3_active && fr_pg[f]) b3_spu_store(fr_pg[f]-1,d,pg);
-#endif
-  pool_drop(f);
+  u8 *d=pool_take(f,pg,b3_active);
 #ifdef B3_SPU_CACHE
   if(b3_active && b3_spu_restore(pg,d)){
     pool_set(f,pg); rom_soft++; return d;
@@ -705,6 +1131,8 @@ rd:
 #endif
 #ifdef DISP_PROF
   { u32 t0=dsp_rc(); cd_read(CD_ROM_LBA+pg*2,2,d); dsp_cdl+=dsp_rc()-t0; }
+#elif defined(B3_MISS_RUN)
+  if(b3_active && rom_pool) mr_read(f,pg,d); else cd_read(CD_ROM_LBA+pg*2,2,d);
 #else
   cd_read(CD_ROM_LBA+pg*2,2,d);
 #endif
@@ -722,6 +1150,10 @@ static __attribute__((noinline)) const u8 *cd_fetch(u32 pg){
   rom_miss_count++; rom_miss_last=pg<<12;
   return rom_pg[pg];
 }
+#endif
+#ifdef PCSAMP
+#undef cd_fetch
+static __attribute__((noinline)) const u8 *cd_fetch(u32 pg){ PCS_TAG(t,1); const u8*p=cd_fetch_(pg); PCS_UNTAG(t); return p; }
 #endif
 #ifdef MERGED
 u32 rom_past_n, rom_obus_n;
@@ -826,8 +1258,16 @@ static int b3_cache_active(void){
 /* stage 13 pad path: the pad is polled once per GBA frame in which the guest reads KEYINPUT (lazily, at most once per frame), and again at present() when the guest did not.  pad_latch = OR of the
    raw pad words seen since the last present, so a tap shorter than one present (16 GBA frames) still reaches the radio / map switch / bail-out edge detectors (pad_new_extra, radio_poll). */
 static u32 pad_gf=0xffffffffu, pad_latch, pad_lastp, pad_new_extra, pad_gpolls;
+/* Stock speed (B3_PAD_EVERY=n): the pad is read at most once every n real GBA frames.  A read of a DualShock costs about 0.66 ms of
+   emulated time (nine bytes at 250 kHz and the select delays); in a level the game reads KEYINPUT in 55 GBA frames a second (several reads
+   per picture, at 11-16 pictures a second), 5-6 % of the time standing.  Every second frame still sees a press of 33 ms or longer, and the
+   game takes its input once per picture anyway.  Without it: every frame, as before. */
+#ifndef B3_PAD_EVERY
+#define B3_PAD_EVERY 1u
+#endif
+#define PAD_DUE() (g_gframes-pad_gf>=(u32)(B3_PAD_EVERY))
 static u32 assist_off;
-static void pad_frame_poll(void){ pad_gba=runtime_pad_poll(); pad_latch|=pad_raw; pad_gpolls++; if(g_gframes<300&&(pad_raw&0x1000)) assist_off=1; }
+PCS_NOINLINE static void pad_frame_poll(void){ PCS_TAG(pt,5); pad_gba=runtime_pad_poll(); PCS_UNTAG(pt); pad_latch|=pad_raw; pad_gpolls++; if(g_gframes<300&&(pad_raw&0x1000)) assist_off=1; }
 /* GBA time base (stage 4): io_cyc = GBA cycles (16.78 MHz) since boot, advanced by VCOUNT/DISPSTAT polls (1232 cycles per scanline), by SWI 5 (to the next vblank) and by
    96 cycles per timer/KEYINPUT poll.  Timers are derived from io_cyc (prescaler, cascade, reload) instead of the old +37-per-read counter, which made Payback's
    timed wait loops (title slide show: 0x7000 counts of TM3:TM2) expire after two polls so a key press was never sampled. */
@@ -1080,7 +1520,7 @@ u32 io_read(u32 off,u32 size){
 #ifdef SIMKEYS
  io_keys=sim_keys;          /* TEST-ONLY (unicorn sim): the host script writes sim_keys */
 #elif !defined(AUTOKEYS)
- if(pad_gf!=g_gframes){ pad_gf=g_gframes; pad_frame_poll(); io_keys=pad_gba; }
+ if(PAD_DUE()){ pad_gf=g_gframes; pad_frame_poll(); io_keys=pad_gba; }
 #if defined(CDPADPOLL) && !defined(CDSIM)
  if(pad_cdlat){
 #ifdef CDSTAT
@@ -1297,8 +1737,11 @@ static int pal_bg_zero(void){ const volatile u32*p=(const volatile u32*)PAL; u32
    picture stopped.  The translated test (cold group, COLD.BIN offset 0x6c764) becomes "not a ROM pointer (0x08000000..0x09ffffff)": the same
    answer for every GBA pointer, and right for host pointers.  Patched only when the five words are the ones expected; b2_cellfix counts it. */
 static u32 b2_cellfix;
+#ifndef B2_CELLFIX_OFF       /* (merged/coldfit.py finds the five words in the cold image of the disc: a play-profile layout moves them) */
+#define B2_CELLFIX_OFF 0x6c764u
+#endif
 static void b2_coldfix(void){
-  volatile u32*w=(volatile u32*)(COLD_HOST+0x6c764u);
+  volatile u32*w=(volatile u32*)(COLD_HOST+B2_CELLFIX_OFF);
   if((u32)w+20>SF_COLD_LIMIT) return;
   if(w[0]==0x3c1007ffu&&w[1]==0x3610ffffu&&w[2]==0x02405821u&&w[3]==0x0212082bu&&w[4]==0x1020014bu){
     w[0]=0x3c10f800u;      /* lui  $16,0xf800        r0 = -0x08000000 */
@@ -1338,6 +1781,9 @@ static u32 cf_perm;      /* stage 20 D2: the host entry cold_find returned last 
 static u32 cold_find(u32 addr){
   u32 g=addr&~1u; const u32*ct=(const u32*)coldtab; u32 n=ct[0]; const u32*r=ct+1; u32 lo=0,hi=n; cold_calls++;
   CD_PADPOLL(526u);      /* P6: a long load runs here for seconds without a disc read or a KEYINPUT read */
+#ifdef LD_BLOCK
+  if(ld_state==1 && LD_CODE(g) && !nat_lvl) ld_start();     /* the level load begins: its pages in one read (LOAD.BIN) */
+#endif
   while(lo<hi){ u32 m=(lo+hi)>>1; u32 v=r[m*4]; if(v==g){ lo=m; goto found; } if(v<g) lo=m+1; else hi=m; }
   return 0;
 found:;
@@ -1380,8 +1826,8 @@ found:;
 #endif
   if(loaded){ last_cold_pres=g_pres; flush_icache(); dbg("COLD load "); hex(addr); dec(g0); dec(g1); dbg("\n"); }
 #ifdef MERGED_NATIVE
-  CF_PERM(COLD_HOST+(g1+1)*16384u<=SF_WORLD_LO &&
-          COLD_HOST+(g1+1)*16384u<=SF_COLD_LIMIT);
+  /* (no renderer world window on the merged disc: a group that could be loaded is never dropped, so every span below the limit is permanent) */
+  CF_PERM(COLD_HOST+(g1+1)*16384u<=SF_COLD_LIMIT);
 #else
   CF_PERM(COLD_HOST+(g1+1)*16384u<=SF_WORLD_LO);
 #endif     /* every group of the span ends below the world window: never dropped (present()) */
@@ -1434,10 +1880,13 @@ static int d2_site_ok(u32 addr,u32 ra){
 /* 1 = the site is linked or queued (do not cache: the next calls from it must reach h_miss until the queue is written).  A full queue
    returns 0, so h_miss caches the target in D1 instead: else every call from a site that did not fit went through h_miss and cold_find
    until the next present drained the queue, about once a second in a level (review of wave 1: 204 full in a 10 min soak). */
+static void d2_apply(void);
 static int d2_link(u32 addr,u32 ra,u32 host){
   if(!cf_perm||!d2_site_ok(addr,ra)) return 0;
   u32 s=ra-8;
-  for(u32 q=0;q<lq_n;q++) if(LQ[4*q]==s) return 1;
+  /* A queued site that calls again before a present wrote the queue: write the queue now.  The level loader runs for seconds
+     without a picture, and its 22 queued sites made 97,000 calls through h_miss and cold_find meanwhile, 4 s of the wait at stock. */
+  for(u32 q=0;q<lq_n;q++) if(LQ[4*q]==s){ d2_apply(); return 1; }
   if(lq_n>=LQ_N){ d2_full++; return 0; }
   LQ[4*lq_n]=s; LQ[4*lq_n+1]=addr; LQ[4*lq_n+2]=host; lq_n++; d2_queued++; return 1;
 }
@@ -1489,6 +1938,97 @@ static const u32 ip_enters = 0;  /* diagnostic value for the full-cold simulator
 u32 h_miss(u32 addr,u32 ra){ (void)ra; SP_INC(SP_MISS); DSP_PROF(dsp_nmiss++); u32 h=cold_find(addr); if(h){ if(!D2_LINK(addr,ra,h)) MC_FILL(addr,h); return h; } gpu_panic("RT_MISS guest code not in cold set: ",addr); return 0; }
 #else
 #include "interp_glue.h"
+#if defined(B3_HOOK_FAST) && (!defined(MERGED_NATIVE) || !defined(DISP_D1) || defined(DISP_D1CHK) || defined(IP_EXT))
+#error "B3_HOOK_FAST needs the merged native build with the D1 cache (and no D1 check)"
+#endif
+#ifdef B3_HOOK_FAST
+/* Stock speed: translated Payback reaches a Stunt Fox function that runs natively (sfglue.h sf_native_of) through RT_MISS.  That was
+   h_miss -> cold_find (a binary search, not found) -> interp_enter -> interp_top -> ip_hle -> sf_hle on every call, 160 to 300 calls a
+   second in a level.  h_miss now hands such a target a thunk of its own (hk_thunks: k = its slot) and lets D2 link the call site or D1
+   keep it, so the next calls go straight to hk_common, which does what sf_hle does with the live guest registers: r0-r3 and the first
+   twelve guest stack words are the arguments, the result goes to r0/r1, r2, r3 and r12 become 0, and it returns to the caller's $31
+   (a host address: translated callers keep one in lr).  r4-r11 and sp come back as they were, as from the interpreter.  The
+   interpreter's depth moves as interp_enter moves it, so a guest call made by the native function takes the next interpreter frame and
+   stack; too deep, the thunk takes the old path, which stops with interp_top's message. */
+#define HK_N 32u
+u32 hk_fn[HK_N], hk_tg[HK_N], hk_n, hk_calls, hk_full;
+extern void hk_thunks(void);
+static u32 hk_host(u32 addr){
+  u32 g=addr&~1u;
+  for(u32 k=0;k<hk_n;k++) if(hk_tg[k]==g) return (u32)hk_thunks+8u*k;
+  void*f=sf_native_of(g); if(!f) return 0;
+  if(hk_n>=HK_N){ hk_full++; return 0; }
+  hk_fn[hk_n]=(u32)f; hk_tg[hk_n]=g; hk_n++;
+  return (u32)hk_thunks+8u*(hk_n-1u);
+}
+u64 hk_call(u32 k,u32 r0,u32 r1,u32 r2,u32 r3,u32 gsp,u32 lr){
+  u32 a[SF_NARG]; a[0]=r0; a[1]=r1; a[2]=r2; a[3]=r3;
+  sf_last_t=hk_tg[k]; sf_last_lr=lr; sf_last_r0=r0; hk_calls++;
+  if(!(gsp&3u)&&gsp-0x03000000u<0x8000u-4u*(SF_NARG-4)){ const u32*p=(const u32*)(IW+(gsp&0x7fffu)); for(int i=0;i<SF_NARG-4;i++) a[4+i]=p[i]; }
+  else for(int i=0;i<SF_NARG-4;i++) a[4+i]=ip_rd(gsp+4u*(u32)i,4);
+  return sf_native_call(hk_fn[k],a,gsp);
+}
+#define HK_S(x) #x
+#define HK_X(x) HK_S(x)
+__asm__(
+  ".pushsection .text,\"ax\",@progbits\n.set push\n.set noreorder\n.set noat\n.align 2\n"
+  ".globl hk_thunks\nhk_thunks:\n"
+  ".set hk_k,0\n.rept " HK_X(HK_N) "\n  j hk_common\n  ori $24,$0,hk_k\n.set hk_k,hk_k+1\n.endr\n"
+  "hk_common:\n"                         /* $24 = k; guest registers live; $31 = the caller's return address */
+  "  lui $1,%hi(ip_depth)\n"
+  "  lw $2,%lo(ip_depth)($1)\n"
+  "  nop\n"
+  "  sltiu $3,$2," HK_X(IP_MAXD) "\n"
+  "  beqz $3,hk_slow\n"
+  "  addiu $3,$2,1\n"
+  "  sw $3,%lo(ip_depth)($1)\n"         /* ip_depth++ (as interp_enter) */
+  "  lui $1,%hi(ip_stacks+0x4400)\n"
+  "  addiu $1,$1,%lo(ip_stacks+0x4400)\n"
+  "  sll $3,$3,10\n"
+  "  subu $1,$1,$3\n"                    /* the C stack interp_enter would take at this depth */
+  "  addiu $1,$1,-64\n"
+  "  sw $29,60($1)\n"
+  "  addu $29,$1,$0\n"
+  "  sw $31,56($29)\n"
+  "  sw $11,52($29)\n"                   /* r8-r11: the C code may use them */
+  "  sw $12,48($29)\n"
+  "  sw $13,44($29)\n"
+  "  sw $14,40($29)\n"
+  "  sw $19,16($29)\n"                   /* hk_call(k, r0, r1, r2, r3, sp, lr) */
+  "  sw $30,20($29)\n"
+  "  sw $31,24($29)\n"
+  "  addu $4,$24,$0\n"
+  "  addu $5,$16,$0\n"
+  "  addu $6,$17,$0\n"
+  "  jal hk_call\n"
+  "  addu $7,$18,$0\n"
+  "  addu $16,$2,$0\n"                   /* r0, r1 = the result; r2, r3, r12 = 0 (sf_hle) */
+  "  addu $17,$3,$0\n"
+  "  addu $18,$0,$0\n"
+  "  addu $19,$0,$0\n"
+  "  addu $15,$0,$0\n"
+  "  lw $31,56($29)\n"
+  "  lw $11,52($29)\n"
+  "  lw $12,48($29)\n"
+  "  lw $13,44($29)\n"
+  "  lw $14,40($29)\n"
+  "  lw $29,60($29)\n"
+  "  lui $1,%hi(ip_depth)\n"
+  "  lw $2,%lo(ip_depth)($1)\n"
+  "  nop\n"
+  "  addiu $2,$2,-1\n"
+  "  jr $31\n"
+  "  sw $2,%lo(ip_depth)($1)\n"
+  "hk_slow:\n"                           /* too deep: the old path */
+  "  sll $2,$24,2\n"
+  "  lui $1,%hi(hk_tg)\n"
+  "  addu $1,$1,$2\n"
+  "  lw $2,%lo(hk_tg)($1)\n"
+  "  lui $1,%hi(interp_target)\n"
+  "  j interp_enter\n"
+  "  sw $2,%lo(interp_target)($1)\n"
+  ".set pop\n.popsection\n");
+#endif
 /* RT_MISS: overlay loader, else the interpreter (stage 8: nothing halts).  a1 = the caller's $31 when the stage 20 RT_MISS patch is in (rt_mcache).
    rc8: the overlay-area targets of the intro fix (rc7) are decided first.  rc8 review: an overlay-0 target with a cold-table entry
    (0x03000da8, OV1_INIT) fell through to the D2 link and the D1 fill, so a later call there while the film overlay is resident could have
@@ -1500,7 +2040,11 @@ u32 h_miss(u32 addr,u32 ra){
   ov_sync();
   if(((addr&~1u)-OV_BASE)<OV1_SIZE){ if(!ov_res()) return film_miss(addr); u32 h=hot_lookup(addr&~1u); if(h) return h;   /* intro fix: overlay area (interp_glue.h) */
     h=cold_find(addr); if(h){ MC_FILL(addr,h); return h; } interp_target=addr&~1u; return (u32)interp_enter; }
-  u32 h=cold_find(addr); if(h){ if(!D2_LINK(addr,ra,h)) MC_FILL(addr,h); return h; } interp_target=addr&~1u; return (u32)interp_enter; }
+  u32 h=cold_find(addr); if(h){ int l=D2_LINK(addr,ra,h); if(!l) MC_FILL(addr,h); IPT_NOTE(IPT_B,addr&~1u,(u32)l,ra); (void)l; return h; }
+#ifdef B3_HOOK_FAST
+  if(dsp_ok&&(h=hk_host(addr))!=0){ CF_PERM(1); if(!D2_LINK(addr,ra,h)) MC_FILL(addr,h); return h; }     /* the thunk never goes away */
+#endif
+  interp_target=addr&~1u; return (u32)interp_enter; }
 #endif
 #ifdef DISP_D1CHK
 static u32 h_miss2(u32 addr,u32 ra){ return h_miss(addr,ra); }
@@ -1637,7 +2181,8 @@ __asm__(
   "dsp_new:\n"
 #if defined(DISP_D1)||defined(DISP_D2)
   " j rt_mcache\n"                  /* 0x80030008 */
-  " addu $24,$25,$0\n"              /* 0x8003000c: RT_MISS's first word, now in the delay slot */
+  " .word 0x0320c021\n"              /* 0x8003000c: RT_MISS's first word, addu $24,$25,$0, now in the delay slot (a word, as clang -S
+                                       prints the instruction as move, which assembles to or $24,$25,$0: RT_DSLOT=1 assembles from clang -S) */
 #endif
 #ifdef DISP_D4
   " j rd_front\n"                   /* 0x80030044 */
@@ -1747,7 +2292,7 @@ static inline __attribute__((always_inline)) void gp0e0(u32 w){ while((GP1&0x140
    before the command word, then the parameters.  (It also keeps every caller free of a second wait between two such commands.) */
 static __attribute__((noinline)) void gp0_2(u32 c,u32 p1,u32 p2){ gp0c(c); gp0p(p1); gp0p(p2); }
 /* the GPU has everything and has drawn it: DMA2 finished, ready for a command and write FIFO empty */
-static void gpu_idle(void){ while(D2_CHCR&0x01000000){} while((GP1&0x14000000)!=0x14000000){} }
+PCS_NOINLINE static void gpu_idle(void){ PCS_TAG(pt,4); while(D2_CHCR&0x01000000){} while((GP1&0x14000000)!=0x14000000){} PCS_UNTAG(pt); }
 /* nw data words by DMA2 in request mode: blocks of 16 words, a remainder as one shorter block.  chcr 0x01000201: RAM to GP0 (after a GP0(A0h) and
    its two parameters); 0x01000200: GPUREAD to RAM (after a GP0(C0h), ppu12.h pp_vread_rows; rc10 review: the same 16-word blocks both ways) */
 static void gpu_dma_x(const void*src,u32 nw,u32 chcr){
@@ -1789,7 +2334,16 @@ static RTCOLD void gpu_region(void){
   dbg("disc region E: PAL display\n");
 }
 #endif
-static void vsync(void){ ISTAT=~1u; for(volatile int n=0;n<400000;n++){ if(ISTAT&1) break; } ISTAT=~1u; CLK_POLL(); }
+#ifdef FL_IRQ
+static RTSPILL void pcs_keep(void);
+#endif
+PCS_NOINLINE static void vsync(void){ PCS_TAG(pt,3);
+#ifdef FL_IRQ
+  /* the handler takes the blank's flag: wait for its count (the interrupt is switched on again first: a kernel call may have left it off) */
+  if(fl_irq_on){ pcs_keep(); u32 v=fl_vbl; for(volatile int n=0;n<400000;n++){ if(fl_vbl!=v) break; } } else
+#endif
+  { ISTAT=~1u; for(volatile int n=0;n<400000;n++){ if(ISTAT&1) break; } ISTAT=~1u; }
+  CLK_POLL(); PCS_UNTAG(pt); }
 /* show the buffer at (0,o) once everything drawn into it is finished, at the next vertical blank; the display comes on with the first one */
 #ifdef PRES_ASYNC
 static u32 fl_tl;              /* rc10 review: clk_lines at the last display-start change of the level (fl_do, flip_to) */
@@ -1806,6 +2360,9 @@ static void flip_to(int o){ SP_T0(t0); gpu_idle(); SP_ADD(SP_GIDLE,t0); SP_T0(t1
    buffers, display on), then stop; never a silent hang on a black or frozen picture */
 static RTCOLD void fatal_screen(const char*m,u32 a){
   dbg(m); hex(a); dbg("\n");
+#ifdef FL_IRQ
+  fl_cmd=0;
+#endif
   char h[9]; for(int i=0;i<8;i++){ u32 d=(a>>(28-4*i))&15; h[i]=(char)(d<10?'0'+d:'A'+d-10); } h[8]=0;
   while(D2_CHCR&0x01000000){} GP1=0x01000000;                     /* let a running DMA end, then drop any half-sent GPU command */
   for(int b=0;b<2;b++){ cur_oy=b*240;
@@ -1822,6 +2379,9 @@ static RTCOLD void fatal_screen(const char*m,u32 a){
 static RTCOLD void cd_error_screen(u32 lba){
   if(cd_err_on) return; cd_err_on=1; cd_failed++;
 #ifdef PRES_ASYNC
+#ifdef FL_IRQ
+  fl_cmd=0;                                         /* (the interrupt shows nothing more) */
+#endif
   if(fl_req>=0){ buf^=1; fl_req=-1; } pend_oy=-1;   /* a picture waiting for its flip counts as shown: buf is the buffer to draw next */
 #endif
   dbg("CD READ ERROR lba "); dec(lba); dbg("stat "); hex(cd_stat); dbg("retrying\n");
@@ -1889,18 +2449,37 @@ static int b3_vram_transfer(u32 slot,u8 *p,int write){
 #endif
 static u32 fl_pt;              /* RC1 low word at the previous poll */
 u32 fl_npoll, fl_nsync, fl_nlate, fl_nhold;   /* flips done at a poll point / by waiting; blanks seen too late at a poll; blanks passed up to hold the picture */
-static void fl_do(int o){ GP1=0x05000000|((u32)o<<10); g_flips++; FL_TL(); if(!disp_on){ disp_on=1; GP1=0x03000000; } buf^=1; fl_req=-1;
+static void fl_fin(void){ g_flips++; FL_TL(); if(!disp_on){ disp_on=1; GP1=0x03000000; } buf^=1; fl_req=-1;
 #if defined(RTC64)||defined(SPEEDPROF)
   pic_flipped();
 #endif
 }
-void fl_poll(void){ u32 t=RC1_VAL&0xffff, dt=(t-fl_pt)&0xffff; fl_pt=t;
+static void fl_do(int o){ GP1=0x05000000|((u32)o<<10); fl_fin(); }
+void fl_poll(void){
+#ifdef FL_IRQ
+  if(fl_irq_on){ if(fl_done){ fl_fin(); fl_npoll++; } return; }      /* the interrupt has shown it: the bookkeeping */
+#endif
+  u32 t=RC1_VAL&0xffff, dt=(t-fl_pt)&0xffff; fl_pt=t;
   if(ISTAT&1){ if(dt<=FL_WIN&&!(D2_CHCR&0x01000000)&&(GP1&0x14000000)==0x14000000){ clk_poll(); if(clk_lines-fl_tl>=FL_MINL){ fl_do(fl_req); fl_npoll++; return; } fl_nhold++; }
     else fl_nlate++;
     ISTAT=~1u; } }
-void fl_sync(void){ if(fl_req>=0){ SP_T0(t0); gpu_idle(); SP_ADD(SP_GIDLE,t0); SP_T0(t1); do vsync(); while(clk_lines-fl_tl<FL_MINL); SP_ADD(SP_VS,t1); fl_do(fl_req); fl_nsync++; } }
+void fl_sync(void){ if(fl_req>=0){
+#ifdef FL_IRQ
+    if(fl_irq_on){
+      if(fl_done){ fl_fin(); fl_npoll++; return; }
+      /* no blank since the picture was finished (the game is faster than the display), or the GPU was busy at each: wait for the
+         interrupt; after four blanks without it, show the picture from here */
+      { PCS_TAG(pt,3); pcs_keep(); u32 v=fl_vbl; for(volatile int n=0;n<1600000;n++){ if(fl_done||fl_vbl-v>=4u) break; } PCS_UNTAG(pt); }
+      if(!fl_done){ fl_cmd=0; gpu_idle(); GP1=0x05000000|((u32)fl_req<<10); }
+      CLK_POLL(); fl_fin(); fl_nsync++; return; }
+#endif
+    SP_T0(t0); gpu_idle(); SP_ADD(SP_GIDLE,t0); SP_T0(t1); do vsync(); while(clk_lines-fl_tl<FL_MINL); SP_ADD(SP_VS,t1); fl_do(fl_req); fl_nsync++; } }
 static void fl_queue(int oy){
-  fl_req=oy; ISTAT=~1u; fl_pt=RC1_VAL&0xffff;
+  fl_req=oy;
+#ifdef FL_IRQ
+  if(fl_irq_on){ fl_done=0; fl_cmd=0x05000000u|((u32)oy<<10); return; }
+#endif
+  ISTAT=~1u; fl_pt=RC1_VAL&0xffff;
 }
 static void pres_finish(void){
   if(pend_oy<0) return;
@@ -2081,6 +2660,13 @@ static void present_(void);
 static void present(void){ u32 t0=dsp_rc(), c0=dsp_cdl; present_(); dsp_prl+=(dsp_rc()-t0)-(dsp_cdl-c0); }   /* TEST-ONLY timing wrapper */
 #define present present_
 #endif
+#if (defined(PCSAMP) || defined(FL_IRQ)) && !defined(DISP_PROF)
+/* (the interrupt mask and the status register's enable bits are set again after every present: a kernel call may have changed them) */
+static RTSPILL void pcs_keep(void);
+static void present_(void);
+static void present(void){ PCS_TAG(pt,6); present_(); PCS_UNTAG(pt); pcs_keep(); }
+#define present present_
+#endif
 static void present(void){
 #ifdef SPEEDPROF
   u32 sp_t=sp_now(); int sp_lvl=0; SP_T0(ts); sp_inpres++;
@@ -2098,7 +2684,18 @@ static void present(void){
 #ifdef MERGED_NATIVE
   nat_flips_shown=nat_flips;   /* a page flipped from here on is the next picture */
   { static u32 lc, nl; u32 c=*(volatile u32*)(EW+0x1e00); s32 ne=*(volatile s16*)(IW+0xc);
-    if(!nat_lvl){ if(c && ne>=0 && lc && c!=lc){ nat_lvl=1; nl=0; dbg("B2 level running, level clock "); dec(c); dbg("\n"); } }
+#ifdef LD_BLOCK
+    /* in the menus: armed for the next level load.  A load that never reached a level (30 menu pictures after its block) arms again */
+    if(ne<0){ if(!ld_state) ld_state=1; else if(ld_state==2 && ++ld_quiet>=30u) ld_state=1; }
+#endif
+    if(!nat_lvl){ if(c && ne>=0 && lc && c!=lc){ nat_lvl=1; nl=0; dbg("B2 level running, level clock "); dec(c); dbg("\n");
+#ifdef PCACHE1
+      rom_pool=1; LV_PRELOAD();          /* stock speed: the level's pages come in now, in one go, not one seek each in play */
+#endif
+#ifdef LD_BLOCK
+      ld_state=0;
+#endif
+    } }
     else if(ne==-1 && c==lc){ if(++nl>=3){ nl=0; nat_lvl=0; dbg("B2 level left, level clock "); dec(c); dbg("\n"); } }
     else nl=0;
     lc=c;
@@ -2170,7 +2767,7 @@ static void present(void){
 #ifdef RTC_GFRAMES
   clk_gba();
 #endif
-  if(pad_gf!=g_gframes){ pad_gf=g_gframes; pad_frame_poll(); }
+  if(PAD_DUE()){ pad_gf=g_gframes; pad_frame_poll(); }
   io_keys=pad_gba;
   { u32 lat=pad_latch|pad_raw, np=lat&~pad_lastp; pad_latch=0; pad_lastp=pad_raw;
     pad_new_extra=((np>>12)&1)|(((np>>8)&3)<<1)|(((np>>1)&3)<<3);
@@ -2388,12 +2985,42 @@ static RTCOLD void snap_restore(void){
   dbg("snapshot restored: gba frame "); dec(io_cyc/280896); dbg("tick "); dec(io_nd); dbg("\n");
 }
 #endif
+#if defined(PCSAMP) || defined(FL_IRQ)
+/* (fl_irq_on = 0, set by the test rig in a running game: the vertical blank is polled again, as before FL_IRQ: both ways on one disc and one scene) */
+static RTSPILL void pcs_keep(void){
+#ifdef FL_IRQ
+  IMASK=fl_irq_on?PCS_IMASK:(PCS_IMASK&~FL_IMASK);
+#else
+  IMASK=PCS_IMASK;
+#endif
+  __asm__ volatile("mfc0 $8,$12\n nop\n ori $8,$8,0x401\n mtc0 $8,$12\n nop":::"$8"); }
+static RTSPILL void pcs_start(void){
+#ifdef PCSAMP
+  _Static_assert(PCS_RING==0x80179c00u && PCS_N==64u, "pcs_handler has the ring's address and size");
+  { extern u8 __native_got_end[]; if((u32)__native_got_end>PCS_RING) fatal_screen("PC SAMPLER RING",(u32)__native_got_end); }
+#endif
+  volatile u32*v=(volatile u32*)0x80000080u; u32 a=(u32)pcs_handler;
+  for(int k=0;k<4;k++) pcs_orig[k]=v[k];
+  pcs_orig[4]=0x1000ffffu; pcs_orig[5]=0;               /* behind the kernel's four words: stay here (they jump away) */
+  v[0]=0x08000000u|((a>>2)&0x03ffffffu); v[1]=0;        /* j pcs_handler; nop */
+  flush_icache();
+#ifdef PCSAMP
+  *(volatile u32*)0x1F801108=PCSAMP_TGT;
+  *(volatile u32*)0x1F801104=0x0058;                    /* root counter 0: system clock, back to 0 at the target, an interrupt every time */
+  dbg("TEST-ONLY: PC sampler on\n");
+#endif
+#ifdef FL_IRQ
+  fl_irq_on=1;
+#endif
+  ISTAT=~PCS_IMASK; pcs_keep();
+}
+#endif
 /* ---------------------------------------------------------------- start */
 extern u32 GUEST_MAIN_HOST;       /* from payback_syms.c */
 RTCOLD int main(void){      /* rc7: in .rtcold (it runs once) */
   /* stage 19: take the machine over before any device is used.  crt0.s has set SR (GTE on, interrupts and every interrupt mask bit off), so no
      interrupt can reach a kernel handler; here I_MASK = 0, every pending I_STAT bit and every CD-ROM controller interrupt is acknowledged. */
-  IMASK=0; ISTAT=0;
+  IMASK=PCS_IMASK; ISTAT=0;
   /* the renderer's and the ragdoll's BSS: cleared first, the runtime keeps pg_fr and dsp_lq in .sfbss (rc8, room in the runtime) */
   { extern u8 __sfbss_start[],__sfbss_end[]; for(u8*q=__sfbss_start;q<__sfbss_end;q++) *q=0; }
   { extern u8 __dlbss_start[],__dlbss_end[]; for(u8*q=__dlbss_start;q<__dlbss_end;q++) *q=0; }
@@ -2406,6 +3033,9 @@ RTCOLD int main(void){      /* rc7: in .rtcold (it runs once) */
 #endif
   ISTAT=0;
   dbg("PAYBACK PS1 stage2: start\n");
+#if defined(PCSAMP) || defined(FL_IRQ)
+  pcs_start();
+#endif
   gpu_init(); cdda_init();
 #ifndef CDSIM
   gpu_region();

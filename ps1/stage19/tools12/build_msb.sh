@@ -21,9 +21,15 @@ flags=" -DMERGED ${2:-} "
 # The native CPU renderer leaves its texture atlas available for ROM backing.
 # Keep historical hardware experiments selectable for exact A/B comparisons.
 if [ "${B3_STOCK:-1}" = 1 ] && [[ $flags == *" -DMERGED_NATIVE "* && $flags == *" -DB3_SPU_CDDA_ONLY "* && $flags == *" -DB3_SPU_CACHE "* && $flags != *" -DB3_GPU_FRAME "* ]]; then
-    flags+=" -DB3_VRAM_CACHE -DB3_VRAM_FIRST -DB3_NATIVE_VBLANK -DB3_IP_CACHE -DB3_IP_LOOP"
+    flags+=" -DB3_VRAM_CACHE -DB3_VRAM_FIRST -DB3_NATIVE_VBLANK -DB3_IP_CACHE -DB3_IP_LOOP -DB3_IW_BLOCK -DB3_HOOK_FAST -DCD_LAZY_PAUSE=1 -DB3_PAD_EVERY=2 -DPAD_SEL_DELAY=150 -DPAD_END_DELAY=50 -DPP_OBJ2"
     if [ -n "${SFNAT:-}" ] && grep -Eq '^#define SF_NAT_SCALAR_SETS [1-9][0-9]*u$' "$SFNAT/sfnat_place.h"; then
         flags+=" -DB3_SCALAR_LINES"
     fi
+    # the runtime with its branch delay slots filled and checked (ps1rt/build.sh, merged/delayslot.py): about 5% more pictures standing
+    export RT_DSLOT="${RT_DSLOT:-1}"
+fi
+# Stock speed: the cold table holds the functions the runtime can load, and the cell fix is found in this disc's cold image (merged/coldfit.py).
+if [[ $flags == *" -DMERGED_NATIVE "* ]] && [ -n "${SFNAT:-}" ]; then
+    flags+=" $(python3 merged/coldfit.py out/pr_lb "$SFNAT/sfnat_place.h") "
 fi
 NPAGES=61 RPG=${RPG:-t/resident_msb.txt} bash tools12/build.sh "${1:?give an output name}" "$flags"

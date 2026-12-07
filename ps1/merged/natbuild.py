@@ -21,7 +21,7 @@ GEN_NATIVE = ['pbtables.c', 'tables.c']
 GEN_ROM = ['consttab.c', 'logo.c', 'merge_sig.c', 'pbmip.c', 'planetdata.c']   # read where they lie in the ROM (RAM is short)
 # functions written in C for the PS1 in place of Stunt Fox's ARM assembly (sfport.c); the other assembly functions run in the interpreter
 PORTED = {'fill_trap', 'rec_hash', 'tex_hrun', 'tex_hrun4', 'tex_vrun', 'tex_mrun1', 'tex_vrun4', 'tex_mrun', 'tex_walk'}
-RUNTIME = {'sf_rd', 'sf_wr', 'sf_resolve', 'sf_native_of', 'sf_gthunk', 'sf_gtarget', '__sf_guest_lr', 'sf_fast_poll'}
+RUNTIME = {'sf_rd', 'sf_wr', 'sf_resolve', 'sf_resolve_pair', 'sf_mapped', 'sf_native_of', 'sf_gthunk', 'sf_gtarget', '__sf_guest_lr', 'sf_fast_poll'}
 LINKER = re.compile(r'^__(hot\d*b?_(start|end|lma|save)|data_(start|end|lma)|bss_(start|end)|keep_canary|pool_a(_end)?|scr)$')
 CF = ['--target=mipsel-none-elf', '-march=mips1', '-mno-abicalls', '-mfp32', '-msoft-float', '-fno-pic', '-ffreestanding', '-fno-builtin',
       '-G0', '-mno-gpopt', '-mno-check-zero-division', '-fomit-frame-pointer', '-Wno-everything']
@@ -83,10 +83,24 @@ def gba_ram_objects(elf, log, path):
 
 # Modules with both frequent small updates and large, rarely entered game modes.
 # Keep just the measured functions and the private data/helpers they reference.
+# Stock speed: the second block is what a play profile of the merged game (libmgba, standing, walking, driving and random play in a city)
+# shows these files running on every game tick; the interpreter spent about 1,500 instructions a tick on them, a third of the CPU at 30 ticks
+# a second.  The large flight, space and station bodies of the same files (sg_tick, pl_draw, st_tick, ...) stay interpreted.
 STOCK_FUNCTIONS = {
-    'spacegame': ('sg_fx_tick', 'booms_tick', 'draw_marks', 'draw_shots', 'draw_booms'),
-    'spacewalk': ('sw_kind', 'sw_cam_clear', 'sw_hud'),
+    'spacegame': ('sg_fx_tick', 'booms_tick', 'draw_marks', 'draw_shots', 'draw_booms',
+                  'sg_save', 'sg_sane', 'sg_draw', 'banner_draw', 'sg_banner', 'sg_job_active',
+                  'medals_init'),      # (once per level start, but a search over every pair of buildings: 13 s interpreted)
+    'spacewalk': ('sw_kind', 'sw_cam_clear', 'sw_hud',
+                  'sw_on', 'sw_draw3d', 'sw_rings_draw', 'sw_rocks_draw'),
     'save': ('sv_mode',),
+    'mission': ('roam_scan', 'ms_tick', 'armed_tick', 'ms_def', 'ms_chap', 'ms_nchap', 'ms_place'),
+    'sgx': ('sort_foes', 'sgx_draw', 'draw_pods'),
+    'planet': ('pl_begin',),
+    'radio': ('radio_keys', 'radio_hud'),
+    'campaign': ('cp_tick', 'cp_hud', 'cp_mis_done', 'cp_keys'),
+    'nativehud': ('sf_native_model', 'sf_native_banner'),
+    'station': ('st_view',),
+    'msn_draw': ('ms_draw3d',),
 }
 
 
@@ -100,6 +114,8 @@ def extract_stock_functions(ir_path, requested, guest, counts, log):
     functions = set(requested) & definitions.keys()
     if not functions:
         raise ValueError('No requested native functions found in ' + ir_path)
+    if set(requested) - functions:      # (clang inlined it into its callers, or the name is wrong: say which, the caller must be native then)
+        log.write('stock functions without a definition of their own in %s: %s\n' % (os.path.basename(ir_path), ' '.join(sorted(set(requested) - functions))))
     globals_used = set()
     pending = list(functions)
     while pending:
@@ -112,9 +128,25 @@ def extract_stock_functions(ir_path, requested, guest, counts, log):
             if dep in definitions and dep not in functions and not (counts.get(dep) == 1 and guest[dep][1] in 'tT'):
                 functions.add(dep)
                 pending.append(dep)
+    log.write('stock functions kept from %s: %s\n' % (os.path.basename(ir_path), ' '.join(sorted(functions))))
     dest = ir_path + '.subset'
     selected = ['--func=' + f for f in sorted(functions)] + ['--glob=' + g for g in sorted(globals_used)]
     run(['llvm-extract', '-S', *selected, ir_path, '-o', dest], log)
+    # llvm-extract makes every local definition it keeps external and hidden (the deleted half could name it).  The kept half is all there is
+    # here, and two files' string constants (.str) or equally named statics would meet at link time: the definitions get their linkage back.
+    local = {m[2]: m[1] for m in re.finditer(r'^define (internal|private) [^@\n]*@([\w.$]+)\(', text, re.M)}
+    local.update({m[1]: m[2] for m in re.finditer(r'^@([\w.$]+) = (internal|private) ', text, re.M)})
+    # A requested function stays external (hidden): llvm-link moves a local definition only when something in the module refers to it,
+    # and a static whose callers all stay interpreted (medals_init under sg_init) has no such reference.  Its name is unique in the game.
+    for f in requested:
+        if counts.get(f) == 1:
+            local.pop(f, None)
+    with open(dest) as f:
+        sub = f.read()
+    sub = re.sub(r'^define hidden ([^@\n]*@([\w.$]+)\()', lambda m: 'define %s %s' % (local[m[2]], m[1]) if m[2] in local else m[0], sub, flags=re.M)
+    sub = re.sub(r'^@([\w.$]+) = hidden ', lambda m: '@%s = %s ' % (m[1], local[m[1]]) if m[1] in local else m[0], sub, flags=re.M)
+    with open(dest, 'w') as f:
+        f.write(sub)
     os.replace(dest, ir_path)
 
 
@@ -265,7 +297,12 @@ def main():
     if fastspan == '1':
         sp = os.path.join(ir, 'sfspan.ll')
         # Host addresses in sfspan are intentional; never run irmem here.
-        run(['clang'] + CF + [opt, '-fno-strict-aliasing', '-S', '-emit-llvm', os.path.join(HERE, 'sfspan.c'), '-o', sp], log)
+        # SFNAT_NOSPAD=1: the spans keep off the PS1 scratchpad (build_b3.py's scratchpad registers use it).
+        nospad = os.environ.get('SFNAT_NOSPAD', '0')
+        if nospad not in ('0', '1'):
+            raise SystemExit('SFNAT_NOSPAD must be 0 or 1')
+        run(['clang'] + CF + [opt, '-fno-strict-aliasing'] + (['-DSFNAT_NOSPAD'] if nospad == '1' else []) +
+            ['-S', '-emit-llvm', os.path.join(HERE, 'sfspan.c'), '-o', sp], log)
         span_ll.append(sp)
     if fastwall == '1':
         from sfwall import generate
@@ -299,6 +336,9 @@ def main():
                 p = line.split()
                 if len(p) == 3 and re.match(r'^[A-Za-z_]\w*$', p[2]):
                     want.add(p[2])
+    # ... and the stock functions asked for by name: a static one whose callers all stay interpreted (medals_init under sg_init) has no
+    # caller in this module and the optimiser would drop it; the interpreter finds it through the entry table like any other
+    want |= {f for fs in STOCK_FUNCTIONS.values() for f in fs}
     txt = run(['llvm-dis', linked, '-o', '-'], log)
     have = set(re.findall(r'^define [^@]*@([\w.$]+)\(', txt, re.M))
     keep = sorted(want & have)
@@ -315,7 +355,30 @@ def main():
     optd = os.path.join(out, 'sf.opt.bc')
     run(['opt', opt.replace('-O', '-O') if opt != '-Oz' else '-Oz', linked, '-o', optd], log)
     obj = os.path.join(out, 'sfnat.o')
-    run(['clang'] + CF + [opt, '-ffunction-sections', '-fdata-sections', '-mllvm', '-disable-mips-delay-filler', '-c', optd, '-o', obj], log)
+    slots = os.environ.get('SFNAT_DELAY_SLOTS', '1')
+    if slots not in ('0', '1'):
+        raise SystemExit('SFNAT_DELAY_SLOTS must be 0 or 1')
+    if slots == '1':
+        # Stock speed: clang fills the branch delay slots (backward search only: delayslot.py relies on it), delayslot.py takes the loads
+        # out of them again and drops the nops that only stood between a load and a branch; its check of the object is the gate.
+        # About 9% fewer instructions than a nop in every slot (SFNAT_DELAY_SLOTS=0: as before).
+        import delayslot
+        asm = os.path.join(out, 'sfnat.s')
+        run(['clang'] + CF + [opt, '-ffunction-sections', '-fdata-sections', '-mllvm', '-disable-mips-df-forward-search=true',
+                              '-mllvm', '-disable-mips-df-succbb-search=true', '-S', optd, '-o', asm], log)
+        with open(asm) as f:
+            fixed, st = delayslot.fix(f.read())
+        with open(asm, 'w') as f:
+            f.write(fixed)
+        run(['clang'] + CF + ['-c', asm, '-o', obj], log)
+        st2, bad = delayslot.check(obj)
+        log.write('delay slots: %s %s\n' % (json.dumps(st, sort_keys=True), json.dumps(st2, sort_keys=True)))
+        if bad:
+            raise SystemExit('natbuild: MIPS-I load delay hazards left:\n' + '\n'.join(bad[:20]))
+        print('natbuild: delay slots %d of %d filled, %d loads taken out of slots, %d nops dropped, %d instructions' % (
+            st2['filled'], st2['slots'], st['loads_moved'], st['nops_dropped'], st2['instructions']))
+    else:
+        run(['clang'] + CF + [opt, '-ffunction-sections', '-fdata-sections', '-mllvm', '-disable-mips-delay-filler', '-c', optd, '-o', obj], log)
     # symbols: what the native object defines and needs
     nm = run(['llvm-nm', obj], log)
     defined, undef = {}, set()

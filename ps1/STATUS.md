@@ -8,6 +8,8 @@ The stage history below also covers the earlier 8 MiB plain Payback port.
 The December 3 Fox Station disc includes the new station interior and
 the boosted Arwing mast collision fix. See the [Fox Station test results](../docs/STATION_ROADMAP.md#december-3-fox-station-build)
 and the [stock city frame rates](../stuntfox/docs/star-coast-main-game.md#december-3-waterfront-checks).
+The December 7 stock-speed work (wait before a level 95 s to 6 s, walking 6.3 to 16.0 pictures a second on
+SwanStation, emulator only) is in [B3 at stock speed](#b3-at-stock-speed-2026-12-07).
 
 The repository now has a reproducible, ROM-free assembly of the **stage16 runtime
 plus stage17 models/trees, stage18 model refinements and the stage19
@@ -1005,6 +1007,55 @@ Not reached / failing:
 - **Lockstep against mGBA** (400 ticks) was not run: no symbol-lockstep tool for the native build exists yet. A spot
   check of SF variables against mGBA (the review's) found the `.data` fault above.
 - Music share in menus and levels was not measured.
+
+### B3 at stock speed (2026-12-07)
+
+The owner asked on 2026-12-07 for Star-FlyBack to run at stock emulator settings (100 % CPU clock, normal CD read and
+seek), PlayStation first; Claude does this on branch `wip/ps1-stock`. Every number below is pictures per second in
+emulated time from the rig at stock settings, emulator only: no phone or hardware run.
+
+| Build | SwanStation stand / walk / drive | Beetle stand / walk / drive | Wait before a level |
+| --- | --- | --- | --- |
+| main `abb2053` | 7.5 / 6.3 / 4.5 | not measured | 95 s |
+| test disc 1 (build 17, `ccb72f1`) | 16.8 / 9.5 / 7.6 | 12.0 / 7.8 / 4.6 | 21 s |
+| test disc 2 (build 24, `2d1d75b`) | 18.1 / 16.0 / 11.2 | 13.5 / 10.0 / 7.8 | 6 s |
+
+Each build records its own scenes and a level runs on a variable time step, so driving numbers swing with the route and
+its disc reads; compare one change from one save state where it matters. Build 24 also passed ten minutes of random play
+(`sessions/soak.py`, SwanStation, seed 3: 8 of 8 checks, 16.1 pictures a second on average, 105 single page reads from
+the disc against 390 on build 15) and a flash scan of standing, walking and driving (no flashes, no black frames).
+
+What changed, by commit:
+
+- `5be4a3f`, `784ab67`: translated code laid out by a play profile of the merged game (`--play-weights`); all 34 cold
+  groups loadable (`--ext-pages`); the loader's RAM code pinned; 40 every-frame mod routines native (`STOCK_FUNCTIONS`);
+  second-level store v2 (112 VRAM strips and SPU pages); the level block `LEVEL.BIN` and load block `LOAD.BIN`; a
+  call site that calls again is linked at once instead of at the next picture.
+- `3c82e63`: the vertical-blank interrupt shows the finished picture.
+- `05af8e1`: mod hooks reached from translated code get their own thunks (`B3_HOOK_FAST`); the SPU store holds 127
+  pages; RAM copy loops are translated.
+- `ccb72f1`: the drive's Pause answer is taken before the next command instead of waited for at the next picture
+  (`CD_LAZY_PAUSE=1`); the pad is read every second frame (`B3_PAD_EVERY=2`).
+- `2d1d75b`: the coast water reads its wave texture through `sf_mapped` (the texture lives in the ROM copy, so every
+  water line had fallen back to the general path); the sprite layer is built in one pass (`PP_OBJ2`); the runtime is
+  assembled from `clang -S` with its branch delay slots filled by `merged/delayslot.py` and checked again after
+  assembly (`RT_DSLOT=1`, on in the stock profile, about 5 % more pictures standing); the page lists are
+  `build_b3.py --level-pages/--load-pages`.
+
+Traps found on the way:
+
+- Builds 12 to 23, test disc 1 included, had no `LEVEL.BIN` or `LOAD.BIN`, because the page lists were not passed to the
+  build. Nothing failed: walking lost a third of its pictures and the level wait grew from 6 to 21 s.
+  [The rebuild notes](rebuild/merged/README.md#stock-speed-inputs-december-7) say how to confirm both blocks are on a disc.
+- `clang -S` drops a MIPS `.set sym, value` assignment (write `sym = value`) and prints `addu rd,rs,$0` as `move`,
+  which reassembles to `or`; the dispatch patch check expects the `addu` word, so `rt.c` writes it with `.word`.
+  `llvm-objdump` prints `rfe` as `<unknown>`.
+- `tests/test_b3_spu_cache.py` had not matched the store since `5be4a3f`; it is rewritten for store v2.
+
+Still open, by cost while driving (build 24, SwanStation, 89.6 ms a picture): native Stunt Fox drawing 42 ms,
+translated Payback 10 ms, guest memory helpers 7 ms, picture output 7 ms, Payback's self-modifying IWRAM triangle
+rasteriser (still interpreted) about 6.5 ms (about 13 ms on Beetle), the second-level store's oldest-slot scan
+(`b3_l2_oldest`) 1.2 ms and `fl_sync` 1.7 ms. Flying, space and the station have not been measured at stock yet.
 
 ## What the existing stages actually contain
 

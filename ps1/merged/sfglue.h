@@ -48,6 +48,28 @@ void *sf_resolve(u32 a, u32 *avail){
   if((a>>24)==8||(a>>24)==2||(a>>24)==3||(a>>24)==5||(a>>24)==6||(a>>24)==7) return resolve(a,avail);
   return 0;
 }
+/* PS1 stock speed (sfspan.c, the water span): a ROM range [a, a+n) that crosses one 4 KiB page edge, both pages in RAM at the same time.
+   *lo: the host address of a, *hi: the host address of the second page's first byte; returns the length of the first part.  0: not such a
+   range, or fetching the second page took the first page's frame twice running (rom_pg[] holds a page's frame only while it is mapped there). */
+/* PS1 stock speed (sfspan.c): the host address of a ROM byte whose page is mapped now, else 0.  It never fetches: a check that a page resolved
+   before other pages were resolved is still where it was. */
+const u8 *sf_mapped(u32 a){
+  if((a>>24)!=8) return 0;
+  u32 off=a&0x00ffffffu;
+  if((off>>12)>=ROM_NPG) return 0;
+  const u8 *p=rom_pg[off>>12];
+  return p?p+(off&4095u):0;
+}
+u32 sf_resolve_pair(u32 a, u32 n, const u8 **lo, const u8 **hi){
+  if((a>>24)!=8||n>4096u) return 0;
+  u32 off=a&0x00ffffffu, pg=off>>12, k=4096u-(off&4095u);
+  if(k>=n||pg+1u>=ROM_NPG) return 0;
+  for(int t=0;t<2;t++){
+    const u8 *p=rom_page(pg), *q=rom_page(pg+1u);
+    if(rom_pg[pg]==p){ *lo=p+(off&4095u); *hi=q; return k; }
+  }
+  return 0;
+}
 void *sf_native_of(u32 a){
   u32 g=a&~1u, lo=0, hi=sfnat_nent;
   if (hi && g < sfnat_ent[0][0])

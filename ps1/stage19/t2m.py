@@ -1211,6 +1211,33 @@ def build(rom_path,iw_path,outdir,mode='B',cache=None,verbose=True,pruned=False,
                 S1=pickle.load(open(os.environ['COLD_RANK2'],'rb'))
                 for f in S1:
                     if fo(f) in grp and grp[fo(f)] not in P.cold_rank: P.cold_rank[grp[fo(f)]]=1      # entries may be call targets inside a unit (0x08077d94): rank the unit that contains them
+        if os.environ.get('COLD_WEIGHTS'):
+            # Milestone B stock speed: a play profile of the merged game (guest address -> times executed in a level, private) puts the cold groups a level
+            # really runs first, the most executions per instruction first, so that the 16 KiB groups the runtime can load hold them; the tiers above
+            # (ranks 0 and 1) follow, and COLD_MAXRANK keeps its meaning.  Ranks of profiled groups lie in [-1, 0).
+            W=pickle.load(open(os.environ['COLD_WEIGHTS'],'rb')); gw=collections.Counter(); gn=collections.Counter()
+            if not getattr(P,'cold_rank',None): P.cold_rank={}
+            # Code that runs from RAM (IWRAM 0x03000000..) is promoted only when the tiers above already have it: those translations are proven on
+            # the disc.  The rest of Payback's RAM code is its rasterisers, which rewrite their own instructions and compare pointers with pc
+            # (0x030019a4, 0x030022e4: cmp r8,pc; str into the unrolled loop): translated with host pointers they run away through memory, so
+            # they stay with the interpreter, which runs them as the GBA does.  Stunt Fox's own code lies over some of that RAM while its frame
+            # runs, so a count there says nothing about Payback's function at the address either.
+            ramskip=set()
+            for a in P.ins:
+                g=grp[fo(a)]
+                if g in cg:
+                    if a<0x08000000 and g not in P.cold_rank: ramskip.add(g); continue
+                    gn[g]+=1; c=W.get(a,0)
+                    if c: gw[g]+=c
+            byd=sorted(gw,key=lambda g:(-gw[g]/float(gn[g]),g))
+            for k,g in enumerate(byd): P.cold_rank[g]=-1.0+k/float(len(byd))
+            # COLD_PIN: guest addresses whose groups must lie where the runtime can always load them, whatever the profile says (the cell
+            # fix of rt.c b2_coldfix patches its translation; interpreted, the function would leak Payback's cell slots): first of all.
+            for x in filter(None,os.environ.get('COLD_PIN','').split(',')):
+                f=fo(int(x,16))
+                if f not in grp or grp[f] not in cg: raise RuntimeError('COLD_PIN %s is not in a cold group'%x)
+                P.cold_rank[grp[f]]=-2.0
+            if verbose: print('play profile: %d cold groups ranked by executions per instruction (%d instructions of %d in cold groups); %d RAM-code groups left to the interpreter: %s'%(len(byd),sum(gn[g] for g in byd),sum(gn.values()),len(ramskip),' '.join('%08x'%g for g in sorted(ramskip))))
         if verbose: print('resident filter: %d insns kept (%d hot groups, %d cold groups)'%(len(P.ins),len(hotg),len(cg)))
     cfg=Cfg(mode)
     T=Tr(P,cfg,verbose)

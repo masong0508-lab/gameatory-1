@@ -53,6 +53,11 @@ def main():
     nent = int(re.search(r'sfnat_nent = (\d+)', g).group(1))
     niw = int(re.search(r'sfnat_niw = (\d+)', g).group(1))
     r1 += 8 * (nent + niw + 1) + 12 * g.count('  j sf_gstub') + 256 + 0x200
+    # Stock speed: runtime code that has no room in the runtime's own region (rt.c RTSPILL) lies behind the native code.
+    rt_spill = int(os.environ.get('RT_SPILL', '0x1800'), 0)
+    if rt_spill < 0 or rt_spill & 15:
+        raise ValueError('RT_SPILL must be a multiple of 16')
+    r1 += rt_spill
     stack_lo, top = 0x80119000, 0x8011c000
     lo = stack_lo - r1
     k = (lo - cold_host) // 16384          # the cold group that holds lo: native code starts at its start
@@ -147,6 +152,8 @@ SECTIONS{ . = 0x80010000;
  . = ALIGN(16); .bootimg : { *(.bootimg) }
  ASSERT(. <= SF_NAT_LO, "translated blob or boot image overlaps native Stunt Fox")
  . = SF_NAT_LO; .sfn1 : { *sfnat_gen.o(.text* .rodata* .data* .sdata*) *sfnat.o(.rodata* .lit*) . = ALIGN(16); *sfnat.o(.data .sdata .bss .sbss) %(unpinned)s . = ALIGN(16); __sfn1_text = .; %(R1)s *(.sfncache.r1) }
+ . = ALIGN(16); __rtspill_start = .; .rtspill : { *(.rt.spill*) } __rtspill_end = .;
+ ASSERT(__rtspill_end - __rtspill_start <= %(rt_spill)s, "runtime code behind native Stunt Fox outgrew RT_SPILL (merged/place.py)")
  . = ALIGN(16); sfn___data_lma = .;
  . += %(data_size)s;
  ASSERT(. <= 0x80119000, "native Stunt Fox overlaps its stack")
@@ -174,7 +181,7 @@ SECTIONS{ . = 0x80010000;
  %(hot)s
  /DISCARD/ : { *(.MIPS.abiflags) *(.reginfo) *(.gnu.attributes) *(.pdr) *(.comment) *(.mdebug*) }
 }
-""" % {'R1': lst('R1'), 'R2': lst('R2'), 'R3': lst('R3'), 'keep': hex(host(0x0203d000)), 'keep4': hex(host(0x0203d004)),
+""" % {'R1': lst('R1'), 'R2': lst('R2'), 'R3': lst('R3'), 'rt_spill': hex(rt_spill), 'keep': hex(host(0x0203d000)), 'keep4': hex(host(0x0203d004)),
        'keep_end': hex(host(0x0203d000 + 0x2f90)), 'radio': hex(host(0x0203ffec)), 'radio_end': hex(host(0x0203ffec + 0x14)),
        'scr': hex(host(0x02017fc4)), 'scr_end': hex(host(0x02017fc4 + 0x1440)), 'scr2': hex(host(0x020075a8)),
        'scr2_end': hex(host(0x020075a8 + 0x3e4)), 'poola': hex(host(0x02004374)), 'poola_end': hex(host(0x02004374 + 0x28bc)),

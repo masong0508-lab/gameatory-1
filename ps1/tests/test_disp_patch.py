@@ -292,7 +292,7 @@ class RuntimeSourceTests(unittest.TestCase):
     def test_reserved_tables(self):
         self.assertIn('#define MCACHE ((volatile u32*)dsp_mcache)', self.source)
         self.assertIn('#define LQ ((volatile u32*)dsp_lq)', self.source)
-        self.assertIn('.set rom_pg, 0x8002a000', self.source)
+        self.assertIn('rom_pg = 0x8002a000', self.source)
 
 
 if __name__ == '__main__':

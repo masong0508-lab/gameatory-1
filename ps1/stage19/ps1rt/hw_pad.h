@@ -39,8 +39,15 @@ static u32 pad_to_gba(u32 p){ u32 k=0;
   if(p&(1u<<5)) k|=0x010; if(p&(1u<<7)) k|=0x020; if(p&(1u<<4)) k|=0x040; if(p&(1u<<6)) k|=0x080;
   if(p&(1u<<11)) k|=0x100; if(p&(1u<<10)) k|=0x200; return k; }
 /* one 0x42 poll as a single transaction whose length follows the id byte (stage 13): digital 0x41 = 5 bytes, DualShock analog 0x73 = 9 (buttons + sticks in the same transfer: the old code did two). */
+/* the waits after selecting the pad and after the last byte: PAD_SEL_DELAY / PAD_END_DELAY loop passes (a build may shorten them) */
+#ifndef PAD_SEL_DELAY
+#define PAD_SEL_DELAY 300
+#endif
+#ifndef PAD_END_DELAY
+#define PAD_END_DELAY 100
+#endif
 static int sio_pad_xfer(u8*rx){
-  static const u8 tx[9]={1,0x42,0,0,0,0,0,0,0}; sio_init(); JOY_CTRL=0x1003; ISTAT=~0x80u; for(volatile int d=0;d<300;d++){}
+  static const u8 tx[9]={1,0x42,0,0,0,0,0,0,0}; sio_init(); JOY_CTRL=0x1003; ISTAT=~0x80u; for(volatile int d=0;d<PAD_SEL_DELAY;d++){}
   int n=9,i;
   for(i=0;i<n;i++){
     JOY_DATA=tx[i]; u32 s; for(s=0;s<20000;s++) if(JOY_STAT&2) break;
@@ -48,7 +55,7 @@ static int sio_pad_xfer(u8*rx){
     if(i==1){ u32 id=rx[1]&0xff; n=3+2*(id&15); if(n>9) n=9; if(n<5) n=5; }
     if(i<n-1){ for(s=0;s<40000;s++) if((ISTAT&0x80)||(JOY_STAT&0x200)) break; JOY_CTRL|=0x10; ISTAT=~0x80u; if(s==40000){ i++; break; } }
   }
-  JOY_CTRL=0; for(volatile int d=0;d<100;d++){}
+  JOY_CTRL=0; for(volatile int d=0;d<PAD_END_DELAY;d++){}
   return i; }
 u32 pad_poll(void){
   u8 rx[9]={0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff}; pad_polls++;
