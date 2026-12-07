@@ -457,9 +457,22 @@ static u32 cd_waitint(u32 lim){
    psx-spx: responses queue up behind an unacknowledged one, so a command must never be sent with an interrupt pending */
 static void cd_drain(void){
   for(u32 k=0;k<16;k++){ u32 f=cd_flags(); if(!f) return; if(f==4) cdda_ended=1; cd_result(0); cd_ack(); cd_drained++; for(volatile u32 d=0;d<64;d++){} } }
+#ifdef CD_LAZY_PAUSE
+/* Stock speed: the Pause sent at a picture after a data read (cd_idle) no longer waits there for its second response.  On SwanStation at
+   stock that wait was 46-60 ms after every page read from the disc (a third of each miss; 5 % of a walk that reads pages), while the game
+   could have run.  The second response is taken before the next command instead (cd_pdone), by which time it has nearly always come: a
+   command is never sent with the Pause still running.  cd_idle_mode: 0 waits as before, 1 (the default) takes it later, 2 sends no Pause
+   at a picture at all (TEST-ONLY: the drive reads on, which a data read past the end of the track would report as the music's end). */
+static u32 cd_done(u8*r);
+static u32 cd_pdone;
+u32 cd_idle_mode=CD_LAZY_PAUSE;
+#endif
 /* send a command: returns the interrupt of its first response (3 = acknowledged, 5 = error, 0 = no answer), the response bytes in r.
    Sector interrupts (INT1) of a read still in progress and INT4 (end of track) that arrive first are acknowledged and skipped. */
 static u32 cd_cmd(u8 c,const u8*p,int n,u8*r){
+#ifdef CD_LAZY_PAUSE
+  if(cd_pdone){ u8 q[8]; cd_pdone=0; CDT0(); cd_done(q); CDT(7); }
+#endif
   cd_drain();
   hl_start(); while(CD0&0x80){ if(hl_past()>HL_RESP){ cd_timeouts++; break; } }        /* BUSYSTS: the previous command is still being taken */
   CD0=1; CD3=0x40;                                                                        /* reset the parameter FIFO */
@@ -539,6 +552,9 @@ static void cd_resume(void){}
 static RTCOLD void cd_init(void){      /* rc7 .rtcold: at the first read and on every fourth failed pass */
 
   u8 r[8]; IMASK=PCS_IMASK; if(cd_ready) cd_reinits++; cd_ready=1;
+#ifdef CD_LAZY_PAUSE
+  cd_pdone=0;                                                     /* Init aborts whatever the drive does; its answers are acknowledged below */
+#endif
   cd_ack(); CD0=0; CD3=0x00; CD0=1; CD2=0x1f;                     /* acknowledge everything, data FIFO reset, all interrupt sources enabled (HINTMSK 1Fh) */
   cd_cmd(0x01,0,0,r);                                             /* Getstat */
   if(cd_cmd(0x0a,0,0,r)==3) cd_done(r);                           /* Init */
@@ -652,7 +668,13 @@ static void cd_read(u32 lba,u32 nsec,u8*dst){
 #undef cd_read
 #endif
 /* at the start of present(): pause a data read left running since the last picture */
-static void cd_idle(void){ if(cd_reading){ CDT0(); cd_pause(); CDT(7); CDTN(8); } }
+static void cd_idle(void){
+  if(!cd_reading) return;
+#ifdef CD_LAZY_PAUSE
+  if(cd_idle_mode==2) return;
+  if(cd_idle_mode==1){ u8 r[8]; CDT0(); u32 f=cd_cmd(0x09,0,0,r); cd_reading=0; if(f==3) cd_pdone=1; CDT(7); CDTN(8); return; }
+#endif
+  CDT0(); cd_pause(); CDT(7); CDTN(8); }
 /* at the end of present(): CD audio held for data reads comes back once the disc has been quiet for a while (hw_cdda.h) */
 static void cd_resume(void){
 #ifdef CDT_PROF
@@ -1233,6 +1255,14 @@ static int b3_cache_active(void){
 /* stage 13 pad path: the pad is polled once per GBA frame in which the guest reads KEYINPUT (lazily, at most once per frame), and again at present() when the guest did not.  pad_latch = OR of the
    raw pad words seen since the last present, so a tap shorter than one present (16 GBA frames) still reaches the radio / map switch / bail-out edge detectors (pad_new_extra, radio_poll). */
 static u32 pad_gf=0xffffffffu, pad_latch, pad_lastp, pad_new_extra, pad_gpolls;
+/* Stock speed (B3_PAD_EVERY=n): the pad is read at most once every n real GBA frames.  A read of a DualShock costs about 0.66 ms of
+   emulated time (nine bytes at 250 kHz and the select delays); in a level the game reads KEYINPUT in 55 GBA frames a second (several reads
+   per picture, at 11-16 pictures a second), 5-6 % of the time standing.  Every second frame still sees a press of 33 ms or longer, and the
+   game takes its input once per picture anyway.  Without it: every frame, as before. */
+#ifndef B3_PAD_EVERY
+#define B3_PAD_EVERY 1u
+#endif
+#define PAD_DUE() (g_gframes-pad_gf>=(u32)(B3_PAD_EVERY))
 static u32 assist_off;
 PCS_NOINLINE static void pad_frame_poll(void){ PCS_TAG(pt,5); pad_gba=runtime_pad_poll(); PCS_UNTAG(pt); pad_latch|=pad_raw; pad_gpolls++; if(g_gframes<300&&(pad_raw&0x1000)) assist_off=1; }
 /* GBA time base (stage 4): io_cyc = GBA cycles (16.78 MHz) since boot, advanced by VCOUNT/DISPSTAT polls (1232 cycles per scanline), by SWI 5 (to the next vblank) and by
@@ -1487,7 +1517,7 @@ u32 io_read(u32 off,u32 size){
 #ifdef SIMKEYS
  io_keys=sim_keys;          /* TEST-ONLY (unicorn sim): the host script writes sim_keys */
 #elif !defined(AUTOKEYS)
- if(pad_gf!=g_gframes){ pad_gf=g_gframes; pad_frame_poll(); io_keys=pad_gba; }
+ if(PAD_DUE()){ pad_gf=g_gframes; pad_frame_poll(); io_keys=pad_gba; }
 #if defined(CDPADPOLL) && !defined(CDSIM)
  if(pad_cdlat){
 #ifdef CDSTAT
@@ -2733,7 +2763,7 @@ static void present(void){
 #ifdef RTC_GFRAMES
   clk_gba();
 #endif
-  if(pad_gf!=g_gframes){ pad_gf=g_gframes; pad_frame_poll(); }
+  if(PAD_DUE()){ pad_gf=g_gframes; pad_frame_poll(); }
   io_keys=pad_gba;
   { u32 lat=pad_latch|pad_raw, np=lat&~pad_lastp; pad_latch=0; pad_lastp=pad_raw;
     pad_new_extra=((np>>12)&1)|(((np>>8)&3)<<1)|(((np>>1)&3)<<3);
