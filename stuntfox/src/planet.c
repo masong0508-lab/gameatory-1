@@ -266,10 +266,9 @@ static void horizon_v(const Ctx *c, const Lat *L, V3 *o, Ground2 p)
     groundv(c, o, p.x * 32, p.z * 32, p.x * p.x + p.z * p.z, 0);
 }
 
-static s32 ground_side(Ground2 p, Ground2 a, Ground2 b)
-{
-    return (b.x - a.x) * (p.z - a.z) - (b.z - a.z) * (p.x - a.x);
-}
+#ifdef SPD_AB
+extern u32 spd_off;                 /* (render.c: an A/B build's bits that turn speedups off, to check them by) */
+#endif
 
 static Ground2 ground_cut(Ground2 a, Ground2 b, s32 da, s32 db)
 {
@@ -281,40 +280,38 @@ static Ground2 ground_cut(Ground2 a, Ground2 b, s32 da, s32 db)
     return p;
 }
 
-static void horizon_quad(Lat *L, const Ground2 *q, int color, int lattice)
+static s32 ground_side(Ground2 p, Ground2 a, Ground2 b)
 {
-    const Ctx *c = L->c;
-    Horizon *h = &L->h;
-    s32 x0 = q[0].x, x1 = x0, z0 = q[0].z, z1 = z0;
-    for (int i = 1; i < 4; i++) {
-        if (q[i].x < x0) x0 = q[i].x;
-        if (q[i].x > x1) x1 = q[i].x;
-        if (q[i].z < z0) z0 = q[i].z;
-        if (q[i].z > z1) z1 = q[i].z;
+    return (b.x - a.x) * (p.z - a.z) - (b.z - a.z) * (p.x - a.x);
+}
+
+/* Clip *in (*n corners) by the count planes (each from its corner to the next): horizon_quad's cut of a footprint by
+   the horizon, or of the horizon by a footprint, into h's two lists by turns.
+   The corners' box: every cut lands between its edge's ends, so the corners of each pass stay in it. Where all of it
+   is on the inside of a plane, so is every corner, and that pass would only copy them: it is left out. (Only with
+   everything inside +-16383: then no side wraps, and its least over the box is at the one corner tried.) */
+static void hq_clip(Horizon *h, const Ground2 **pin, int *pn, const Ground2 *planes, int count, int lattice)
+{
+    const Ground2 *in = *pin;
+    int n = *pn;
+    s32 bx0 = in[0].x, bx1 = bx0, bz0 = in[0].z, bz1 = bz0, big = 0;
+    for (int i = 1; i < n; i++) {
+        if (in[i].x < bx0) bx0 = in[i].x;
+        if (in[i].x > bx1) bx1 = in[i].x;
+        if (in[i].z < bz0) bz0 = in[i].z;
+        if (in[i].z > bz1) bz1 = in[i].z;
     }
-    s32 dx = x0 > 0 ? x0 : x1 < 0 ? -x1 : 0, dz = z0 > 0 ? z0 : z1 < 0 ? -z1 : 0;
-    if (dx * dx + dz * dz > h->radius * h->radius)
-        return;                                  /* a lower bound for the whole footprint, not its corners */
-    /* Low ground clips a fresh ring from p[1] into p[0], as in the original
-       patch. High ground has spare space for a shared ring outside both buffers. */
-    HighGrid *high = c->alt >= HIGH_PATCH ? &L->grid.high : 0;
-    Ground2 *ring = high ? high->ring : h->p[1];
-    if (!high || !high->ready) {
-        for (int i = 0; i < NRING; i++) {
-            int a = i * (ANG_TURN / NRING);
-            ring[i] = (Ground2){(h->radius * fcos(a)) >> 14, (h->radius * fsin(a)) >> 14};
-        }
-        if (high)
-            high->ready = 1;
-    }
-    /* Adjacent lattice cells cut their common edge against the same horizon
-       planes in the same order. Other footprints clip the ring as before. */
-    const Ground2 *in = lattice ? q : ring;
-    const Ground2 *planes = lattice ? ring : q;
-    int n = lattice ? 4 : NRING, count = lattice ? NRING : 4;
+    for (int k = 0; k < count; k++)
+        big |= (planes[k].x + 16383) | (16383 - planes[k].x) | (planes[k].z + 16383) | (16383 - planes[k].z);
+    big |= (bx0 + 16383) | (16383 - bx1) | (bz0 + 16383) | (16383 - bz1);
     for (int k = 0; k < count && n >= 3; k++) {
-        Ground2 *out = h->p[k & 1];
         Ground2 a = planes[k], b = planes[k + 1 == count ? 0 : k + 1], prev = in[n - 1];
+        if (big >= 0) {
+            Ground2 w = {b.z < a.z ? bx0 : bx1, b.x < a.x ? bz1 : bz0};   /* (the box's corner least inside) */
+            if (ground_side(w, a, b) >= 0)
+                continue;
+        }
+        Ground2 *out = in == h->p[0] ? h->p[1] : h->p[0];
         s32 da = ground_side(prev, a, b);
         int m = 0;
         for (int i = 0; i < n; i++) {
@@ -332,6 +329,100 @@ static void horizon_quad(Lat *L, const Ground2 *q, int color, int lattice)
         }
         in = out, n = m;
     }
+    *pin = in, *pn = n;
+}
+
+/* Would poly() leave out every triangle of the fan a footprint off the lattice (box x0..x1, z0..z1) gives? Its corners
+   lie in the box and in the horizon's (r: the ring's corners, and every cut falls between two corners; give each box
+   four units for a cut's rounding), the fan's middle among them; their heights, h(q) for q their X^2 + Z^2, between
+   the nearest point's and the farthest's (h grows with q). groundv makes each point (E u) >> 14 of u = (4 X, h >> 3,
+   4 Z): a unit or less under the exact one along each axis. So a view plane, a . o < k, that all eight corners of that
+   box in u are outside of by the sum of |a| or more has every point of the fan outside it, and poly() culls each
+   triangle whole. */
+static int hq_hidden(const Ctx *c, s32 x0, s32 x1, s32 z0, s32 z1, s32 r)
+{
+    r += 4, x0 -= 4, x1 += 4, z0 -= 4, z1 += 4;
+    if (x0 < -r) x0 = -r;
+    if (x1 > r) x1 = r;
+    if (z0 < -r) z0 = -r;
+    if (z1 > r) z1 = r;
+    if (x0 > x1 || z0 > z1)
+        return 0;
+    s32 nx = x0 > 0 ? x0 : x1 < 0 ? -x1 : 0, nz = z0 > 0 ? z0 : z1 < 0 ? -z1 : 0;
+    s32 fx = -x0 > x1 ? -x0 : x1, fz = -z0 > z1 ? -z0 : z1;
+    s32 h0 = (c->alt + ((((nx * nx + nz * nz) >> 9) * c->kq) >> 10)) >> 3;
+    s32 h1 = (c->alt + ((((fx * fx + fz * fz) >> 9) * c->kq) >> 10)) >> 3;
+    const s32 fl = focal, m1 = fl + 121, m2 = fl + 81;
+    int all = 0x1f;
+    for (int k = 0; k < 8 && all; k++) {
+        s32 X = (k & 1 ? x1 : x0) * 4, Z = (k & 2 ? z1 : z0) * 4, H = k & 4 ? h1 : h0;
+        s32 ox = (c->e1.x * X + c->nd.x * H + c->e2.x * Z) >> 14;
+        s32 oy = (c->e1.y * X + c->nd.y * H + c->e2.y * Z) >> 14;
+        s32 oz = (c->e1.z * X + c->nd.z * H + c->e2.z * Z) >> 14;
+        s32 zx = oz * 121, zy = oz * 81, x = ox * fl, y = oy * fl;
+        all &= (oz - NEAR <= -1) | (zx - x <= -m1) << 1 | (zx + x <= -m1) << 2 | (zy - y <= -m2) << 3 |
+               (zy + y <= -m2) << 4;
+    }
+    return all != 0;
+}
+
+static void horizon_quad(Lat *L, const Ground2 *q, int color, int lattice)
+{
+    const Ctx *c = L->c;
+    Horizon *h = &L->h;
+    s32 x0 = q[0].x, x1 = x0, z0 = q[0].z, z1 = z0;
+    for (int i = 1; i < 4; i++) {
+        if (q[i].x < x0) x0 = q[i].x;
+        if (q[i].x > x1) x1 = q[i].x;
+        if (q[i].z < z0) z0 = q[i].z;
+        if (q[i].z > z1) z1 = q[i].z;
+    }
+    s32 dx = x0 > 0 ? x0 : x1 < 0 ? -x1 : 0, dz = z0 > 0 ? z0 : z1 < 0 ? -z1 : 0;
+    if (dx * dx + dz * dz > h->radius * h->radius)
+        return;                                  /* a lower bound for the whole footprint, not its corners */
+#ifdef SPD_AB
+    if (!(spd_off & 8))
+#endif
+    if (!lattice && hq_hidden(c, x0, x1, z0, z1, h->radius))
+        return;                                  /* (none of it in view: what follows would draw nothing) */
+    /* Low ground clips a fresh ring from p[1] into p[0], as in the original
+       patch. High ground has spare space for a shared ring outside both buffers. */
+    HighGrid *high = c->alt >= HIGH_PATCH ? &L->grid.high : 0;
+    Ground2 *ring = high ? high->ring : h->p[1];
+    if (!high || !high->ready) {
+        for (int i = 0; i < NRING; i++) {
+            int a = i * (ANG_TURN / NRING);
+            ring[i] = (Ground2){(h->radius * fcos(a)) >> 14, (h->radius * fsin(a)) >> 14};
+        }
+        if (high)
+            high->ready = 1;
+    }
+    /* Adjacent lattice cells cut their common edge against the same horizon
+       planes in the same order. Other footprints clip the ring as before. */
+    const Ground2 *in = lattice ? q : ring;
+    const Ground2 *planes = lattice ? ring : q;
+    int n = lattice ? 4 : NRING, count = lattice ? NRING : 4;
+#ifdef SPD_AB
+    if (spd_off & 4) {                           /* A/B: the clip as it was, to check the one below by */
+        for (int k = 0; k < count && n >= 3; k++) {
+            Ground2 *out = h->p[k & 1];
+            Ground2 a = planes[k], b = planes[k + 1 == count ? 0 : k + 1], prev = in[n - 1];
+            s32 da = ground_side(prev, a, b);
+            int m = 0;
+            for (int i = 0; i < n; i++) {
+                Ground2 next = in[i];
+                s32 db = ground_side(next, a, b);
+                if ((da >= 0) != (db >= 0))
+                    out[m++] = lattice && da < 0 ? ground_cut(next, prev, db, da) : ground_cut(prev, next, da, db);
+                if (db >= 0)
+                    out[m++] = next;
+                prev = next, da = db;
+            }
+            in = out, n = m;
+        }
+    } else
+#endif
+    hq_clip(h, &in, &n, planes, count, lattice);
     if (n < 3)
         return;
     s32 sx = 0, sz = 0;
