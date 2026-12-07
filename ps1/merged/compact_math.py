@@ -10,6 +10,9 @@ from pathlib import Path
 
 TABLES = {'sin_table': ('s16',4096), 'rtab': ('u32',2048), 'erecip': ('u32',2561)}
 NEW = {'sfcm_sin_q','sfcm_rtab_lo','sfcm_rtab_hi','sfcm_erecip_hi','sfcm_erecip_lo'}
+# ARM assembly only the GBA game assembles (natbuild compiles src's .c files alone): it reads the
+# GBA's own full tables, which this never changes
+GBA_ONLY_ASM = {'raster.s'}
 
 
 def read_table(text,name,ctype,count):
@@ -104,7 +107,7 @@ def rewrite_sources(src):
         if t!=old:
             changed[p]='#include "compact_math.h"\n'+t
     for p in sorted(src.glob('*')):
-        if p.suffix not in ('.c','.h','.s','.S'): continue
+        if p.suffix not in ('.c','.h','.s','.S') or p.name in GBA_ONLY_ASM: continue
         t=changed.get(p,p.read_text())
         check_refs(t,p)
     return changed

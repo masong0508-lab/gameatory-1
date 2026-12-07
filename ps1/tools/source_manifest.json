@@ -937,7 +937,7 @@
     {
       "source": "merged/compact_math.py",
       "target": "merged/compact_math.py",
-      "sha256": "3d9b2d4651afbfeee8ba383471e7750f5d86325180abb7b7a175f22c9f99aefc"
+      "sha256": "949b8c0916cfbb22be61500e83b33bceff92e73a684ae9c039af87f7a4031dd5"
     },
     {
       "source": "merged/include/compact_math.h",

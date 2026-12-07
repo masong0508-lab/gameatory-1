@@ -38,6 +38,7 @@ from paybackmod.rom import PAYBACK_EU_SHA1
 
 CFLAGS = ['--target=armv4t-none-eabi', '-mcpu=arm7tdmi', '-O2', '-ffreestanding', '-fno-builtin',
           '-nostdlib', '-fomit-frame-pointer', '-ffunction-sections', '-Wall', '-Wno-unused-function']
+CFLAGS += os.environ.get('STUNTFOX_CFLAGS', '').split()   # (an A/B pixel-check build: -DSPD_AB, see render.c)
 # Keep drawing and its fixed-point math in fast RAM. The expanded collision code no
 # longer fits there alongside the renderer and its stack; use Thumb ROM for physics,
 # as the merge build already does.
@@ -122,7 +123,7 @@ def build(payback, out, star_coast=False):
 
 
 # --merge: Stunt Fox inside Payback
-MERGE_ONLY = {'merge.c', 'keyhook.s', 'guard.s', 'rechash.s', 'traffic.c', 'tex.c', 'texrun.s', 'draw2d.c',
+MERGE_ONLY = {'merge.c', 'keyhook.s', 'guard.s', 'rechash.s', 'traffic.c', 'tex.c', 'texrun.s', 'draw2d.c', 'raster.s', 'glyph.s',
               'spacegame.c', 'settings.c', 'title.c', 'props.c', 'ragdoll.c', 'radio.c', 'radiodec.s', 'cart32.s',
               'planet.c', 'nativehud.c'}
 MERGE_ONLY |= set(s2build.S2_SOURCES)         # (stage 2: tools/s2build.py)
