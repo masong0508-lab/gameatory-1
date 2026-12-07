@@ -21,8 +21,29 @@ void d_pixel(int x, int y, int color)
         put(r_target(), x, y, pal_of(color));
 }
 
-/* one whole letter, inside the screen (ARM, in borrowed IWRAM: text is drawn every frame) */
-HOT3 static void glyph(u8 *at, const u32 *g, u32 ink, u32 shadow)
+/* one whole letter, inside the screen (text is drawn every frame). The GBA game has it by hand in
+   IWRAM, glyph.s, a pair of pixels at a time by lut, which glyph_lut makes for the text's colours;
+   glyph_ref is the same pixels in C (the PS1 and the PC builds draw with it, and an A/B build,
+   -DSPD_AB, checks glyph.s by it). */
+#if defined(MERGE) && defined(__arm__) && !defined(PS1)
+#define GLYPH_ASM
+void glyph(u8 *at, const u32 *g, const u32 *lut);
+static void glyph_lut(u32 *lut, u32 ink, u32 shadow)
+{
+    const u32 c[3] = {0, ink, shadow};
+    for (int b = 0; b < 3; b++)
+        for (int a = 0; a < 3; a++)
+            lut[a | b << 4] = c[a] | c[b] << 8 | (a ? 0 : 0xffu << 16) | (b ? 0 : 0xffu << 24);
+}
+#endif
+#if !defined(GLYPH_ASM) || defined(SPD_AB)
+#ifdef GLYPH_ASM
+extern u32 spd_off;
+static void glyph_ref(u8 *at, const u32 *g, u32 ink, u32 shadow)
+#else
+#define glyph_ref glyph                 /* (there, under the name it always had) */
+HOT3 static void glyph_ref(u8 *at, const u32 *g, u32 ink, u32 shadow)
+#endif
 {
     for (int r = 0; r < 8; r++, at += 240) {
         u32 w = g[r];
@@ -37,11 +58,16 @@ HOT3 static void glyph(u8 *at, const u32 *g, u32 ink, u32 shadow)
         }
     }
 }
+#endif
 
 void d_text(int x, int y, const char *s, int color)
 {
     u8 *page = r_target();
     int ink = pal_of(color), shadow = pal_of(COLOR(M_ROAD, 0, 0));
+#ifdef GLYPH_ASM
+    u32 lut[0x23];
+    glyph_lut(lut, ink, shadow);
+#endif
     for (; *s; s++, x += TEXT_W) {
         int ch = *s;
         if (ch >= 'a' && ch <= 'z')
@@ -50,7 +76,16 @@ void d_text(int x, int y, const char *s, int color)
             continue;
         const u32 *g = &font_tiles[(ch - 32) * 8];
         if (x >= 1 && x + 7 <= 240 && y >= 0 && y + 8 <= 160) {
-            glyph(page + y * 240 + x - 1, g, ink, shadow);
+#ifdef GLYPH_ASM
+#ifdef SPD_AB
+            if (spd_off & 2)
+                glyph_ref(page + y * 240 + x - 1, g, ink, shadow);
+            else
+#endif
+            glyph(page + y * 240 + x - 1, g, lut);
+#else
+            glyph_ref(page + y * 240 + x - 1, g, ink, shadow);
+#endif
             continue;
         }
         for (int r = 0; r < 8; r++) {

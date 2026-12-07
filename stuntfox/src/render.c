@@ -82,7 +82,12 @@ static int npoly_done;                      /* npoly when the last frame's drawi
 static u32 wl[MAXWL] SCRATCH;              /* the frame's textured walls: bucket << 16 | index */
 static int nwl;
 #endif
+#if defined(MERGE) && defined(__arm__) && !defined(PS1)
+#define RASTER_ASM                                 /* raster.s: raster() by hand */
+u8 *back __asm__("r_page");                        /* (the page; raster.s reads it) */
+#else
 static u8 *back;
+#endif
 #ifdef MERGE
 void r_reset(void) { bage = 0; }
 /* bytes for a frame's own tables (planet.c's lattice) from the pool's start, where r_end gives the slots back with the rest;
@@ -584,8 +589,18 @@ void r_sky(const u16 *colors, const s32 *bounds, int nbands, int ndraw)
 void fill_trap(u8 *row, int rows, s32 xl, s32 sl, s32 xr, s32 sr, u32 color4);
 
 /* Fill a convex polygon: walk the two chains down from the top vertex and fill each run of
-   rows between vertex events in one go (fill.s). */
+   rows between vertex events in one go (fill.s). raster.s has it by hand for the GBA game:
+   the two must give the same pixels (an A/B build, -DSPD_AB, keeps this one to check it by). */
+#ifdef RASTER_ASM
+void raster(const Poly *p);
+#endif
+#if !defined(RASTER_ASM) || defined(SPD_AB)
+#ifdef RASTER_ASM
+#define raster raster_ref
+static void raster(const Poly *p)
+#else
 HOT static void raster(const Poly *p)
+#endif
 {
     int n = p->n & 0x3f;
     const s16 *xy = p->xy;
@@ -656,6 +671,23 @@ HOT static void raster(const Poly *p)
         y = y1;
     }
 }
+#ifdef RASTER_ASM
+#undef raster
+#endif
+#endif
+#if defined(RASTER_ASM) && defined(SPD_AB)
+u32 spd_off;                       /* A/B: bits turn this pass's speedups off (1: raster.s, 2: glyph.s) */
+static void raster_ab(const Poly *p)
+{
+    if (spd_off & 1)
+        raster_ref(p);
+    else
+        raster(p);
+}
+#define RASTER raster_ab
+#else
+#define RASTER raster
+#endif
 
 #ifdef MERGE
 /* which parts of walls nearer walls hide: the walls go to tex_occlude nearest first, the
@@ -687,14 +719,18 @@ void r_flush_bg(void)
     tex_bg = 1;
 #endif
     for (int i = 0; i < nbg; i++)
-        raster(PPTR(bglist[i]));
+        RASTER(PPTR(bglist[i]));
 #ifdef MERGE
     tex_bg = 0;
 #endif
 }
 
 /* far to near: the buckets in use, the highest first, found a word of bits at a time */
+#ifdef SPD_AB
+void r_flush_fg(void)              /* (in ROM: hot6b has no room for the A/B call's veneer) */
+#else
 HOT6B void r_flush_fg(void)
+#endif
 {
     for (int w = NBUCKET / 32 - 1; w >= 0; w--) {
         u32 m = bused[w];
@@ -703,7 +739,7 @@ HOT6B void r_flush_fg(void)
             if (!(m >> 31))
                 continue;
             for (int i = bucket[b]; i; i = PPTR(i)->next)
-                raster(PPTR(i));
+                RASTER(PPTR(i));
             bucket[b] = 0;
         }
     }
