@@ -35,6 +35,7 @@ previous mainline and its tested campaign into this branch.
 | `wip/ps1-stock2` | Round 2 of that: flight, space and Fox Station on PS1 (native code sets, the station's missing entry points), by Claude (2026-12-07) |
 | `wip/ps1-stock3` | Round 3: driving and walking speed, the space and flight page blocks, `build_b3.py` builds the tested configuration, by Claude (2026-12-07) |
 | `wip/ps1-stock4` | Round 4: flight and space helpers native, the parameter-list check in `natbuild.py`, map pages in the space and flight blocks, by Claude (2026-12-07) |
+| `wip/ps1-stock5` | Round 5: the IWRAM block runs the register copies the guest writes into it, and sits after the runtime's other code, by Claude (2026-12-07) |
 | `wip/*-unsaved` | Automatic snapshots of edits not yet committed, refreshed every few minutes; may not build |
 
 ## Claude has the PS1 stock-speed work (2026-12-07)
@@ -42,7 +43,7 @@ previous mainline and its tested campaign into this branch.
 On 2026-12-07 the user asked Claude to make Star-FlyBack run at stock emulator
 settings (100 % CPU clock, normal CD read and seek), PlayStation first. Claude
 therefore owns Milestone B on PS1, the merged Star-FlyBack disc, from that date.
-It works on `wip/ps1-stock` (round 2: `wip/ps1-stock2`, round 3: `wip/ps1-stock3`, round 4: `wip/ps1-stock4`) and merges into `main`
+It works on `wip/ps1-stock` (round 2: `wip/ps1-stock2`, round 3: `wip/ps1-stock3`, round 4: `wip/ps1-stock4`, round 5: `wip/ps1-stock5`) and merges into `main`
 through pull requests once CI is green. While it does, please leave these files to Claude and open an issue or
 a pull request into the current `wip/ps1-stock*` branch instead: `ps1/stage19/ps1rt/`,
 `ps1/stage19/tools12/`, `ps1/stage19/t2m.py`, `ps1/merged/`,

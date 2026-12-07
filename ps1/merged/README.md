@@ -551,3 +551,15 @@ stock speed". Three pieces live here:
   over the sprite table and sends each piece straight to the GPU.
   `tests/test_b3_ppuobj.py` compares the GPU words with the two-pass layer
   on random screens.
+- `iwblock.py` (the `B3_IW_BLOCK` loop above, round 5) also runs a plain
+  register copy that the guest writes over one of the loop's words (`mov
+  rd, rm`: no shift, no flags, no condition, neither register `pc`) and
+  re-enters the loop at the next word, while the interpreter tracks no
+  provenance (`ip_km` is 0). Before, each such copy handed the loop back to
+  the interpreter for one instruction. The block's function goes in
+  `.iwblock.text`, which `stage19/ps1rt/ps1.ld` and `place.py`'s native
+  script place after all other code, so adding it moves no other function
+  (Beetle's timing follows code placement). The variable `iw_block_copies`
+  set to 0 at run time leaves the copies to the interpreter, for A/B
+  measurements on one disc. `tests/iwblock.c` covers taken copies and the
+  moves that must still stop.
