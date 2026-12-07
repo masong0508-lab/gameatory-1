@@ -21,7 +21,7 @@ GEN_NATIVE = ['pbtables.c', 'tables.c']
 GEN_ROM = ['consttab.c', 'logo.c', 'merge_sig.c', 'pbmip.c', 'planetdata.c']   # read where they lie in the ROM (RAM is short)
 # functions written in C for the PS1 in place of Stunt Fox's ARM assembly (sfport.c); the other assembly functions run in the interpreter
 PORTED = {'fill_trap', 'rec_hash', 'tex_hrun', 'tex_hrun4', 'tex_vrun', 'tex_mrun1', 'tex_vrun4', 'tex_mrun', 'tex_walk'}
-RUNTIME = {'sf_rd', 'sf_wr', 'sf_resolve', 'sf_resolve_pair', 'sf_mapped', 'sf_native_of', 'sf_gthunk', 'sf_gtarget', '__sf_guest_lr', 'sf_fast_poll'}
+RUNTIME = {'sf_rd', 'sf_rd8', 'sf_rd16', 'sf_rd32', 'sf_wr', 'sf_resolve', 'sf_resolve_pair', 'sf_mapped', 'sf_copy_in', 'sf_native_of', 'sf_gthunk', 'sf_gtarget', '__sf_guest_lr', 'sf_fast_poll'}
 LINKER = re.compile(r'^__(hot\d*b?_(start|end|lma|save)|data_(start|end|lma)|bss_(start|end)|keep_canary|pool_a(_end)?|scr)$')
 CF = ['--target=mipsel-none-elf', '-march=mips1', '-mno-abicalls', '-mfp32', '-msoft-float', '-fno-pic', '-ffreestanding', '-fno-builtin',
       '-G0', '-mno-gpopt', '-mno-check-zero-division', '-fomit-frame-pointer', '-Wno-everything']
@@ -140,6 +140,7 @@ OVERLAYS = {
 }
 OV_MODE = ('merge.c', 'mode', 2)        # the variable and value that choose set 1 (merge.c: enum { FOOT, DRIVE, FLY })
 OV_ROOM = ('stw', 'StState', 'room', 3, 'station.h')    # ... and, in mode FLY, the byte that is not 0 inside the station's rooms: set 3
+OV_SPACE = ('merge.c', 'in_space')     # round 3: in mode FLY outside the rooms, set while the ship is in space (sfglue.h's space and flight page blocks)
 
 
 def ov_mark(path, fns, k, log, resident=()):
@@ -690,6 +691,10 @@ def main():
                 if not m or m.group(2) != '1' or len(at) != 1 or int(m.group(1)) >= int(at[0][3]):
                     raise SystemExit('natbuild: %s.%s is not one byte of the variable %s of the GBA build' % (typ, field, var))
                 f.write('room 0x%08x %d\n' % (int(at[0][2], 16) + int(m.group(1)), k3))
+            at = [r.split() for r in open(os.path.join(out, 'gba_ram.txt')) if r.split()[:2] == list(OV_SPACE)]
+            if len(at) != 1 or int(at[0][3]) not in (1, 2, 4):
+                raise SystemExit('natbuild: %s %s is not one variable of the GBA build' % OV_SPACE)   # (the runtime reads its low byte)
+            f.write('space 0x%s\n' % at[0][2])
             for n in sorted(owner):
                 f.write('%d %s\n' % (owner[n], n))
     # input sections and their sizes (placement)

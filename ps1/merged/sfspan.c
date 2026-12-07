@@ -58,11 +58,20 @@ static inline __attribute__((always_inline)) const u8 *tilemap1(const u8 *p,u32 
 #else
 #define tilemap1 tilemap
 #endif
+/* PS1 stock speed, round 3: a fill took 6 % of a driving picture, two thirds of it in the word loop at six instructions a word; it
+ * stores four words a pass now.  Every row's span must lie in 0..240 before anything is written.  An edge is linear in the row, so
+ * with steps and starts small enough that no row's sum can wrap (|step| below 64 pixels a row, |start| below 8192 pixels: 160 rows
+ * stay far inside 31 bits) the first and the last row bound every row; else each row is checked as before. */
+static inline __attribute__((always_inline)) int fill_x_ok(s32 x){ s32 a=(x+0x7fff)>>16; return a>=0&&a<=240; }
 int sf_fast_fill_trap(u8 *row,int rows,s32 xl,s32 sl,s32 xr,s32 sr,u32 color4){
   if(rows<=0)return 1;
   u8 *d=rows<=160?screen(row,(u32)rows*240u):0;
   if(!d)return 0;
   u32 l=(u32)xl,r=(u32)xr;
+  if((u32)sl+0x400000u<0x800000u&&(u32)sr+0x400000u<0x800000u&&(u32)xl+0x20000000u<0x40000000u&&(u32)xr+0x20000000u<0x40000000u){
+    s32 k=rows-1;
+    if(!fill_x_ok(xl)||!fill_x_ok(xr)||!fill_x_ok(xl+k*sl)||!fill_x_ok(xr+k*sr))return 0;
+  }else
   for(int i=0;i<rows;i++,l+=(u32)sl,r+=(u32)sr){
     s32 a=(s32)(l+0x7fffu)>>16,e=(s32)(r+0x7fffu)>>16;
     if(a<0||a>240||e<0||e>240)return 0;
@@ -72,6 +81,7 @@ int sf_fast_fill_trap(u8 *row,int rows,s32 xl,s32 sl,s32 xr,s32 sr,u32 color4){
     s32 a=(s32)(l+0x7fffu)>>16,e=(s32)(r+0x7fffu)>>16;
     u8 *p=d+a;int n=e-a;
     while(n>0&&((u32)p&3u)){*p++=(u8)c;n--;}
+    for(;n>=16;p+=16,n-=16){*(word*)p=c;*(word*)(p+4)=c;*(word*)(p+8)=c;*(word*)(p+12)=c;}
     while(n>=4){*(word*)p=c;p+=4;n-=4;}
     while(n>0){*p++=(u8)c;n--;}
   }

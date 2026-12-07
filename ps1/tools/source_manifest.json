@@ -147,7 +147,7 @@
     {
       "source": "stage19/ps1rt/build.sh",
       "target": "ps1rt/build.sh",
-      "sha256": "d9da90e344cdd98748db2f5136c65ed19448fcf66b754fda4abb2b837dc956d5"
+      "sha256": "790d1bdf3270a5c93ff0c3e0f8153856a542d8587fc2574776ec3046049099d5"
     },
     {
       "source": "stage19/ps1rt/clk.h",
@@ -222,7 +222,7 @@
     {
       "source": "stage19/ps1rt/rt.c",
       "target": "ps1rt/rt.c",
-      "sha256": "dad8cf6b4569686c9040e96a45a9f5fb418ec9eeecad5029feb50f4df21b4f00"
+      "sha256": "bb9bb0eae39b5ef4ecc687a58df71bd2171ce02bcc06ae73e68f420bebea2068"
     },
     {
       "source": "stage19/rd/doll.c",
@@ -827,7 +827,7 @@
     {
       "source": "merged/natbuild.py",
       "target": "merged/natbuild.py",
-      "sha256": "68910154d154fe1d46d6226cef63e82479b17d7a85f8b1bdf454755454156457"
+      "sha256": "fed6c7b0bc3f8ca456d22a252fdb5e898d344b1e4633b3aeda68edcad3b53df1"
     },
     {
       "source": "merged/pin.py",
@@ -842,7 +842,7 @@
     {
       "source": "merged/place.py",
       "target": "merged/place.py",
-      "sha256": "6e05e8e293b2e588b65ff8aae78b875629d5a3406eb227d2405c9ba47500f284"
+      "sha256": "70085de334136cd18779a09829a38891a94ebca96cc35b51984b4a107375e5c7"
     },
     {
       "source": "merged/sf3stub.c",
@@ -852,12 +852,12 @@
     {
       "source": "merged/sfglue.h",
       "target": "merged/sfglue.h",
-      "sha256": "8b14000833e3f8c3dca4fbab34abda2629639e13d34d3acf15efd4d477700ceb"
+      "sha256": "4a6d3bb8a83b7a9b8962b4b3bb1058f3f448d5052f1474b9b7297d42a6606521"
     },
     {
       "source": "merged/sfmem.c",
       "target": "merged/sfmem.c",
-      "sha256": "8715a5a9bc7d9600cf94945df5afbbf63004c253e88d35f0fe00f2dd4048ea7f"
+      "sha256": "e74380e0b54e95ef3acf02008880155dab27f928b8ddda2b88e48fc82c98ea5f"
     },
     {
       "source": "merged/sfport.c",
@@ -962,7 +962,7 @@
     {
       "source": "merged/sfspan.c",
       "target": "merged/sfspan.c",
-      "sha256": "8c3135bb6f9f174f689e1c443e4b58cbf693aec78469d39f93c02e5a0f5dc071"
+      "sha256": "295ccb936dc2f6bcd904783b62d10087d30207604b63eb3945c69a2a14565efc"
     },
     {
       "source": "merged/include/gtecam.h",

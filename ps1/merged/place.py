@@ -227,6 +227,9 @@ SECTIONS{ . = 0x80010000;
                 if r[0] == 'room':
                     assert int(r[1], 16) >> 24 == 2 and int(r[2]) in ovs, 'sfnat_overlays.txt: bad room line'
                     header.write('#define SF_OV_ROOM_HOST 0x%08xu\n#define SF_OV_ROOM_SET %du\n' % (host(int(r[1], 16)), int(r[2])))
+                elif r[0] == 'space':           # (natbuild.py OV_SPACE: the byte that is not 0 while the ship is in space)
+                    assert int(r[1], 16) >> 24 == 2, 'sfnat_overlays.txt: bad space line'
+                    header.write('#define SF_OV_SPACE_HOST 0x%08xu\n' % host(int(r[1], 16)))
         for region in ('r1', 'r3', 'rt'):
             header.write('#define SF_NAT_CACHE_%s %du\n' % (region.upper(), cache_sizes[region]))
     print('place: .data image: %d bytes of interpreted files\' initial values in %d runs (GBA build), the rest from the native variables' % (nfill, ngap))

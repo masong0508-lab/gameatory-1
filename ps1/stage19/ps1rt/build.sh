@@ -66,6 +66,8 @@ PZ=0; case " $CFL " in *" -DPZBLOCK "*) PZ=1 ;; esac
 if [ "$PZ" = 1 ] && [ ! -f ../${PZLIST:-t/pause_pages.txt} ]; then echo "Missing input: ../${PZLIST:-t/pause_pages.txt}" >&2; missing=1; fi
 if [ -n "${LVLIST:-}" ] && [ ! -f "$LVLIST" ]; then echo "Missing input: $LVLIST" >&2; missing=1; fi
 if [ -n "${LDLIST:-}" ] && [ ! -f "$LDLIST" ]; then echo "Missing input: $LDLIST" >&2; missing=1; fi
+if [ -n "${SPLIST:-}" ] && [ ! -f "$SPLIST" ]; then echo "Missing input: $SPLIST" >&2; missing=1; fi
+if [ -n "${FLLIST:-}" ] && [ ! -f "$FLLIST" ]; then echo "Missing input: $FLLIST" >&2; missing=1; fi
 # Stock speed, B3 phase 4: native Stunt Fox with sets of code that take turns in one slot (ps1/merged/place.py wrote SF_OV_LO): the sets
 # leave the EXE and go to the disc as OVL.BIN, which the runtime reads into the slot when the game's mode changes (merged/sfglue.h)
 OVL=0
@@ -207,15 +209,18 @@ PY
     # Stock speed: the level block LEVEL.BIN (LVLIST: a list of the ROM pages a level reads in play, coldest first) and the load block
     # LOAD.BIN (LDLIST: the pages the level loader reads before the level runs, in the order of its first reads); rt.c lv_block.
     # Their sectors are the last fields of LBAS, LOAD.BIN's after LEVEL.BIN's; 0 in the first pass and without a list, and the runtime
-    # then reads no block.
-    run "lvsyms-$PASS" python3 - "$WORK/syms.c" "${LBAS:-}" "${LVLIST:-}" "${LDLIST:-}" "$OVL" <<'PY'
+    # then reads no block.  Round 3: the space block SPACE.BIN and the flight block FLIGHT.BIN (SPLIST, FLLIST: the pages space and
+    # flying read, coldest first; sfglue.h sf_mode_blocks) have the same form; their sectors follow LOAD.BIN's.
+    run "lvsyms-$PASS" python3 - "$WORK/syms.c" "${LBAS:-}" "${LVLIST:-}" "${LDLIST:-}" "$OVL" "${SPLIST:-}" "${FLLIST:-}" <<'PY'
 import sys
 lb = sys.argv[2].split(',') if sys.argv[2] else []
 ov = int(lb.pop()) if lb and sys.argv[5] == '1' else 0
+fl = int(lb.pop()) if lb and sys.argv[7] else 0
+sp = int(lb.pop()) if lb and sys.argv[6] else 0
 ld = int(lb.pop()) if lb and sys.argv[4] else 0
 lv = int(lb.pop()) if lb and sys.argv[3] else 0
 with open(sys.argv[1], 'a') as f:
-    f.write('const unsigned CD_LV_LBA=%d, CD_LD_LBA=%d, CD_OV_LBA=%d;\n' % (lv, ld, ov))
+    f.write('const unsigned CD_LV_LBA=%d, CD_LD_LBA=%d, CD_OV_LBA=%d, CD_SP_LBA=%d, CD_FL_LBA=%d;\n' % (lv, ld, ov, sp, fl))
 PY
     if [ -z "$NO_INTERP" ]; then
         case " $CFL " in *" -DB3_IP_CACHE "*) ip_cache=-DB3_IP_CACHE ;; *) ip_cache= ;; esac
@@ -344,8 +349,8 @@ pages = sorted({int(t, 16) for line in open(sys.argv[2]) for t in line.split('#'
 open(sys.argv[3], 'wb').write(b''.join(rom[p * 4096:(p + 1) * 4096] for p in pages))
 PY
     fi
-    # the level block and the load block: a sector with "LVP1", n and n page numbers, then those pages of the ROM
-    for blk in "LEVEL.BIN:${LVLIST:-}" "LOAD.BIN:${LDLIST:-}"; do
+    # the level, load, space and flight blocks: a sector with "LVP1", n and n page numbers, then those pages of the ROM
+    for blk in "LEVEL.BIN:${LVLIST:-}" "LOAD.BIN:${LDLIST:-}" "SPACE.BIN:${SPLIST:-}" "FLIGHT.BIN:${FLLIST:-}"; do
         [ -n "${blk#*:}" ] || continue
         run "lvfile-${blk%%.*}-$PASS" python3 - "$ROM" "${blk#*:}" "$ISO_DIR/${blk%%:*}" <<'PY'
 import struct, sys
@@ -368,7 +373,7 @@ PY
 
 lbas() {
     run "isoinfo-$PASS" "$PS1_ISOINFO" -l -i "$WORK/$NAME.iso" || return $?
-    python3 - "$WORK/logs/isoinfo-$PASS.log" "../out/$PRD/cold_P.bin" "$SNAP" "$SNAPFILE" "$PZ" "${LVLIST:-}" "${LDLIST:-}" "$OVL" <<'PY'
+    python3 - "$WORK/logs/isoinfo-$PASS.log" "../out/$PRD/cold_P.bin" "$SNAP" "$SNAPFILE" "$PZ" "${LVLIST:-}" "${LDLIST:-}" "$OVL" "${SPLIST:-}" "${FLLIST:-}" <<'PY'
 import re, sys
 from pathlib import Path
 entries = {}
@@ -385,6 +390,8 @@ if sys.argv[5] == '1': required.append('PAUSE.BIN')
 if sys.argv[6]: required.append('LEVEL.BIN')
 if sys.argv[7]: required.append('LOAD.BIN')
 if sys.argv[8] == '1': required.append('OVL.BIN')
+if sys.argv[9]: required.append('SPACE.BIN')
+if sys.argv[10]: required.append('FLIGHT.BIN')
 for name in required:
     if name not in entries:
         raise SystemExit('missing ISO directory entry: ' + name)
@@ -395,6 +402,8 @@ print(','.join(map(str, (entries['ROM.BIN'], entries.get('COLD.BIN', 0), pages,
                + ((entries['PAUSE.BIN'],) if sys.argv[5] == '1' else ())
                + ((entries['LEVEL.BIN'],) if sys.argv[6] else ())
                + ((entries['LOAD.BIN'],) if sys.argv[7] else ())
+               + ((entries['SPACE.BIN'],) if sys.argv[9] else ())
+               + ((entries['FLIGHT.BIN'],) if sys.argv[10] else ())
                + ((entries['OVL.BIN'],) if sys.argv[8] == '1' else ()))))
 PY
 }

@@ -70,6 +70,26 @@ int main(void){
    assert(!memcmp(fb,ref,sizeof(ref)));
  }
  assert(polls==160);
+ /* round 3: the end rows bound the rows when the steps are small; steep or far edges still check every row.  Random trapezoids, some
+    leaving the screen part-way: taken exactly when every row lies in 0..240, and then drawn as the per-row reference */
+ unsigned polls_kept=polls;
+ for(unsigned k=0;k<4000;k++){
+   for(unsigned j=0;j<sizeof(ref);j++)ref[j]=(u8)j;
+   memcpy(fb,ref,sizeof(ref));
+   int rows=1+rnd()%160,big=rnd()%4==0;
+   s32 l=(s32)(rnd()%(300u<<16))-(30<<16),r=(s32)(rnd()%(300u<<16))-(30<<16);
+   s32 sl=big?(s32)rnd()>>(rnd()%24):(s32)(rnd()%(8u<<16))-(4<<16),sr=big?(s32)rnd()>>(rnd()%24):(s32)(rnd()%(8u<<16))-(4<<16);
+   if(rnd()%8==0){l=(s32)rnd();sl=(s32)rnd();}
+   int ok=1;u32 al=(u32)l,ar=(u32)r;
+   for(int i=0;i<rows;i++,al+=(u32)sl,ar+=(u32)sr){s32 a=(s32)(al+0x7fffu)>>16,e=(s32)(ar+0x7fffu)>>16;if(a<0||a>240||e<0||e>240)ok=0;}
+   unsigned before=polls;
+   if(ok){al=(u32)l;ar=(u32)r;
+     for(int i=0;i<rows;i++,al+=(u32)sl,ar+=(u32)sr)for(s32 j=(s32)(al+0x7fffu)>>16;j<(s32)(ar+0x7fffu)>>16;j++)ref[i*240+j]=0xc3;}
+   assert(sf_fast_fill_trap(fb,rows,l,sl,r,sr,0xc3)==ok);
+   assert(polls==before+(unsigned)ok);
+   assert(!memcmp(fb,ref,sizeof(ref)));
+ }
+ polls=polls_kept;
  for(unsigned i=0;i<sizeof(reflection);i++)reflection[i]=rnd()>>24;
  for(unsigned i=0;i<sizeof(wave);i++)wave[i]=rnd()>>24;
  for(int row2=0;row2<=240;row2+=240)for(unsigned prefix=0;prefix<=2;prefix+=2){
