@@ -41,6 +41,7 @@ static void glyph_lut(u32 *lut, u32 ink, u32 shadow)
 extern u32 spd_off;
 static void glyph_ref(u8 *at, const u32 *g, u32 ink, u32 shadow)
 #else
+#define glyph_ref glyph                 /* (there, under the name it always had) */
 HOT3 static void glyph_ref(u8 *at, const u32 *g, u32 ink, u32 shadow)
 #endif
 {
