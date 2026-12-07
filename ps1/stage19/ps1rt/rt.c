@@ -160,6 +160,69 @@ u32 pad_cd_off;   /* TEST ONLY: P6 on and off from one level state.  The session
 #define CD2 (*(volatile u8*)0x1F801802)
 #define CD3 (*(volatile u8*)0x1F801803)
 #define IMASK (*(volatile u32*)0x1F801074)
+/* Stock speed (FL_IRQ, with B3_NATIVE_VBLANK): the finished picture is shown by the vertical-blank interrupt itself.  Polled (fl_poll), a
+   flip needs a poll point within the blank's first 16 lines; native Stunt Fox code has few, so a finished picture waited about two more
+   blanks for one, and the next present() waited for a blank in a loop when none had come (vsync: 2 to 9 % of the time in a level).
+   The handler (the only interrupt source is the vertical blank; the test-only PC sampler adds root counter 0) counts the blank (fl_vbl)
+   (only while it is enabled in I_MASK) and, if a flip is asked for (fl_cmd: the GP1 display-start word) and the GPU has finished drawing (no DMA2, ready for commands and
+   DMA), writes it and sets fl_done; the bookkeeping (fl_fin) stays with fl_poll/fl_sync in the main code.  It uses $k0/$k1 only and
+   keeps $at/$v0 in fixed words, never on a stack: translated code uses $29 as a scratch register.  An exception that is not an
+   interrupt goes on to the kernel's vector code (its four words are copied to irq_orig).  As the kernel does, the handler returns
+   behind a GTE command at EPC: the CPU has run it already when it takes the interrupt. */
+#if defined(B3_NATIVE_VBLANK) && !defined(CDSIM) && !defined(NO_FL_IRQ)
+#define FL_IRQ 1
+#define FL_IMASK 1u
+volatile u32 fl_vbl, fl_cmd, fl_done;
+u32 fl_irq_on, fl_nirq;        /* (rig) the handler is in; flips it did */
+#define FL_IRQ_ASM \
+"  lui   $27,0x1f80\n" \
+"  lw    $1,0x1070($27)\n" \
+"  lw    $2,0x1074($27)\n" \
+"  nop\n" \
+"  and   $1,$1,$2\n" \
+"  andi  $1,$1,1\n" \
+"  beqz  $1,15f\n" \
+"  nop\n" \
+"  lui   $2,%hi(fl_vbl)\n" \
+"  lw    $1,%lo(fl_vbl)($2)\n" \
+"  nop\n" \
+"  addiu $1,$1,1\n" \
+"  sw    $1,%lo(fl_vbl)($2)\n" \
+"  lui   $2,%hi(fl_cmd)\n" \
+"  lw    $1,%lo(fl_cmd)($2)\n" \
+"  nop\n" \
+"  beqz  $1,14f\n" \
+"  nop\n" \
+"  lw    $2,0x10a8($27)\n" \
+"  nop\n" \
+"  srl   $2,$2,24\n" \
+"  andi  $2,$2,1\n" \
+"  bnez  $2,14f\n" \
+"  nop\n" \
+"  lw    $2,0x1814($27)\n" \
+"  nop\n" \
+"  srl   $2,$2,26\n" \
+"  andi  $2,$2,5\n" \
+"  xori  $2,$2,5\n" \
+"  bnez  $2,14f\n" \
+"  nop\n" \
+"  sw    $1,0x1814($27)\n" \
+"  lui   $2,%hi(fl_cmd)\n" \
+"  sw    $0,%lo(fl_cmd)($2)\n" \
+"  lui   $2,%hi(fl_done)\n" \
+"  sw    $1,%lo(fl_done)($2)\n" \
+"  lui   $2,%hi(fl_nirq)\n" \
+"  lw    $1,%lo(fl_nirq)($2)\n" \
+"  nop\n" \
+"  addiu $1,$1,1\n" \
+"  sw    $1,%lo(fl_nirq)($2)\n" \
+"14: addiu $1,$0,-2\n" \
+"  sw    $1,0x1070($27)\n" \
+"15:\n"
+#else
+#define FL_IMASK 0u
+#define FL_IRQ_ASM
+#endif
 #ifdef PCSAMP
 /* TEST-ONLY (-DPCSAMP): where the CPU's time goes, without the bias of one sample per emulated picture.  Root counter 0 (system clock, back
    to 0 at PCSAMP_TGT) raises an interrupt about 2000 times a second; pcs_handler notes the interrupted pc, $ra, the guest pc of the innermost
@@ -189,6 +252,14 @@ __asm__(
 "  nop\n"
 "  andi  $27,$27,0x7c\n"
 "  bnez  $27,2f\n"
+"  nop\n"
+FL_IRQ_ASM
+"  lui   $27,0x1f80\n"
+"  lw    $1,0x1070($27)\n"
+"  nop\n"
+"  andi  $1,$1,0x10\n"
+"  beqz  $1,6f\n"
+"  nop\n"
 "  lui   $27,%hi(pcs_n)\n"
 "  addiu $27,$27,%lo(pcs_n)\n"
 "  lw    $2,0($27)\n"
@@ -227,7 +298,7 @@ __asm__(
 "  addiu $1,$0,-17\n"
 "  sw    $1,0x1070($27)\n"
 "  lw    $1,0x1104($27)\n"
-"  lw    $2,4($26)\n"
+"6: lw   $2,4($26)\n"
 "  lw    $1,0($26)\n"
 "  mfc0  $26,$14\n"
 "  nop\n"
@@ -260,11 +331,48 @@ __asm__(
 #define PCS_TAG(v,x) do{}while(0)
 #define PCS_UNTAG(v) ((void)0)
 #define PCS_NOINLINE
+#ifdef FL_IRQ
+u32 pcs_save[2], pcs_orig[6];
+extern void pcs_handler(void);
+__asm__(
+".set push\n.set noreorder\n.set noat\n.text\n.globl pcs_handler\n.type pcs_handler,@function\n"
+"pcs_handler:\n"
+"  lui   $26,%hi(pcs_save)\n"
+"  addiu $26,$26,%lo(pcs_save)\n"
+"  sw    $1,0($26)\n"
+"  sw    $2,4($26)\n"
+"  mfc0  $27,$13\n"
+"  nop\n"
+"  andi  $27,$27,0x7c\n"
+"  bnez  $27,2f\n"
+"  nop\n"
+FL_IRQ_ASM
+"  lw    $2,4($26)\n"
+"  lw    $1,0($26)\n"
+"  mfc0  $26,$14\n"
+"  nop\n"
+"  lw    $27,0($26)\n"
+"  nop\n"
+"  srl   $27,$27,25\n"
+"  xori  $27,$27,0x25\n"
+"  bnez  $27,3f\n"
+"  nop\n"
+"  addiu $26,$26,4\n"
+"3: jr   $26\n"
+"  .word 0x42000010\n"        /* rfe */
+"2: lw   $2,4($26)\n"
+"  lw    $1,0($26)\n"
+"  lui   $26,%hi(pcs_orig)\n"
+"  addiu $26,$26,%lo(pcs_orig)\n"
+"  jr    $26\n"
+"  nop\n"
+".size pcs_handler,.-pcs_handler\n.set pop\n");
+#endif
 #endif
 #ifdef PCSAMP
-#define PCS_IMASK 0x10u
+#define PCS_IMASK (0x10u|FL_IMASK)
 #else
-#define PCS_IMASK 0u
+#define PCS_IMASK FL_IMASK
 #endif
 extern const u32 CD_ROM_LBA, CD_COLD_LBA, CD_COLD_PAGES, CD_SNAP_LBA, CD_SNAP_N, CD_SNAPST_LBA;
 #ifndef PCACHE_ADDR
@@ -1996,7 +2104,16 @@ static RTCOLD void gpu_region(void){
   dbg("disc region E: PAL display\n");
 }
 #endif
-PCS_NOINLINE static void vsync(void){ PCS_TAG(pt,3); ISTAT=~1u; for(volatile int n=0;n<400000;n++){ if(ISTAT&1) break; } ISTAT=~1u; CLK_POLL(); PCS_UNTAG(pt); }
+#ifdef FL_IRQ
+static RTSPILL void pcs_keep(void);
+#endif
+PCS_NOINLINE static void vsync(void){ PCS_TAG(pt,3);
+#ifdef FL_IRQ
+  /* the handler takes the blank's flag: wait for its count (the interrupt is switched on again first: a kernel call may have left it off) */
+  if(fl_irq_on){ pcs_keep(); u32 v=fl_vbl; for(volatile int n=0;n<400000;n++){ if(fl_vbl!=v) break; } } else
+#endif
+  { ISTAT=~1u; for(volatile int n=0;n<400000;n++){ if(ISTAT&1) break; } ISTAT=~1u; }
+  CLK_POLL(); PCS_UNTAG(pt); }
 /* show the buffer at (0,o) once everything drawn into it is finished, at the next vertical blank; the display comes on with the first one */
 #ifdef PRES_ASYNC
 static u32 fl_tl;              /* rc10 review: clk_lines at the last display-start change of the level (fl_do, flip_to) */
@@ -2013,6 +2130,9 @@ static void flip_to(int o){ SP_T0(t0); gpu_idle(); SP_ADD(SP_GIDLE,t0); SP_T0(t1
    buffers, display on), then stop; never a silent hang on a black or frozen picture */
 static RTCOLD void fatal_screen(const char*m,u32 a){
   dbg(m); hex(a); dbg("\n");
+#ifdef FL_IRQ
+  fl_cmd=0;
+#endif
   char h[9]; for(int i=0;i<8;i++){ u32 d=(a>>(28-4*i))&15; h[i]=(char)(d<10?'0'+d:'A'+d-10); } h[8]=0;
   while(D2_CHCR&0x01000000){} GP1=0x01000000;                     /* let a running DMA end, then drop any half-sent GPU command */
   for(int b=0;b<2;b++){ cur_oy=b*240;
@@ -2029,6 +2149,9 @@ static RTCOLD void fatal_screen(const char*m,u32 a){
 static RTCOLD void cd_error_screen(u32 lba){
   if(cd_err_on) return; cd_err_on=1; cd_failed++;
 #ifdef PRES_ASYNC
+#ifdef FL_IRQ
+  fl_cmd=0;                                         /* (the interrupt shows nothing more) */
+#endif
   if(fl_req>=0){ buf^=1; fl_req=-1; } pend_oy=-1;   /* a picture waiting for its flip counts as shown: buf is the buffer to draw next */
 #endif
   dbg("CD READ ERROR lba "); dec(lba); dbg("stat "); hex(cd_stat); dbg("retrying\n");
@@ -2096,18 +2219,37 @@ static int b3_vram_transfer(u32 slot,u8 *p,int write){
 #endif
 static u32 fl_pt;              /* RC1 low word at the previous poll */
 u32 fl_npoll, fl_nsync, fl_nlate, fl_nhold;   /* flips done at a poll point / by waiting; blanks seen too late at a poll; blanks passed up to hold the picture */
-static void fl_do(int o){ GP1=0x05000000|((u32)o<<10); g_flips++; FL_TL(); if(!disp_on){ disp_on=1; GP1=0x03000000; } buf^=1; fl_req=-1;
+static void fl_fin(void){ g_flips++; FL_TL(); if(!disp_on){ disp_on=1; GP1=0x03000000; } buf^=1; fl_req=-1;
 #if defined(RTC64)||defined(SPEEDPROF)
   pic_flipped();
 #endif
 }
-void fl_poll(void){ u32 t=RC1_VAL&0xffff, dt=(t-fl_pt)&0xffff; fl_pt=t;
+static void fl_do(int o){ GP1=0x05000000|((u32)o<<10); fl_fin(); }
+void fl_poll(void){
+#ifdef FL_IRQ
+  if(fl_irq_on){ if(fl_done){ fl_fin(); fl_npoll++; } return; }      /* the interrupt has shown it: the bookkeeping */
+#endif
+  u32 t=RC1_VAL&0xffff, dt=(t-fl_pt)&0xffff; fl_pt=t;
   if(ISTAT&1){ if(dt<=FL_WIN&&!(D2_CHCR&0x01000000)&&(GP1&0x14000000)==0x14000000){ clk_poll(); if(clk_lines-fl_tl>=FL_MINL){ fl_do(fl_req); fl_npoll++; return; } fl_nhold++; }
     else fl_nlate++;
     ISTAT=~1u; } }
-void fl_sync(void){ if(fl_req>=0){ SP_T0(t0); gpu_idle(); SP_ADD(SP_GIDLE,t0); SP_T0(t1); do vsync(); while(clk_lines-fl_tl<FL_MINL); SP_ADD(SP_VS,t1); fl_do(fl_req); fl_nsync++; } }
+void fl_sync(void){ if(fl_req>=0){
+#ifdef FL_IRQ
+    if(fl_irq_on){
+      if(fl_done){ fl_fin(); fl_npoll++; return; }
+      /* no blank since the picture was finished (the game is faster than the display), or the GPU was busy at each: wait for the
+         interrupt; after four blanks without it, show the picture from here */
+      { PCS_TAG(pt,3); pcs_keep(); u32 v=fl_vbl; for(volatile int n=0;n<1600000;n++){ if(fl_done||fl_vbl-v>=4u) break; } PCS_UNTAG(pt); }
+      if(!fl_done){ fl_cmd=0; gpu_idle(); GP1=0x05000000|((u32)fl_req<<10); }
+      CLK_POLL(); fl_fin(); fl_nsync++; return; }
+#endif
+    SP_T0(t0); gpu_idle(); SP_ADD(SP_GIDLE,t0); SP_T0(t1); do vsync(); while(clk_lines-fl_tl<FL_MINL); SP_ADD(SP_VS,t1); fl_do(fl_req); fl_nsync++; } }
 static void fl_queue(int oy){
-  fl_req=oy; ISTAT=~1u; fl_pt=RC1_VAL&0xffff;
+  fl_req=oy;
+#ifdef FL_IRQ
+  if(fl_irq_on){ fl_done=0; fl_cmd=0x05000000u|((u32)oy<<10); return; }
+#endif
+  ISTAT=~1u; fl_pt=RC1_VAL&0xffff;
 }
 static void pres_finish(void){
   if(pend_oy<0) return;
@@ -2288,8 +2430,9 @@ static void present_(void);
 static void present(void){ u32 t0=dsp_rc(), c0=dsp_cdl; present_(); dsp_prl+=(dsp_rc()-t0)-(dsp_cdl-c0); }   /* TEST-ONLY timing wrapper */
 #define present present_
 #endif
-#if defined(PCSAMP) && !defined(DISP_PROF)
-static void pcs_keep(void);
+#if (defined(PCSAMP) || defined(FL_IRQ)) && !defined(DISP_PROF)
+/* (the interrupt mask and the status register's enable bits are set again after every present: a kernel call may have changed them) */
+static RTSPILL void pcs_keep(void);
 static void present_(void);
 static void present(void){ PCS_TAG(pt,6); present_(); PCS_UNTAG(pt); pcs_keep(); }
 #define present present_
@@ -2612,20 +2755,34 @@ static RTCOLD void snap_restore(void){
   dbg("snapshot restored: gba frame "); dec(io_cyc/280896); dbg("tick "); dec(io_nd); dbg("\n");
 }
 #endif
+#if defined(PCSAMP) || defined(FL_IRQ)
+/* (fl_irq_on = 0, set by the test rig in a running game: the vertical blank is polled again, as before FL_IRQ: both ways on one disc and one scene) */
+static RTSPILL void pcs_keep(void){
+#ifdef FL_IRQ
+  IMASK=fl_irq_on?PCS_IMASK:(PCS_IMASK&~FL_IMASK);
+#else
+  IMASK=PCS_IMASK;
+#endif
+  __asm__ volatile("mfc0 $8,$12\n nop\n ori $8,$8,0x401\n mtc0 $8,$12\n nop":::"$8"); }
+static RTSPILL void pcs_start(void){
 #ifdef PCSAMP
-static __attribute__((noinline)) void pcs_keep(void){ IMASK=PCS_IMASK; __asm__ volatile("mfc0 $8,$12\n nop\n ori $8,$8,0x401\n mtc0 $8,$12\n nop":::"$8"); }
-static __attribute__((noinline)) void pcs_start(void){
   _Static_assert(PCS_RING==0x801afc00u && PCS_N==64u, "pcs_handler has the ring's address and size");
   { extern u8 __sfbss_end[]; if((u32)__sfbss_end>PCS_RING) fatal_screen("PC SAMPLER RING",(u32)__sfbss_end); }
+#endif
   volatile u32*v=(volatile u32*)0x80000080u; u32 a=(u32)pcs_handler;
   for(int k=0;k<4;k++) pcs_orig[k]=v[k];
   pcs_orig[4]=0x1000ffffu; pcs_orig[5]=0;               /* behind the kernel's four words: stay here (they jump away) */
   v[0]=0x08000000u|((a>>2)&0x03ffffffu); v[1]=0;        /* j pcs_handler; nop */
   flush_icache();
+#ifdef PCSAMP
   *(volatile u32*)0x1F801108=PCSAMP_TGT;
   *(volatile u32*)0x1F801104=0x0058;                    /* root counter 0: system clock, back to 0 at the target, an interrupt every time */
-  ISTAT=~0x10u; pcs_keep();
   dbg("TEST-ONLY: PC sampler on\n");
+#endif
+#ifdef FL_IRQ
+  fl_irq_on=1;
+#endif
+  ISTAT=~PCS_IMASK; pcs_keep();
 }
 #endif
 /* ---------------------------------------------------------------- start */
@@ -2646,7 +2803,7 @@ RTCOLD int main(void){      /* rc7: in .rtcold (it runs once) */
 #endif
   ISTAT=0;
   dbg("PAYBACK PS1 stage2: start\n");
-#ifdef PCSAMP
+#if defined(PCSAMP) || defined(FL_IRQ)
   pcs_start();
 #endif
   gpu_init(); cdda_init();
