@@ -180,6 +180,10 @@ int palette_commit(void)
     return 1;
 }
 
+#ifdef SPD_AB
+extern u32 spd_off;                 /* (render.c: an A/B build's bits that turn speedups off, to check them by) */
+#endif
+
 void stars_draw(s32 alt)
 {
     if (alt < 9000)
@@ -190,8 +194,15 @@ void stars_draw(s32 alt)
         s32 z = vdot(cam.m.f, d);
         if (z < 3000)
             continue;
-        s32 x = vdot(cam.m.r, d), y = vdot(cam.m.u, d);
-        int sx = 120 + FOCAL * x / z, sy = 80 - FOCAL * y / z;
+        s32 x = vdot(cam.m.r, d), y = vdot(cam.m.u, d), X = FOCAL * x, Y = FOCAL * y;
+        /* (off the screen, both pixels, when X / z is 120 or more or -122 or less, or Y / z 81 or more or -80 or less:
+           told without the divides, which the BIOS does slowly; z > 0, so exactly the stars r_pixel would leave out) */
+#ifdef SPD_AB
+        if (!(spd_off & 16))
+#endif
+        if (X >= 120 * z || X <= -122 * z || Y >= 81 * z || Y <= -80 * z)
+            continue;
+        int sx = 120 + X / z, sy = 80 - Y / z;
         int c = i & 3 ? COLOR(M_SHIP, 3, 0) : COLOR(M_ACCENT, 3, 0);
         r_pixel(sx, sy, c);
         r_pixel(sx + 1, sy, c);

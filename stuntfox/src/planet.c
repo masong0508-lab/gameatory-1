@@ -225,6 +225,7 @@ typedef struct {
     GridLine line[9];               /* high-altitude rectangles use only the 16-cell lines */
     s16 at[9], ab[9], bt[9], bb[9]; /* column and row contributions to the top and bottom view planes */
     Ground2 ring[NRING];            /* immutable after the first horizon-crossing footprint */
+    s16 rbox[4];                    /* the ring's box: least and greatest x, then z */
     int ready;
 } HighGrid;
 
@@ -272,6 +273,9 @@ extern u32 spd_off;                 /* (render.c: an A/B build's bits that turn 
 
 static Ground2 ground_cut(Ground2 a, Ground2 b, s32 da, s32 db)
 {
+    /* halved till both are within +-262143: four at a time while three would not do (x >> 4 is (x >> 3) >> 1) */
+    while ((da >> 3) > 262143 || (da >> 3) < -262143 || (db >> 3) > 262143 || (db >> 3) < -262143)
+        da >>= 4, db >>= 4;
     while (da > 262143 || da < -262143 || db > 262143 || db < -262143)
         da >>= 1, db >>= 1;
     s32 na = da < 0 ? -da : da, nb = db < 0 ? -db : db;
@@ -287,20 +291,15 @@ static s32 ground_side(Ground2 p, Ground2 a, Ground2 b)
 
 /* Clip *in (*n corners) by the count planes (each from its corner to the next): horizon_quad's cut of a footprint by
    the horizon, or of the horizon by a footprint, into h's two lists by turns.
-   The corners' box: every cut lands between its edge's ends, so the corners of each pass stay in it. Where all of it
+   bx0..bz1, the corners' box: every cut lands between its edge's ends, so the corners of each pass stay in it. Where all of it
    is on the inside of a plane, so is every corner, and that pass would only copy them: it is left out. (Only with
    everything inside +-16383: then no side wraps, and its least over the box is at the one corner tried.) */
-static void hq_clip(Horizon *h, const Ground2 **pin, int *pn, const Ground2 *planes, int count, int lattice)
+static void hq_clip(Horizon *h, const Ground2 **pin, int *pn, const Ground2 *planes, int count, int lattice,
+                    s32 bx0, s32 bx1, s32 bz0, s32 bz1)
 {
     const Ground2 *in = *pin;
     int n = *pn;
-    s32 bx0 = in[0].x, bx1 = bx0, bz0 = in[0].z, bz1 = bz0, big = 0;
-    for (int i = 1; i < n; i++) {
-        if (in[i].x < bx0) bx0 = in[i].x;
-        if (in[i].x > bx1) bx1 = in[i].x;
-        if (in[i].z < bz0) bz0 = in[i].z;
-        if (in[i].z > bz1) bz1 = in[i].z;
-    }
+    s32 big = 0;
     for (int k = 0; k < count; k++)
         big |= (planes[k].x + 16383) | (16383 - planes[k].x) | (planes[k].z + 16383) | (16383 - planes[k].z);
     big |= (bx0 + 16383) | (16383 - bx1) | (bz0 + 16383) | (16383 - bz1);
@@ -353,12 +352,17 @@ static int hq_hidden(const Ctx *c, s32 x0, s32 x1, s32 z0, s32 z1, s32 r)
     s32 h0 = (c->alt + ((((nx * nx + nz * nz) >> 9) * c->kq) >> 10)) >> 3;
     s32 h1 = (c->alt + ((((fx * fx + fz * fz) >> 9) * c->kq) >> 10)) >> 3;
     const s32 fl = focal, m1 = fl + 121, m2 = fl + 81;
+    /* each corner's E u before the shift: the first corner's, plus a step along x, along z and in height for the
+       others (the same whole numbers as each corner's own products: every partial sum is a corner's, and fits) */
+    s32 X = x0 * 4, Z = z0 * 4, dX = (x1 - x0) * 4, dZ = (z1 - z0) * 4, dH = h1 - h0;
+    s32 sx = c->e1.x * X + c->nd.x * h0 + c->e2.x * Z, ax = c->e1.x * dX, bx = c->e2.x * dZ, hx = c->nd.x * dH;
+    s32 sy = c->e1.y * X + c->nd.y * h0 + c->e2.y * Z, ay = c->e1.y * dX, by = c->e2.y * dZ, hy = c->nd.y * dH;
+    s32 sz = c->e1.z * X + c->nd.z * h0 + c->e2.z * Z, az = c->e1.z * dX, bz = c->e2.z * dZ, hz = c->nd.z * dH;
     int all = 0x1f;
     for (int k = 0; k < 8 && all; k++) {
-        s32 X = (k & 1 ? x1 : x0) * 4, Z = (k & 2 ? z1 : z0) * 4, H = k & 4 ? h1 : h0;
-        s32 ox = (c->e1.x * X + c->nd.x * H + c->e2.x * Z) >> 14;
-        s32 oy = (c->e1.y * X + c->nd.y * H + c->e2.y * Z) >> 14;
-        s32 oz = (c->e1.z * X + c->nd.z * H + c->e2.z * Z) >> 14;
+        s32 ox = (sx + (k & 1 ? ax : 0) + (k & 2 ? bx : 0) + (k & 4 ? hx : 0)) >> 14;
+        s32 oy = (sy + (k & 1 ? ay : 0) + (k & 2 ? by : 0) + (k & 4 ? hy : 0)) >> 14;
+        s32 oz = (sz + (k & 1 ? az : 0) + (k & 2 ? bz : 0) + (k & 4 ? hz : 0)) >> 14;
         s32 zx = oz * 121, zy = oz * 81, x = ox * fl, y = oy * fl;
         all &= (oz - NEAR <= -1) | (zx - x <= -m1) << 1 | (zx + x <= -m1) << 2 | (zy - y <= -m2) << 3 |
                (zy + y <= -m2) << 4;
@@ -389,14 +393,21 @@ static void horizon_quad(Lat *L, const Ground2 *q, int color, int lattice)
        patch. High ground has spare space for a shared ring outside both buffers. */
     HighGrid *high = c->alt >= HIGH_PATCH ? &L->grid.high : 0;
     Ground2 *ring = high ? high->ring : h->p[1];
+    s32 rx0, rx1, rz0, rz1;                      /* (the ring's box, for the clip) */
     if (!high || !high->ready) {
+        rx0 = rz0 = 32767, rx1 = rz1 = -32768;
         for (int i = 0; i < NRING; i++) {
             int a = i * (ANG_TURN / NRING);
             ring[i] = (Ground2){(h->radius * fcos(a)) >> 14, (h->radius * fsin(a)) >> 14};
+            if (ring[i].x < rx0) rx0 = ring[i].x;
+            if (ring[i].x > rx1) rx1 = ring[i].x;
+            if (ring[i].z < rz0) rz0 = ring[i].z;
+            if (ring[i].z > rz1) rz1 = ring[i].z;
         }
         if (high)
-            high->ready = 1;
-    }
+            high->ready = 1, high->rbox[0] = rx0, high->rbox[1] = rx1, high->rbox[2] = rz0, high->rbox[3] = rz1;
+    } else
+        rx0 = high->rbox[0], rx1 = high->rbox[1], rz0 = high->rbox[2], rz1 = high->rbox[3];
     /* Adjacent lattice cells cut their common edge against the same horizon
        planes in the same order. Other footprints clip the ring as before. */
     const Ground2 *in = lattice ? q : ring;
@@ -422,7 +433,10 @@ static void horizon_quad(Lat *L, const Ground2 *q, int color, int lattice)
         }
     } else
 #endif
-    hq_clip(h, &in, &n, planes, count, lattice);
+    if (lattice)
+        hq_clip(h, &in, &n, planes, count, 1, x0, x1, z0, z1);
+    else
+        hq_clip(h, &in, &n, planes, count, 0, rx0, rx1, rz0, rz1);
     if (n < 3)
         return;
     s32 sx = 0, sz = 0;
