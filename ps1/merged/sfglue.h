@@ -30,13 +30,65 @@ __asm__(".set push\n.set noreorder\n.set noat\n.text\n.globl sf_call_on\nsf_call
 u32 sf_gtarget, sf_gsp, sf_ns_cur, sf_depth, sf_calls_n, sf_gcalls_n, sf_gcalls_ip, sf_depth_max;
 u32 sf_last_fn, sf_last_t, sf_last_lr, sf_last_r0, sf_prof_lines, sf_prof_f[16], sf_prof_l[16], sf_prof_n[16];
 
-u16 sf_pgm[1024];        /* diagnostic: native reads of ROM pages that were not mapped, by page (first 4 MiB) */
+#ifdef SF_RD_PROF
+/* TEST-ONLY (-DSF_RD_PROF, rig): native Stunt Fox's guest reads by outcome (0 ROM in a mapped page, 1 ROM page not mapped, 2 ROM misaligned,
+   3 + the address's top byte for the rest) and the native call sites of the slow ones (ra, count; [63] counts the ones past a full table;
+   the runtime's .bss has about 2 KiB to spare before .rtcold) */
+u32 sfrp_n[20], sfrp_ra[64][2];
+static __attribute__((noinline)) void sfrp_note(u32 ra){
+  u32 h=(ra>>2)%63u;
+  for(u32 i=0;i<63u;i++){ u32 j=(h+i)%63u; if(sfrp_ra[j][0]==ra){ sfrp_ra[j][1]++; return; } if(!sfrp_ra[j][0]){ sfrp_ra[j][0]=ra; sfrp_ra[j][1]=1; return; } }
+  sfrp_ra[63][1]++;
+}
+#endif
 u32 sf_rd(u32 a, u32 kind){
-  if((a>>24)==8){ u32 pg=(a>>12)&0xfffu; const u8*p=rom_pg[pg];
-    if(!p&&pg<1024&&sf_pgm[pg]<0xffff) sf_pgm[pg]++;
+#ifdef SF_RD_PROF
+  u32 ra=(u32)__builtin_return_address(0);
+  if((a>>24)==8){ const u8*p=rom_pg[(a>>12)&0xfffu];
+    sfrp_n[!p?1:(kind==4&&(a&3u))||(kind==2&&(a&1u))?2:0]++; if(!p||(kind==4&&(a&3u))||(kind==2&&(a&1u))) sfrp_note(ra); }
+  else { sfrp_n[3+((a>>24)<16u?(a>>24):16u)]++; sfrp_note(ra); }
+#endif
+  if((a>>24)==8){ const u8*p=rom_pg[(a>>12)&0xfffu];
     if(p){ p+=a&4095u; if(kind==4){ if(!(a&3u)) return *(const u32*)p; } else if(kind==2){ if(!(a&1u)) return *(const u16*)p; } else return *p; } }
   return h_memrd(a,kind);
 }
+/* PS1 stock speed, round 3: the reads native Stunt Fox makes of guest addresses (sfmem.c __sf_ld8/16/32) come here, one entry per size.
+   A walking picture makes about 3000 of them, a driving one 4000 to 5000, nearly all of ROM pages that are mapped: the C sf_rd above took
+   about 33 instructions with empty delay slots for those (5 to 6 % of a walking picture's time), these take 16 (the load
+   goes before the return: in its delay slot the caller's first instruction would still see the old v0).  The rest go on as before:
+   ROM (a page not mapped, or a misaligned word) straight to rom_read (sf_rom_rd), anything else to h_memrd.  rom_pg is the fixed table at
+   0x8002a000 (4096 words, 0 = not mapped). */
+u32 sf_rom_rd(u32 a, u32 size){ return rom_read(a,size); }
+extern u32 sf_rd8(u32 a), sf_rd16(u32 a), sf_rd32(u32 a);
+#ifndef SF_RD_PROF
+__asm__(".set push\n.set noreorder\n.set noat\n.text\n"
+        ".globl sf_rd32\n.type sf_rd32,@function\nsf_rd32:\n"
+        "  srl $8,$4,24\n  addiu $8,$8,-8\n  bnez $8,1f\n  srl $9,$4,10\n"
+        "  andi $9,$9,0x3ffc\n  lui $10,0x8003\n  addu $10,$10,$9\n  lw $10,-0x6000($10)\n  andi $11,$4,0xfff\n"
+        "  beqz $10,2f\n  andi $9,$4,3\n  bnez $9,2f\n  addu $10,$10,$11\n  lw $2,0($10)\n  jr $31\n  nop\n"
+        "1: j h_memrd\n  addiu $5,$0,4\n"
+        "2: j sf_rom_rd\n  addiu $5,$0,4\n"
+        ".size sf_rd32,.-sf_rd32\n"
+        ".globl sf_rd16\n.type sf_rd16,@function\nsf_rd16:\n"
+        "  srl $8,$4,24\n  addiu $8,$8,-8\n  bnez $8,1f\n  srl $9,$4,10\n"
+        "  andi $9,$9,0x3ffc\n  lui $10,0x8003\n  addu $10,$10,$9\n  lw $10,-0x6000($10)\n  andi $11,$4,0xfff\n"
+        "  beqz $10,2f\n  andi $9,$4,1\n  bnez $9,2f\n  addu $10,$10,$11\n  lhu $2,0($10)\n  jr $31\n  nop\n"
+        "1: j h_memrd\n  addiu $5,$0,2\n"
+        "2: j sf_rom_rd\n  addiu $5,$0,2\n"
+        ".size sf_rd16,.-sf_rd16\n"
+        ".globl sf_rd8\n.type sf_rd8,@function\nsf_rd8:\n"
+        "  srl $8,$4,24\n  addiu $8,$8,-8\n  bnez $8,1f\n  srl $9,$4,10\n"
+        "  andi $9,$9,0x3ffc\n  lui $10,0x8003\n  addu $10,$10,$9\n  lw $10,-0x6000($10)\n  andi $11,$4,0xfff\n"
+        "  beqz $10,2f\n  addu $10,$10,$11\n  lbu $2,0($10)\n  jr $31\n  nop\n"
+        "1: j h_memrd\n  move $5,$0\n"
+        "2: j sf_rom_rd\n  addiu $5,$0,1\n"
+        ".size sf_rd8,.-sf_rd8\n"
+        ".set pop\n");
+#else
+u32 sf_rd8(u32 a){ return sf_rd(a,0); }
+u32 sf_rd16(u32 a){ return sf_rd(a,2); }
+u32 sf_rd32(u32 a){ return sf_rd(a,4); }
+#endif
 /* A native store below 0x02000000 is a store into the GBA's BIOS area, which the GBA's bus ignores: ignored here as there, and counted with the
    outermost native function (diagnostic).  With eight argument words city_scan's result pointers came in as 0 and it stored to 4. */
 u32 sf_bios_wr_n, sf_bios_wr_fn, sf_bios_wr_a;
@@ -47,6 +99,24 @@ void sf_wr(u32 a, u32 size, u32 v){
 void *sf_resolve(u32 a, u32 *avail){
   if((a>>24)==8||(a>>24)==2||(a>>24)==3||(a>>24)==5||(a>>24)==6||(a>>24)==7) return resolve(a,avail);
   return 0;
+}
+/* PS1 stock speed (stuntfox/src/model.c, model_draw, native build only): n bytes of ROM, or of a host address, copied into a host buffer;
+   0 for anything else, and the caller then reads as before.  A model's points, faces and normals are ROM const, and native code read them
+   through sf_rd one value at a time: about 600 calls for a car, 3 % of a walking picture's time.  Each page comes in as sf_rd's would
+   (rom_page: one not in RAM is fetched), and a page's part is copied before the next page is fetched. */
+static void sf_cpy(u8 *d, const u8 *s, u32 k){
+  if(!(((u32)d|(u32)s)&3u)) for(;k>=4u;k-=4u,d+=4,s+=4) *(u32*)d=*(const u32*)s;
+  else if(!(((u32)d|(u32)s)&1u)) for(;k>=2u;k-=2u,d+=2,s+=2) *(u16*)d=*(const u16*)s;
+  while(k--) *d++=*s++;
+}
+u32 sf_copy_in(void *dst, u32 a, u32 n){
+  u8 *d=dst;
+  if(a-0x80000000u<0x200000u){ if(n>0x80200000u-a) return 0; sf_cpy(d,(const u8*)a,n); return 1; }
+  if((a>>24)!=8) return 0;
+  u32 off=a&0x00ffffffu;
+  if(n&&((off+n-1u)>>12)>=ROM_NPG) return 0;
+  while(n){ u32 o=off&4095u, k=4096u-o; if(k>n) k=n; sf_cpy(d,rom_page(off>>12)+o,k); d+=k; off+=k; n-=k; }
+  return 1;
 }
 /* PS1 stock speed (sfspan.c, the water span): a ROM range [a, a+n) that crosses one 4 KiB page edge, both pages in RAM at the same time.
    *lo: the host address of a, *hi: the host address of the second page's first byte; returns the length of the first part.  0: not such a
@@ -131,6 +201,33 @@ static void sf_ov_check(void){
   }
   sf_ov_dead|=1u<<want; dbg("OVL.BIN: set "); dec(want); dbg("read wrong twice: interpreted from now on\n");
 }
+#if defined(SF_OV_SPACE_HOST) && defined(LD_BLOCK)
+/* Stock speed, round 3: the pages that flying and space read, in one go when the game goes up.  Space reads about 30 pages that the
+   city never reads (its planets, the station outside, their code), and each came from the disc the first time it was read, a seek of
+   about 126 ms: one and a half a second over the first half minute in space.  Flying over the city reads about 260 pages in its first
+   twenty seconds, most of them the city's, a hundred of them from the disc (two and a half seeks a second).  The space block SPACE.BIN
+   and the flight block FLIGHT.BIN (build.sh SPLIST, FLLIST: what space and flying read, coldest first) are read as the level block is
+   (rt.c lv_block), the space block when the game reaches space (merge.c's mode FLY outside the station's rooms with in_space set), the
+   flight block when it flies over a city (mode FLY, not in space, not in the rooms), each coming from any other state.  A block's pages
+   that are in RAM or the store already count as used and cost nothing; the others make room. */
+extern const u32 CD_SP_LBA, CD_FL_LBA;
+static u32 sf_sp_was, sf_fl_was;
+static void sf_mode_blocks(void){
+  if(sf_depth) return;
+  u32 air=*(volatile u8*)SF_OV_MODE_HOST==SF_OV_MODE_AIR;
+#ifdef SF_OV_ROOM_HOST
+  if(*(volatile u8*)SF_OV_ROOM_HOST) air=0;
+#endif
+  u32 sp=air && *(volatile u8*)SF_OV_SPACE_HOST, fl=air && !sp;
+  if(sp && !sf_sp_was && CD_SP_LBA) lv_block(CD_SP_LBA);
+  if(fl && !sf_fl_was && CD_FL_LBA) lv_block(CD_FL_LBA);
+  sf_sp_was=sp; sf_fl_was=fl;
+}
+#define SF_MODE_BLOCKS() sf_mode_blocks()
+#endif
+#endif
+#ifndef SF_MODE_BLOCKS
+#define SF_MODE_BLOCKS() ((void)0)
 #endif
 /* __builtin_return_address(0) in native Stunt Fox (natbuild.py): the guest's lr of the entry being run */
 void *__sf_guest_lr(void){ return (void*)sf_last_lr; }

@@ -982,9 +982,11 @@ static RTSPILL u8 *pool_take(u32 f,u32 pg,int b3_active){
    after the game left its menus (the word at IW+0xc is below 0 in the menus).  ld_state: 0 at boot and in a level, 1 in the menus
    (set by present()), 2 from the block until the level runs: the pool and the second-level store then work as in a level.
    The copies that the store already holds of a block's pages count as used when the block is read: the pages that have to make
-   room are the menus' own. */
+   room are the menus' own.
+   LV_MAX: RAM frames and the store together hold 316 pages; a list of 256 left out pages that driving reads several times a second
+   (round 3: 300, from two walks and two drives). */
 #ifndef LV_MAX
-#define LV_MAX 256u
+#define LV_MAX 320u
 #endif
 extern const u32 CD_LV_LBA, CD_LD_LBA;
 u32 lv_pages, lv_runs;      /* pages and read requests of the level and load blocks so far (rig) */
@@ -1649,7 +1651,20 @@ static void bad_who(void){ extern u32 ip_depth, ip_slab[][32]; dbg("ra "); hex(R
 #else
 #define bad_who() ((void)0)
 #endif
+#ifdef SF_RD_PROF
+/* TEST-ONLY (-DSF_RD_PROF, rig): h_memrd's callers (ra, count; [63]: past a full table) and its calls by the address's top byte */
+u32 hmrp_ra[64][2], hmrp_n[17];
+static __attribute__((noinline)) void hmrp_note(u32 ra, u32 ea){
+  hmrp_n[(ea>>24)<16u?(ea>>24):16u]++;
+  u32 h=(ra>>2)%63u;
+  for(u32 i=0;i<63u;i++){ u32 j=(h+i)%63u; if(hmrp_ra[j][0]==ra){ hmrp_ra[j][1]++; return; } if(!hmrp_ra[j][0]){ hmrp_ra[j][0]=ra; hmrp_ra[j][1]=1; return; } }
+  hmrp_ra[63][1]++;
+}
+#endif
 u32 h_memrd(u32 ea,u32 kind){
+#ifdef SF_RD_PROF
+  hmrp_note((u32)__builtin_return_address(0), ea);
+#endif
   DSP_PROF((dsp_nmrd++, dsp_nrom+=((ea>>24)==8||(ea>>24)==10||(ea>>24)==12)));    /* TEST-ONLY: every call, and the ROM reads among them */
   static const u8 SZ[5]={1,1,2,2,4}; u32 size=SZ[kind]; u32 v; ea=vram_over(ea);
   if((ea>>24)==8||(ea>>24)==10||(ea>>24)==12){ SP_INC(SP_ROMRD);
@@ -2695,6 +2710,7 @@ static void present(void){
   cd_idle();             /* a data read left running since the last picture is paused now (reads that follow each other need no Pause) */
 #if defined(MERGED_NATIVE) && defined(SF_OV_LO)
   sf_ov_check();         /* B3 phase 4: the set of native code the game's mode needs (sfglue.h) */
+  SF_MODE_BLOCKS();      /* round 3: the pages flying and space read, in one go when the game goes up (sfglue.h) */
 #endif
   sv_service(); cdda_service();
   SP_ADD(SP_SVC,ts); CLK_POLL();

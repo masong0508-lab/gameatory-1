@@ -6,6 +6,11 @@
 s32 focal = FOCAL_NORMAL;   /* (the host's copy of render.c's lens) */
 #endif
 
+#if defined(PS1) && defined(MERGE)
+/* PS1 merged disc (ps1/merged, native build only): the runtime copies ROM bytes into a host buffer, 1 if it did (sfglue.h) */
+unsigned sf_copy_in(void *dst, const void *src, unsigned n);
+#endif
+
 static const V3 sun = {6553, 13107, 7372};     /* roughly (0.4, 0.8, 0.45) */
 u8 model_body = M_CAR;                          /* material drawn for M_CAR faces (paint job) */
 u8 model_legs = M_ROAD;                         /* ... and for M_SKY faces */
@@ -75,6 +80,21 @@ HOT6 void model_draw(const Model *md, const Place *pl)
     /* (a model has at most 56 points, as the player's body: this frame is on the deepest call
        chain, under r_poly and clip, and the stack ends just above IWRAM that Payback needs) */
     V3 cv[56];
+#if defined(PS1) && defined(MERGE)
+    /* PS1 merged disc: the model's points, faces and normals are ROM const, which native code reads through the runtime one value
+       at a time; read from copies on the stack instead (a model with more than 64 faces, none so far, keeps the slow reads) */
+    Model hm;
+    MVert hv[56];
+    MFace hf[64];
+    N3 hn[64];
+    if (sf_copy_in(&hm, md, sizeof hm) && hm.nv <= 56 && hm.nf <= 64 && sf_copy_in(hv, hm.v, hm.nv * sizeof(MVert)) &&
+        sf_copy_in(hf, hm.f, hm.nf * sizeof(MFace)) && sf_copy_in(hn, hm.normal, hm.nf * sizeof(N3))) {
+        hm.v = hv;
+        hm.f = hf;
+        hm.normal = hn;
+        md = &hm;
+    }
+#endif
     if (md->nv > 56)
         return;
     u32 got[2] = {0, 0};                        /* which points are in cv: only those of faces in view */

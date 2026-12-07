@@ -2,10 +2,10 @@
    compiled natively.  They are linked into the one Stunt Fox module (natbuild.py: llvm-link, then opt) and inlined there.
    Memory model (t2m 'P', as translated Payback): a value >= 0x80000000 is a host address and is used as it is (Stunt Fox's own variables, its
    stack, and every RAM pointer Payback hands over); anything else is a guest address (ROM 0x08.., IO 0x04.., a guest RAM address built at run
-   time) and goes to the runtime (sfglue.h: sf_rd / sf_wr, the same paths translated Payback's slow accesses take).
+   time) and goes to the runtime (sfglue.h: sf_rd8/16/32 / sf_wr, the same paths translated Payback's slow accesses take).
    No Payback code or data here. */
 typedef unsigned int u32; typedef int s32; typedef unsigned short u16; typedef unsigned char u8; typedef unsigned long long u64;
-u32 sf_rd(u32 a, u32 kind);                 /* kind: 0 u8, 2 u16, 4 u32 (h_memrd's) */
+u32 sf_rd8(u32 a), sf_rd16(u32 a), sf_rd32(u32 a);    /* sfglue.h: one entry per size (round 3; sf_rd took the size as an argument) */
 void sf_wr(u32 a, u32 size, u32 v);
 void *sf_resolve(u32 a, u32 *avail);        /* host pointer of a guest address and how many bytes follow it in the same window or page, 0 if none */
 void *sf_native_of(u32 a);                  /* the native function compiled from the Stunt Fox function at guest address a, 0 if none */
@@ -15,10 +15,10 @@ extern u32 sf_gtarget; u64 sf_gthunk();
 typedef struct __attribute__((packed)) { u16 v; } P16;
 typedef struct __attribute__((packed)) { u32 v; } P32;
 
-AI u32 __sf_ld8(const void *p) { u32 a = (u32)p; return HOST(a) ? *(const u8 *)p : sf_rd(a, 0); }
-AI u32 __sf_ld16(const void *p) { u32 a = (u32)p; return HOST(a) ? *(const u16 *)p : sf_rd(a, 2); }
-AI u32 __sf_ld32(const void *p) { u32 a = (u32)p; return HOST(a) ? *(const u32 *)p : sf_rd(a, 4); }
-AI u32 __sf_ld16u(const void *p) { u32 a = (u32)p; return HOST(a) ? ((const P16 *)p)->v : sf_rd(a, 0) | sf_rd(a + 1, 0) << 8; }
+AI u32 __sf_ld8(const void *p) { u32 a = (u32)p; return HOST(a) ? *(const u8 *)p : sf_rd8(a); }
+AI u32 __sf_ld16(const void *p) { u32 a = (u32)p; return HOST(a) ? *(const u16 *)p : sf_rd16(a); }
+AI u32 __sf_ld32(const void *p) { u32 a = (u32)p; return HOST(a) ? *(const u32 *)p : sf_rd32(a); }
+AI u32 __sf_ld16u(const void *p) { u32 a = (u32)p; return HOST(a) ? ((const P16 *)p)->v : sf_rd8(a) | sf_rd8(a + 1) << 8; }
 AI u32 __sf_ld32u(const void *p) { u32 a = (u32)p; return HOST(a) ? ((const P32 *)p)->v : __sf_ld16u(p) | __sf_ld16u((const u8 *)p + 2) << 16; }
 AI u64 __sf_ld64(const void *p) { return __sf_ld32u(p) | (u64)__sf_ld32u((const u8 *)p + 4) << 32; }
 AI void __sf_st8(void *p, u32 v) { u32 a = (u32)p; if (HOST(a)) *(u8 *)p = v; else sf_wr(a, 1, v); }
@@ -102,7 +102,7 @@ __attribute__((noinline)) void *__sf_memcpy(void *d, const void *s, u32 n)
         u32 g1, g2; u8 *p = span(dd, n, &g1); const u8 *q = span((void *)ss, n, &g2);
         u32 k = g1 < g2 ? g1 : g2;
         if (p && q) { for (u32 i = 0; i < k; i++) p[i] = q[i]; }
-        else { k = 1; u32 v = q ? *q : sf_rd((u32)ss, 0); if (p) *p = v; else sf_wr((u32)dd, 1, v); }
+        else { k = 1; u32 v = q ? *q : sf_rd8((u32)ss); if (p) *p = v; else sf_wr((u32)dd, 1, v); }
         dd += k; ss += k; n -= k;
     }
     return d;
