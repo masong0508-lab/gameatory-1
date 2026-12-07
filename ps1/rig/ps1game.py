@@ -38,7 +38,7 @@ import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from retro_ps1 import Emu, BTN, LogCb, Variable, RigSetupError, build_so, core_path, system_dir   # noqa: E402,F401
+from retro_ps1 import Emu, BTN, BIOS_NAMES, LogCb, Variable, RigSetupError, build_so, core_path, system_dir   # noqa: E402,F401
 
 # ------------------------------------------------------------------------------------------------ GBA windows in PS1 RAM
 # rt.c: #define EW 0x801b0000 (EWRAM 256 KiB), IW 0x801f0000 (IWRAM 32 KiB), PAL 0x80180000, OAM 0x80180400,
@@ -134,6 +134,37 @@ def state_unloadable(core, state):
     ev = swanstation_events(state)
     neg = [(e[0], e[2]) for e in ev or () if e[2] < 0]
     return ', '.join('%s %d' % x for x in neg)
+
+
+SWAN_BIOS_PATHS = ('swanstation_BIOS_PathNTSCU', 'swanstation_BIOS_PathNTSCJ', 'swanstation_BIOS_PathPAL')
+
+
+def firmware_id(core, sysdir, opts):
+    """What the core runs as firmware, as far as the files tell: 'HLE' (pcsx_rearmed's own), 'sha1:' and the first 12 hex digits
+    of the image(s) it would load from the system directory, or 'built-in' when it finds none it takes and quietly runs the
+    open-source BIOS it carries inside (BOOTROM.md).  SwanStation loads only the files its path options name; Beetle any file
+    under the three names."""
+    o = {k: (v.decode('utf-8', 'replace') if isinstance(v, bytes) else v) for k, v in (opts or {}).items()}
+    if core == 'pcsx_rearmed' and o.get('pcsx_rearmed_bios', 'HLE') == 'HLE':
+        return 'HLE'
+    names = [o[k] for k in SWAN_BIOS_PATHS if o.get(k)] if core == 'swanstation' else list(BIOS_NAMES)
+    files = [os.path.join(sysdir, n) for n in names if sysdir and os.path.isfile(os.path.join(sysdir, n))]
+    if not files:
+        return 'HLE' if core == 'pcsx_rearmed' else 'built-in'
+    return 'sha1:' + '+'.join(sorted({hashlib.sha1(open(f, 'rb').read()).hexdigest()[:12] for f in files}))
+
+
+def state_firmware_problem(state_meta, run_firmware, openboot_in_ram):
+    """Why a state must not run under this firmware, or ''.  Part of a firmware runs from the ROM, which a state does not carry
+    (openboot's cache flush does), so a state of one firmware under another breaks or reboots into the other one at the first
+    such call (c34j: Beetle reached the cores' built-in BIOS 7 frames after loading a state made with openboot).
+    state_meta: the state's .json (older states have no 'firmware'); openboot_in_ram: openboot's trace page is in the loaded RAM."""
+    made = state_meta.get('firmware')
+    if made and run_firmware and made != run_firmware:
+        return 'made with firmware %s, this run has %s' % (made, run_firmware)
+    if openboot_in_ram and run_firmware == 'built-in':
+        return 'made with openboot (its trace page is in the RAM), but this run has no firmware file the core takes, so it runs its built-in BIOS'
+    return ''
 
 
 # ------------------------------------------------------------------------------------------------ the game's own text
@@ -660,7 +691,8 @@ class Game(Emu):
         # this, a stock run and a 400%-CPU/10x-CD run look identical to QA.
         self.meta = {'disc': self.disc_path, 'core': core, 'card': card if isinstance(card, str) else 'bytes', 'syms': syms, 'fps': self.fps,
                      'exe_sha1': self.disc.sha1('PSX.EXE') if 'PSX.EXE' in self.disc.files else None, 'tty': self.tty_available,
-                     'core_options': {k: v.decode('utf-8', 'replace') for k, v in sorted(self.opts.items())}}
+                     'core_options': {k: v.decode('utf-8', 'replace') for k, v in sorted(self.opts.items())},
+                     'firmware': firmware_id(core, self.sysdir, self.opts)}
         if self.sym and 'PSX.EXE' in self.disc.files:
             self.meta['syms_match_disc'] = self._syms_match()
 
@@ -708,7 +740,9 @@ class Game(Emu):
         objcopy lays the flat image out by LMA (PT_LOAD p_paddr), not VMA:
         merged initialized data is copied from its LMA into pinned guest RAM
         at startup. Symbol values remain VMAs for live RAM reads. Every
-        nonempty load segment must match, including packed-image overlays.
+        nonempty load segment must match, including packed-image overlays;
+        the native code sets of an SFNAT_OV build (load addresses from
+        0x9f000000) are compared with their sets in OVL.BIN.
         None means no readable ELF; malformed ELF/EXE input fails closed.
         """
         try:
@@ -736,9 +770,28 @@ class Game(Emu):
             syms = load_symbols(self.syms_path)
             t_addr, img = exe_image(exe, syms)
             matched = 0
+            ovl = []                         # SFNAT_OV builds: the native code sets (.ov1, .ov2, ...) load from 0x9f000000 up, in set order
             for i in range(phnum):
                 p_type, p_off, p_va, p_pa, p_fsz, p_msz = struct.unpack_from('<6I', d, phoff + i * phentsize)
-                if p_type == 1 and p_fsz:
+                if p_type == 1 and p_fsz and p_pa >= 0x9f000000:
+                    ovl.append((p_pa, p_off, p_fsz))
+            if ovl:
+                # they are not in the EXE but in OVL.BIN ("OVL1", n, then per set: first sector, sectors, bytes, word sum; build.sh)
+                if 'OVL.BIN' not in self.disc.files:
+                    return False
+                o_dir = self.disc.read('OVL.BIN', 0, 2048)
+                magic, n = struct.unpack_from('<4sI', o_dir, 0)
+                if magic != b'OVL1' or n != len(ovl) or 8 + 16 * n > 2048:
+                    return False
+                for k, (p_pa, p_off, p_fsz) in enumerate(sorted(ovl)):
+                    first, _, nbytes, _ = struct.unpack_from('<4I', o_dir, 8 + 16 * k)
+                    if p_fsz > nbytes or p_off + p_fsz > len(d) or \
+                            self.disc.read('OVL.BIN', first * 2048, p_fsz) != d[p_off:p_off + p_fsz]:
+                        return False
+                    matched += 1
+            for i in range(phnum):
+                p_type, p_off, p_va, p_pa, p_fsz, p_msz = struct.unpack_from('<6I', d, phoff + i * phentsize)
+                if p_type == 1 and p_fsz and p_pa < 0x9f000000:
                     o = p_pa - t_addr
                     if (p_fsz > p_msz or p_off + p_fsz > len(d) or p_pa + p_fsz > 0x100000000
                             or o < 0 or o + p_fsz > len(img) or img[o:o + p_fsz] != d[p_off:p_off + p_fsz]):
@@ -1178,6 +1231,18 @@ class Game(Emu):
 
     def counters(self):
         return {n: self.v(n) for n in self.COUNTERS if n in self.sym}
+
+    def cpu_faults(self):
+        """CPU exceptions that are not an interrupt, a syscall or a break (address and bus errors, reserved instructions, overflow), as
+        openboot counts them in its trace page (openboot/ob.h; it skips the instruction where a standard kernel stops for good):
+        {'total': n, 'sites': [(epc, count), ...]}, or None when openboot is not the firmware.  An accurate core (Beetle) raises an
+        address error for a misaligned word access that a fast one may let through, so the two can disagree."""
+        w = struct.unpack('<%dI' % (0x1a0 // 4), self.read(0x80001000, 0x1a0))
+        if w[0] != 0x3154424f:                      # 'OBT1'
+            return None
+        by_cause = w[0x60 // 4:0x60 // 4 + 16]
+        return {'total': sum(n for c, n in enumerate(by_cause) if c not in (0, 8, 9)),
+                'sites': [(w[0x140 // 4 + 2 * i], w[0x140 // 4 + 2 * i + 1]) for i in range(12) if w[0x140 // 4 + 2 * i]]}
 
     def gframes(self):
         """Guest (GBA) frames since power-on: the runtime's g_gframes, else io_cyc / 280896, else None."""
@@ -1716,7 +1781,7 @@ class Game(Emu):
                     continue
             else:
                 a = None
-            meta = {'core': self.core_name, 'exe_sha1': self.meta.get('exe_sha1'), 'frame': f0, 'note': note, 'size': len(s),
+            meta = {'core': self.core_name, 'exe_sha1': self.meta.get('exe_sha1'), 'firmware': self.meta.get('firmware'), 'frame': f0, 'note': note, 'size': len(s),
                     'state_sha1': hashlib.sha1(s).hexdigest(), 'card_sha1': hashlib.sha1(card).hexdigest() if card is not None else None,
                     'verify_frames': verify, 'fingerprint': a, 'safe_point': ip is not None, 'opts': {k: v.decode() for k, v in self.opts.items()}}
             os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
@@ -1735,11 +1800,15 @@ class Game(Emu):
             return False, 'made with core %s, this run uses %s' % (meta['core'], self.core_name)
         if meta.get('exe_sha1') and self.meta.get('exe_sha1') and meta['exe_sha1'] != self.meta['exe_sha1']:
             return False, 'made from another PSX.EXE (sha1 %s, this disc %s)' % (meta['exe_sha1'][:12], self.meta['exe_sha1'][:12])
+        why = state_firmware_problem(meta, self.meta.get('firmware'), False)
+        if why:
+            return False, why
         return True, meta
 
     def load_state_file(self, path, with_card=True):
-        """Load a state written by save_state_file (same core, same disc).  The memory card image saved next to it is put back
-        first (the core's state does not carry the card).  One frame is run afterwards so the picture is there."""
+        """Load a state written by save_state_file (same core, same disc, same firmware: state_firmware_problem).  The memory card
+        image saved next to it is put back first (the core's state does not carry the card).  One frame is run afterwards so
+        the picture is there."""
         meta = json.load(open(path + '.json')) if os.path.exists(path + '.json') else {}
         if meta.get('exe_sha1') and self.meta.get('exe_sha1') and meta['exe_sha1'] != self.meta['exe_sha1']:
             raise RuntimeError('state %s was made with another PSX.EXE (%s, this disc %s)' % (path, meta['exe_sha1'], self.meta['exe_sha1']))
@@ -1759,6 +1828,9 @@ class Game(Emu):
                 raise RuntimeError('state %s was not loaded by %s (%s); it was taken on a frame with timing events behind (%s), '
                                    'which SwanStation sometimes cannot load: make it again' % (path, self.core_name, e, why)) from e
             raise
+        why = state_firmware_problem(meta, self.meta.get('firmware'), self.read(0x80001000, 4) == b'OBT1')
+        if why:
+            raise RuntimeError('state %s was %s: run the session through tools/ob_session.py (RIG.md, "Accurate cores")' % (path, why))
         self._ring_reset()
         self.run(1)
         return meta

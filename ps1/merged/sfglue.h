@@ -16,7 +16,7 @@
 #error "MERGED_NATIVE needs the native stack (sfnat_place.h from ps1/merged/place.py)"
 #endif
 typedef unsigned long long u64;
-extern const u32 sfnat_nent; extern const u32 sfnat_ent[][2];
+extern const u32 sfnat_nent; extern const u32 sfnat_ent[][2]; extern u32 sf_ov_cur;
 /* SF_NARG argument words cross each way: AAPCS and O32 both pass a struct by value (V3: three words) in the argument words, so a call such
    as city_scan(V3, V3, len, lim, range, *ray, *cand, *at) takes twelve; the words past the real ones are whatever the caller's stack holds. */
 #define SF_NARG 16
@@ -70,11 +70,15 @@ u32 sf_resolve_pair(u32 a, u32 n, const u8 **lo, const u8 **hi){
   }
   return 0;
 }
+/* A function of a set that takes turns in the slot (natbuild.py OVERLAYS) has its set k in the low bits of its entry: it runs natively
+   only while set k is loaded (sf_ov_cur, sfnat_gen.c), and is interpreted from the ROM otherwise. */
 void *sf_native_of(u32 a){
   u32 g=a&~1u, lo=0, hi=sfnat_nent;
   if (hi && g < sfnat_ent[0][0])
     return 0;
-  while(lo<hi){ u32 m=(lo+hi)>>1; u32 v=sfnat_ent[m][0]; if(v==g) return (void*)sfnat_ent[m][1]; if(v<g) lo=m+1; else hi=m; }
+  while(lo<hi){ u32 m=(lo+hi)>>1; u32 v=sfnat_ent[m][0];
+    if(v==g){ u32 p=sfnat_ent[m][1], k=p&3u; if(k&&k!=sf_ov_cur) return 0; return (void*)(p&~3u); }
+    if(v<g) lo=m+1; else hi=m; }
   return 0;
 }
 static inline u32 sf_cur_sp(void){ u32 s; __asm__ volatile("move %0,$29":"=r"(s)); return s; }
@@ -93,6 +97,41 @@ static u64 sf_native_call(u32 fn, const u32 *a, u32 gsp){
   sf_depth--; sf_gsp=keep_gsp;
   return r;
 }
+#ifdef SF_OV_LO
+/* Stock speed, B3 phase 4 (natbuild.py OVERLAYS, place.py): sets of native Stunt Fox code take turns in the slot [SF_OV_LO, +SF_OV_SIZE).
+   Set 1 (air) is the one the game needs while merge.c's mode is FLY (flying, space, the hangar), set 2 (ground) otherwise; with a third
+   set (SF_OV_ROOM_HOST, station.c's stw.room), set 3 in mode FLY while that byte is not 0 (Fox Station's rooms).
+   present() calls this at every picture; with no native code running (sf_depth 0) a set that is not the needed one is replaced from the
+   disc.  OVL.BIN (build.sh) starts with a directory sector: "OVL1", n, then for each set its first sector, sector count, byte count and
+   word sum; the images follow.  While a set is being read (sf_ov_cur 0), and for good after a set came back wrong twice or the directory
+   is wrong, the sets' functions run interpreted (sfnat_gen.c stubs, sf_native_of): slower, never wrong. */
+extern const u32 CD_OV_LBA;
+u32 sf_ov_loads, sf_ov_bad, sf_ov_dead, sf_ov_dir[4*SF_OV_N];
+static void sf_ov_check(void){
+  if(sf_depth||!CD_OV_LBA) return;
+  u32 want=*(volatile u8*)SF_OV_MODE_HOST==SF_OV_MODE_AIR?1u:2u;
+#ifdef SF_OV_ROOM_HOST
+  if(want==1u&&*(volatile u8*)SF_OV_ROOM_HOST) want=SF_OV_ROOM_SET;   /* (in mode FLY: inside the station's rooms) */
+#endif
+  if(want>SF_OV_N||want==sf_ov_cur||(sf_ov_dead>>want&1u)) return;
+  u32 *slot=(u32*)SF_OV_LO;
+  sf_ov_cur=0;
+  if(!sf_ov_dir[1]){
+    cd_read(CD_OV_LBA,1,(u8*)slot);
+    if(slot[0]!=0x314c564fu||slot[1]!=SF_OV_N){ sf_ov_bad++; sf_ov_dead=~0u; dbg("OVL.BIN: bad directory\n"); return; }
+    for(u32 i=0;i<4*SF_OV_N;i++) sf_ov_dir[i]=slot[2+i];
+  }
+  const u32 *d=sf_ov_dir+4*(want-1);
+  if(!d[1]||d[1]*2048u>SF_OV_SIZE||d[2]>d[1]*2048u||(d[2]&3u)){ sf_ov_bad++; sf_ov_dead|=1u<<want; return; }
+  for(int t=0;t<2;t++){
+    cd_read(CD_OV_LBA+d[0],d[1],(u8*)slot);
+    u32 sum=0; for(u32 i=0;i<d[2]/4u;i++) sum+=slot[i];
+    if(sum==d[3]){ flush_icache(); sf_ov_cur=want; sf_ov_loads++; return; }
+    sf_ov_bad++;
+  }
+  sf_ov_dead|=1u<<want; dbg("OVL.BIN: set "); dec(want); dbg("read wrong twice: interpreted from now on\n");
+}
+#endif
 /* __builtin_return_address(0) in native Stunt Fox (natbuild.py): the guest's lr of the entry being run */
 void *__sf_guest_lr(void){ return (void*)sf_last_lr; }
 /* ip_hle's first question: is t a Stunt Fox function compiled natively?  then run it and return to the guest lr */

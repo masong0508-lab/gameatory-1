@@ -779,10 +779,16 @@ u32 mr_unused;          /* read-ahead pages that left RAM unread (rig) */
 #else
 #define MR_CLR(f) ((void)0)
 #endif
+#ifdef B3_SPU_CACHE
+#define B3_L2_RES(pg) b3_l2_res(pg)   /* a page's copy in the second-level store follows the page in and out of RAM */
+#else
+#define B3_L2_RES(pg) ((void)0)
+#endif
 /* frame f gets page pg (data already in it): the maps both ways */
 static void pool_set(u32 f,u32 pg){
   MR_CLR(f);
   fr_pg[f]=pg+1; pg_fr[pg]=f+1; rom_pg[pg]=pool_frame(f); if(POOL_SLOT(f)) slot_owner[f-pool_rp]=pg+1;
+  B3_L2_RES(pg);
 }
 /* frame f is reused: its page (if any) leaves RAM */
 #ifdef POOL_THRASH
@@ -805,7 +811,7 @@ static void pool_drop(u32 f){ u32 o=fr_pg[f];
 #ifdef POOL_THRASH
   if(o && (!rom_pool || pool_menu)){ ev_ring[ev_i&15]=o; ev_i++; }
 #endif
-  if(o){ rom_pg[o-1]=0; pg_fr[o-1]=0; } fr_pg[f]=0; if(POOL_SLOT(f)) slot_owner[f-pool_rp]=0; }
+  if(o){ rom_pg[o-1]=0; pg_fr[o-1]=0; B3_L2_RES(o-1); } fr_pg[f]=0; if(POOL_SLOT(f)) slot_owner[f-pool_rp]=0; }
 #ifdef PZBLOCK
 /* rc9 pause block.  After Start in a level and after Return to game the game reads about 40 ROM pages that the level itself does not use (the
    pause menu's code and pictures; the resume code, which runs in the interpreter, and the graphics it unpacks again).  One by one from ROM.BIN
@@ -953,7 +959,7 @@ static RTSPILL u8 *pool_take(u32 f,u32 pg,int b3_active){
   if(b3_active && fr_pg[f]) b3_spu_store(fr_pg[f]-1,d,pg);
 #ifdef B3_MISS_RUN
   if(MR_TEST(f)){ MR_CLR(f);
-    if(b3_active && fr_pg[f]){ u32 s=b3_pg_slot[fr_pg[f]-1]; if(s) b3_l2_used[s-1]=b3_l2_now-0x40000000u; mr_unused++; } }
+    if(b3_active && fr_pg[f]){ u32 s=b3_pg_slot[fr_pg[f]-1]; if(s) b3_l2_age(s-1,b3_l2_now-0x40000000u); mr_unused++; } }
 #endif
 #else
   (void)pg; (void)b3_active;
@@ -1635,6 +1641,14 @@ _Static_assert(B3_SCENE_LO>=0x800a8100u && B3_SCENE_LO<=SF_NAT_LO &&
 static u32 nat_wild_n; extern u8 __doll_start[], __dlbss_start[];
 #define NAT_HOST(ea) ((ea)-SF_NAT_LO<SF_NAT_STACK_TOP+16u-SF_NAT_LO || (ea)-(u32)__doll_start<(u32)__dlbss_start-(u32)__doll_start || (ea)-0x80180000u<0x80000u)
 #endif
+/* After a BADRD / BADWR line: who asked.  ra = the return address RT_CC saved (translated code, or the translated call into a native hook or the
+   interpreter when one of those asked); ip = while the interpreter runs, the guest address after its current instruction (bit 0: Thumb).
+   Merged builds only: the other profiles keep their bytes (the release runtime has little room) and some have no RT_CC frame or interpreter. */
+#if defined(MERGED_NATIVE) && defined(RT_CC_RA) && !defined(NO_INTERP)
+static void bad_who(void){ extern u32 ip_depth, ip_slab[][32]; dbg("ra "); hex(RT_CC_RA); if(ip_depth-1u<8u){ dbg("ip "); hex(ip_slab[ip_depth-1u][17]); } }
+#else
+#define bad_who() ((void)0)
+#endif
 u32 h_memrd(u32 ea,u32 kind){
   DSP_PROF((dsp_nmrd++, dsp_nrom+=((ea>>24)==8||(ea>>24)==10||(ea>>24)==12)));    /* TEST-ONLY: every call, and the ROM reads among them */
   static const u8 SZ[5]={1,1,2,2,4}; u32 size=SZ[kind]; u32 v; ea=vram_over(ea);
@@ -1659,7 +1673,7 @@ u32 h_memrd(u32 ea,u32 kind){
      address/2), which is no table magic.  Served here without a disc read (rom_obus_n counts them). */
   else if((ea>>24)==9){ u32 h0=(ea>>1)&0xffffu, h1=((ea+2)>>1)&0xffffu; rom_obus_n++; v=size==4?(h0|h1<<16):size==2?h0:((ea&1)?(h0>>8):(h0&0xff)); }
 #endif
-  else { dbg("BADRD "); hex(ea); v=0; }
+  else { dbg("BADRD "); hex(ea); bad_who(); v=0; }
   if(kind==1&&(v&0x80)) v|=0xffffff00; if(kind==3&&(v&0x8000)) v|=0xffff0000;
   return v;
 }
@@ -1675,7 +1689,7 @@ u32 h_memwr(u32 ea,u32 size,u32 val){
   else if((ea>>24)==13) {}
   else if((ea>>24)==4&&(ea&0xfffffc00u)==0x04000000u) io_write(ea&0x3ff,size,val);
   else if((ea>>24)>=2&&(ea>>24)<=7&&g2h(ea)){ volatile u8*p=g2h(ea); for(u32 k=0;k<size;k++) p[k]=val>>(8*k); RAW_PADPOLL(); }   /* raw guest RAM address on the slow path (see h_memrd) */
-  else { dbg("BADWR "); hex(ea); }
+  else { dbg("BADWR "); hex(ea); bad_who(); }
   return 0;
 }
 static void fatal_screen(const char*m,u32 a) __attribute__((noreturn));
@@ -1957,6 +1971,9 @@ static u32 hk_host(u32 addr){
   u32 g=addr&~1u;
   for(u32 k=0;k<hk_n;k++) if(hk_tg[k]==g) return (u32)hk_thunks+8u*k;
   void*f=sf_native_of(g); if(!f) return 0;
+#ifdef SF_OV_LO
+  if((u32)f-SF_OV_LO<SF_OV_SIZE) return 0;      /* (a function of a set in the slot: the slot changes, a thunk would keep its address) */
+#endif
   if(hk_n>=HK_N){ hk_full++; return 0; }
   hk_fn[hk_n]=(u32)f; hk_tg[hk_n]=g; hk_n++;
   return (u32)hk_thunks+8u*(hk_n-1u);
@@ -2676,6 +2693,9 @@ static void present(void){
   pres_finish();
 #endif
   cd_idle();             /* a data read left running since the last picture is paused now (reads that follow each other need no Pause) */
+#if defined(MERGED_NATIVE) && defined(SF_OV_LO)
+  sf_ov_check();         /* B3 phase 4: the set of native code the game's mode needs (sfglue.h) */
+#endif
   sv_service(); cdda_service();
   SP_ADD(SP_SVC,ts); CLK_POLL();
 #if defined(RTC_PRESENT)||defined(SPEEDPROF)

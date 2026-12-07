@@ -1057,6 +1057,89 @@ translated Payback 10 ms, guest memory helpers 7 ms, picture output 7 ms, Paybac
 rasteriser (still interpreted) about 6.5 ms (about 13 ms on Beetle), the second-level store's oldest-slot scan
 (`b3_l2_oldest`) 1.2 ms and `fl_sync` 1.7 ms. Flying, space and the station have not been measured at stock yet.
 
+### B3 at stock speed, round 2: flight, space and Fox Station (2026-12-07)
+
+Test disc 3 is build 34k from `wip/ps1-stock2` (build 34j's program with the canal fix below). Pictures per second in emulated time at stock settings, emulator only
+(no phone or hardware run); each build records its own scenes, so a few pictures a second either way is route, not code.
+
+| Where | SwanStation, test 2 | SwanStation, test 3 | Beetle, test 2 | Beetle, test 3 |
+| --- | --- | --- | --- | --- |
+| Standing in the city | 18.1 | 18.1 | 13.5 | 12.9 |
+| Walking | 16.0 | 13.8 | 10.0 | 11.7 |
+| Driving | 11.2 | 12.8 | 7.8 | 7.2 |
+| Flying over the city | 1.0 | 14.7 | not measured | 8.5 |
+| Space | not measured | 13.5 | not measured | 8.3 |
+| Hangar | not measured | 13.3 | not measured | 10.4 |
+| Fox Station hub, walking | froze on entry | 26.6 | froze on entry | 22.9 |
+
+The recorded routes, each replayed from its own disc's start, walk at 14.1 (test 2) and 13.0 (test 3) and drive at 8.2
+and 8.9 on SwanStation: walking is a few per cent lower (not traced yet), driving is not.
+
+What changed:
+
+- Native code sets (`natbuild.py OVERLAYS`, `place.py`, `sfglue.h sf_ov_check`, `build.sh` writes `OVL.BIN`): set 1
+  (air: flying, space, the hangar) while `merge.c`'s mode is FLY, set 3 (Fox Station's rooms) in mode FLY while
+  `station.c`'s `stw.room` is not 0, set 2 (ground) otherwise, taking turns in one 71,680-byte slot at `0x800d7430`.
+  Before, the flight code ran interpreted and its functions called each other through guest stubs: about 1 picture a
+  second flying. A set that is out, being read or came back wrong twice runs interpreted from the ROM: slower, never
+  wrong. `OVL.BIN` starts with a directory sector ("OVL1", the count, then each set's first sector, sectors, bytes and
+  word sum). Tests: `tests/test_ov_sets.py` (the loader with a fake disc) and `tests/test_native_lookup.py` (a set's
+  functions are native only while it is loaded).
+- Fox Station: a weak reference ("is that package there?": `spacegame.c`'s `st_enter`, `st_tick`, `merge.c`'s
+  `st_city_fox`) to a function nothing native defines was left 0, so test disc 2 froze entering the station; it now gets
+  the guest stub of the function the GBA build defines (`natbuild.py`; checked by a station run on both cores, not by a unit test).
+- Calling convention (`natbuild.py cross_cc`, merged README): fastcc passes argument words 5 to 12 in `$8..$15`, the
+  guest stubs and `__ov` stubs assume O32, so ten guest functions with five or more words (mission rings, flight hit
+  tests, bolts, spawns) and the space lock-on scan got garbage; a ring armed for a mission read and wrote address 0 at
+  every frame. Codegen runs no IR passes now (`-disable-llvm-optzns`), so nothing puts fastcc back.
+- Pinned variables (`pin.py clamp_accesses`, `natbuild.py pinned_align`, merged README): no access above the alignment
+  of the variable's GBA address. The per-file optimiser had given `s16 sf_knock[2]` (at `0x0203d636`) alignment 4, and
+  codegen stored both halves with one `sw`: an address error on the console and on Beetle (openboot, the rig's boot ROM,
+  skips the store; a standard kernel stops the machine for good). Tests 1 and 2 had the same store.
+- The second-level store keeps its slots on lists in the order of use (`b3_spu_cache.h`), instead of comparing every
+  slot for each new copy (2.7 to 4.1 % of a walking or driving picture).
+- Canals and bridge edges (`stuntfox/tools/mkworld.py`, `stuntfox/tools/shorebank.py`, the world data both builds
+  share): a wall could take Payback's water tile (`TEX_WATER`) from the next column: the step between two water levels
+  on maps 0 and 2, a bridge deck's edge over the river on maps 0, 9 and 10. That tile holds the ripple's offsets into
+  the reflection, not colours, and only the floor routine reads it, so on a wall it came out as blocks of random
+  colours, the whole picture above the water for a swimmer below a step (on the GBA too; on Beetle the soak of the
+  first test 3 candidate called it "3D city missing"). Such a wall now takes its pool's bank stone, else the map's,
+  else flat concrete. Only world bytes change, so a GBA build gets the fix when it is next built
+  (`stuntfox/tests/build/test_shorebank.py`).
+- `rt.c`: a BADRD or BADWR line names who asked (the return address RT_CC saved and, while interpreting, the guest
+  address), merged builds only.
+- Rig: the symbol check compares the code sets with `OVL.BIN` (`ps1game._syms_match`); on a merged build the city check
+  takes page flips with the level clock running as the renderer's evidence (`payback.Scan`); the soak fails when
+  openboot counts a CPU exception (`ps1game.cpu_faults`) or its trace page vanishes; a state records the firmware it was
+  made with and is refused under another one (`ps1game.firmware_id`, `state_firmware_problem`, `tests/test_firmware.py`).
+
+Checked on test disc 3 (SwanStation unless named): station test on both cores (talks, terminals, the nine rooms, back
+to the hangar, launch to space: all good); the canal spot below a step, swimming, on both cores (no stray colours);
+flash scan of walking, driving, boarding, flying, space, launch, station and
+standing (no flashes, at most one small one a second in one place); ten minutes of random play on both cores with symbols
+(all nine checks passed on both; 15.3 pictures a second on average on SwanStation, 16.1 on test 2, and 11.8 on
+Beetle); disc sectors, files and audio tracks (`verify_disc.py`, `qa/verify_coast_disc.py`); all port tests and
+`tools/check.py`. Delivered as `builds/ps1/Star-FlyBack-PS1-stock-test3-US.chd` in the project files (not in the
+repository).
+
+Traps found on the way:
+
+- An overlay build's code sets load at `0x9f000000` and up, outside `PSX.EXE`, so the rig's symbol check failed and
+  every session ran without symbols, silently: the soak then held each input for 15 to 45 s instead of a few pad reads.
+- The rig called the pale grey promenade of the coast a menu (colour below 0.105) on merged builds, which have no
+  `st3_render`; a five-second "3D city missing" was that.
+- SwanStation does not raise the address error for a misaligned word access that Beetle and the console raise:
+  soak an accurate core before a delivery.
+- Run a session on an accurate core through `tools/ob_session.py`. Started directly, `sessions/soak.py` gave the core no
+  firmware file, so it ran its built-in BIOS under a state made with openboot; part of openboot runs from the ROM, which
+  no state carries, and Beetle rebooted into the other BIOS seven frames after the load, which looked like the game
+  restarting. The state loader refuses that combination now.
+- After an edit under `ps1/` run `tools/refman.py`, or the build stops with "manifest hash is stale".
+
+Still open: nothing reaches 24 pictures a second except the station hub. Driving still interprets Payback's
+self-modifying IWRAM triangle rasteriser (about 16,000 interpreted steps a second); flying and space miss the disc one to
+two times a second; Beetle runs flying and space at about 60 % of SwanStation.
+
 ## What the existing stages actually contain
 
 | Area | Current source state | Remaining acceptance |

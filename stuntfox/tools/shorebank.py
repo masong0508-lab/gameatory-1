@@ -1,5 +1,6 @@
 """Pack exposed shoreline faces alongside each world's existing box textures."""
 import struct
+from collections import Counter
 
 
 def edge_heights(cell, side):
@@ -13,7 +14,31 @@ def edge_heights(cell, side):
     return corners[a], corners[b]
 
 
-def pack(cells, ramps, n, tile_for):
+def stone_for_water(faces, offsets, water):
+    """Give the faces that have the water tile a stone tile instead, in place (their number and
+    order stay as they are).
+
+    A face whose neighbour is water standing higher (a step between two water levels, a weir) takes
+    Payback's water tile from that neighbour's column. That tile holds no colours: it is the ripple's
+    offsets into the screen-sized reflection (tex.h, TEX_WATER), which only the floor routine reads.
+    On a wall it came out as blocks of random colours, the whole screen above the water for a
+    swimmer below such a step. The face takes its own pool's bank stone (the tile most of its other
+    faces have), else the one most of the map's faces have, else none: 0xffff, flat concrete
+    (citydraw.c draw_shore)."""
+    def most(tiles):
+        tiles = [t for t in tiles if t != water]
+        return Counter(tiles).most_common(1)[0][0] if tiles else None
+    fallback = most(f[4] for f in faces)
+    for a, b in zip(offsets, offsets[1:]):
+        own = most(f[4] for f in faces[a:b])
+        stone = own if own is not None else fallback if fallback is not None else 0xffff
+        for k in range(a, b):
+            if faces[k][4] == water:
+                faces[k] = faces[k][:4] + (stone,)
+
+
+def pack(cells, ramps, n, tile_for, water_tile=None):
+    """water_tile: the tile id meaning water, which no face keeps (stone_for_water)."""
     offsets, faces = [], []
     for x, z, right, bottom, key in ramps:
         offsets.append(len(faces))
@@ -40,5 +65,7 @@ def pack(cells, ramps, n, tile_for):
                         continue
                 faces.append((side | k << 2, 1, a, b, tile))
     offsets.append(len(faces))
+    if water_tile is not None:
+        stone_for_water(faces, offsets, water_tile)
     return (struct.pack('<%dH' % len(offsets), *offsets) +
             b''.join(struct.pack('<BBhhH', *f) for f in faces))

@@ -1,7 +1,8 @@
 """ROM-free tests of the second-level ROM page store (stage19/ps1rt/b3_spu_cache.h) and its MIPS-I compile gate.
 
 The SPU tier's DMA is replaced by a host stand-in (B3_SPU_DEVICE), the VRAM tier's transfer by a function of the test, and whether a page
-sits in a RAM frame (B3_L2_RESIDENT) by an array the test sets."""
+sits in a RAM frame (B3_L2_RESIDENT) by an array the test sets; like rt.c's pool_set and pool_drop, the test calls b3_l2_res after it
+changes a page's entry."""
 import pathlib
 import shutil
 import subprocess
@@ -73,7 +74,7 @@ class SpuCacheTest(unittest.TestCase):
                 /* a page that comes back gets its bytes and the copy stays */
                 assert(b3_spu_restore(7, (u8 *)out) && same(7) && b3_pg_slot[7] && b3_spu_hits == 1);
                 /* the store is full: the copy of a page that sits in RAM goes first, and it is no loss */
-                res[7] = 1; fill(200); b3_spu_store(200, (u8 *)buf, 4095);
+                res[7] = 1; b3_l2_res(7); fill(200); b3_spu_store(200, (u8 *)buf, 4095);
                 assert(!b3_pg_slot[7] && b3_pg_slot[200] && b3_l2_lost == 0);
                 /* then the only copy that left RAM longest ago: page 0 (page 5 left again later) */
                 fill(201); b3_spu_store(201, (u8 *)buf, 4095);
@@ -144,10 +145,52 @@ class SpuCacheTest(unittest.TestCase):
                         assert(b3_spu_restore(0, (u8 *)out) && same(0) && b3_l2_slow == 1 && b3_pg_slot[0]);
                         /* with a cheaper slot in the fast tier (the copy of a page in RAM), a page read from the slow tier gives its slot up:
                            it is written to the fast tier when it leaves RAM again */
-                        res[5] = 1;
+                        res[5] = 1; b3_l2_res(5);
                         assert(b3_spu_restore(0, (u8 *)out) && same(0) && b3_l2_slow == 2 && !b3_pg_slot[0]);
-                        res[0] = 1; fill(0); b3_spu_store(0, (u8 *)buf, 4095);
+                        res[0] = 1; b3_l2_res(0); fill(0); b3_spu_store(0, (u8 *)buf, 4095);
                         assert(b3_pg_slot[0] && FAST(SLOT(0)) && !b3_pg_slot[5]);
+                        return 0;
+                    }
+                ''', flags)
+
+    def test_lists_choose_as_a_full_scan(self):
+        """b3_l2_oldest takes the first slot of its lists; on random page traffic (frames given up with and without a copy, touches)
+        it must name the slot that comparing every slot names (the rule before the lists)."""
+        for gpu_first in (False, True):
+            flags = ["-DB3_VRAM_CACHE"] + (["-DB3_VRAM_FIRST"] if gpu_first else [])
+            with self.subTest(gpu_first=gpu_first):
+                self.run_policy(VRAM + r'''
+                    static u32 scan(u32 lo, u32 n, u32 wanted) {
+                        u32 best = B3_BACK_N, age = 0;
+                        for (u32 s = lo; s < lo + n; s++) {
+                            u32 o = b3_spu_owner[s];
+                            if (!o) return s;
+                            if (o == wanted + 1) continue;
+                            u32 a = b3_l2_now - b3_l2_used[s];
+                            if (res[o - 1]) a |= 0x80000000u;
+                            if (best == B3_BACK_N || a > age) { best = s; age = a; }
+                        }
+                        return best;
+                    }
+                    static u32 rnd = 1;
+                    static u32 R(void) { rnd = rnd * 1103515245u + 12345u; return rnd >> 8; }
+                    static u16 fr[80];
+                    int main(void) {
+                        u32 hand = 0, checks = 0;
+                        for (u32 i = 0; i < 60000; i++) {
+                            u32 pg = R() % 1000 < 600 ? R() % 150 : R() % 700;
+                            if (R() % 400 == 0) b3_l2_touch(R() % 700);
+                            if (R() % 200 == 0) { u32 g = R() % 80; if (fr[g]) { u32 q = fr[g] - 1; fr[g] = 0; res[q] = 0; b3_l2_res(q); } }
+                            if (res[pg]) continue;
+                            u32 f = hand; hand = (hand + 1) % 80;
+                            assert(b3_l2_oldest(B3_FAST_LO, B3_FAST_N, pg) == scan(B3_FAST_LO, B3_FAST_N, pg));
+                            assert(b3_l2_oldest(B3_SLOW_LO, B3_SPU_N, pg) == scan(B3_SLOW_LO, B3_SPU_N, pg));
+                            checks++;
+                            if (fr[f]) { u32 q = fr[f] - 1; fill(q); b3_spu_store(q, (u8 *)buf, pg); res[q] = 0; b3_l2_res(q); }
+                            if (b3_spu_restore(pg, (u8 *)out)) assert(same(pg));
+                            fr[f] = pg + 1; res[pg] = 1; b3_l2_res(pg);
+                        }
+                        assert(checks > 20000 && b3_l2_moved > 1000 && b3_l2_lost > 1000 && b3_l2_slow > 1000 && !b3_spu_errors);
                         return 0;
                     }
                 ''', flags)

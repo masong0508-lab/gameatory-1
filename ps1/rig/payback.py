@@ -330,7 +330,7 @@ def view_state(im, renderer_evidence=False):
 
 
 
-def rendered_view_state(g, im, since_render=None):
+def rendered_view_state(g, im, since_render=None, evidence=None):
     """Use a low-chroma city classification ONLY with new 3D render evidence.
 
     A pale rendered street and the bridge-photograph language menu can have
@@ -338,7 +338,11 @@ def rendered_view_state(g, im, since_render=None):
     The renderer must be active *and* st3_render must have advanced since
     the earlier observation. Missing symbols fail closed to old strict colour
     classification; a menu never becomes a city solely by looking pale.
+    evidence: the caller's own answer to "did the 3D view draw since?"
+    (Scan's for merged builds, which have no st3_render).
     """
+    if evidence is not None:
+        return view_state(im, renderer_evidence=bool(evidence))
     now = g.v('st3_render')
     active = (since_render is not None and now is not None
               and now > since_render and g.v('sf3_ok') == 1)
@@ -415,6 +419,13 @@ class Scan:
         self.samples = 0
         self.states = {}
         self._render_before = g.v('st3_render')
+        # merged Star-FlyBack has no sf3 renderer (no st3_render): its evidence is a page flip with the level clock running
+        # between two looks, so a pale grey promenade (colour fraction 0.05 to 0.10) is still the city, a pause menu is not
+        self._nat = self._nat_mark() if self._render_before is None else None
+
+    def _nat_mark(self):
+        f = self.g.v('nat_flips')
+        return None if f is None else (f, self.g.level_clock())
 
     def run(self, frames, buttons=(), until=None):
         g, n = self.g, 0
@@ -425,8 +436,13 @@ class Scan:
             g.run(k, buttons)
             n += k
             im = g.image()
-            vs = rendered_view_state(g, im, self._render_before)
-            self._render_before = g.v('st3_render')
+            if self._nat is not None:
+                now = self._nat_mark()
+                vs = rendered_view_state(g, im, evidence=now[0] != self._nat[0] and now[1] > self._nat[1])
+                self._nat = now
+            else:
+                vs = rendered_view_state(g, im, self._render_before)
+                self._render_before = g.v('st3_render')
             self.samples += 1
             self.states[vs] = self.states.get(vs, 0) + 1
             if vs != 'city':
