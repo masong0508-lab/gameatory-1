@@ -87,7 +87,7 @@ def legacy_source(work):
     return destination
 
 
-def build(work, rom, seeds, amiga, scratchpad_registers=False, ext_pages="auto", play_weights=None):
+def build(work, rom, seeds, amiga, scratchpad_registers=False, ext_pages="auto", play_weights=None, level_pages=None, load_pages=None):
     logs = work / "logs"
     logs.mkdir()
     current, legacy = work / "b3", work / "simulator"
@@ -159,7 +159,8 @@ def build(work, rom, seeds, amiga, scratchpad_registers=False, ext_pages="auto",
     run("translate-merged", ["bash", "tools12/translate_msb.sh", current], current, ROM=merged, SEED=seeds,
         **({"PLAY_WEIGHTS": Path(play_weights).resolve()} if play_weights else {}))
     run("native-code", [PYTHON, current / "merged/natbuild.py", project / "stuntfox", gba_build, native],
-        SFNAT_PROFILE="b3", SFNAT_STOCK_FX="1", SFNAT_GTECAM="1", SFNAT_FASTWALL="1", SFNAT_FASTSPAN="1")
+        SFNAT_PROFILE="b3", SFNAT_STOCK_FX="1", SFNAT_GTECAM="1", SFNAT_FASTWALL="1", SFNAT_FASTSPAN="1",
+        SFNAT_NOSPAD="1" if scratchpad_registers else "0")
     with (out / "pr_lb/meta_P.pkl").open("rb") as f:
         cold_host = int(pickle.load(f)["cold"]["start"])
     run("native-placement", [PYTHON, current / "merged/place.py", native, hex(cold_host),
@@ -167,8 +168,13 @@ def build(work, rom, seeds, amiga, scratchpad_registers=False, ext_pages="auto",
     flags = "-DMERGED_NATIVE -DB3_BOOT_CACHE -DB3_SPU_CACHE -DB3_SPU_CDDA_ONLY -DB3_KEY_EDGES -DB3_AUDIO_ORIGINALS"
     if scratchpad_registers:
         flags += " -DB3_SCRATCH_REGS"
+    blocks = {}
+    if level_pages:
+        blocks["LVLIST"] = Path(level_pages).resolve()
+    if load_pages:
+        blocks["LDLIST"] = Path(load_pages).resolve()
     run("physical-iso", ["bash", "tools12/build_msb.sh", "starflyback_coast", flags], current,
-        ROM=merged, SFNAT=native, KPLAN="0", B3_STOCK="1")
+        ROM=merged, SFNAT=native, KPLAN="0", B3_STOCK="1", **blocks)
     tracks = []
     for song in (0, 1, 2, 4):
         path = audio / f"song-{song}.wav"
@@ -199,6 +205,12 @@ def main():
     p.add_argument("--play-weights", type=Path,
                    help="optional private play profile of the merged game (guest address -> executions in a level): "
                         "translated code a level really runs is laid out first")
+    p.add_argument("--level-pages", type=Path,
+                   help="optional private list of the ROM pages a level reads in play, coldest first (hex page numbers): "
+                        "LEVEL.BIN, read in one go when the level clock starts instead of a disc seek per page in play")
+    p.add_argument("--load-pages", type=Path,
+                   help="optional private list of the ROM pages the level loader reads, in the order of its first reads: "
+                        "LOAD.BIN, read when the load begins (the wait before a level)")
     p.add_argument("--ext-pages", default="auto",
                    help="extra ROM page frames below native code: auto, or 0..52 in steps of 4 "
                         "(each 4 frames keep one 16 KiB group of translated code interpreted)")
@@ -216,6 +228,9 @@ def main():
     amiga = a.amiga.resolve() if a.amiga else None
     if amiga and not (amiga / "maps").is_dir():
         raise ValueError("Amiga folder must contain maps/")
+    for pages in (a.level_pages, a.load_pages):
+        if pages and not pages.is_file():
+            raise ValueError(f"Page list not found: {pages}")
     preflight()
     if a.check:
         return
@@ -228,7 +243,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="starflyback-", dir="/tmp") as tmp:
         work = Path(tmp) / "private"
         work.symlink_to(root, target_is_directory=True)
-        build(work, rom, seeds, amiga, a.scratchpad_registers, a.ext_pages, a.play_weights)
+        build(work, rom, seeds, amiga, a.scratchpad_registers, a.ext_pages, a.play_weights, a.level_pages, a.load_pages)
     print(root / "disc/Star-FlyBack-Coast.cue")
 
 

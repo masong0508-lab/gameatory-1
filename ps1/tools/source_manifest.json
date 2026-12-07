@@ -147,7 +147,7 @@
     {
       "source": "stage19/ps1rt/build.sh",
       "target": "ps1rt/build.sh",
-      "sha256": "552bb48a2a5c2f70ed1f4b26d3c8441a3d84641e349c6bf4ca9b21d07e87f120"
+      "sha256": "1eb871eb52f986b5cb29dc5bfde6242160dfdb7a867b2871d891d7edc3cc5be8"
     },
     {
       "source": "stage19/ps1rt/clk.h",
@@ -202,7 +202,7 @@
     {
       "source": "stage19/ps1rt/ppu12.h",
       "target": "ps1rt/ppu12.h",
-      "sha256": "17520e55039d008d296b3322b0b13dd1d5ebe5d3aff623758b4a59d867648292"
+      "sha256": "d0c38f5e46a9f8ac4c23446376a24cc37136dac1e90d63740cb1bb711a379e50"
     },
     {
       "source": "stage19/ps1rt/ps1.ld",
@@ -222,7 +222,7 @@
     {
       "source": "stage19/ps1rt/rt.c",
       "target": "ps1rt/rt.c",
-      "sha256": "2a52d5539ec96758d819c0f1fe1818e32f9d4f27fd321609ec084410e37faedb"
+      "sha256": "dbf8ba69a970b4dd547f71c64cebc3cddcdf9f4797c7fd8ab3ad27c6d28677eb"
     },
     {
       "source": "stage19/rd/doll.c",
@@ -797,7 +797,7 @@
     {
       "source": "stage19/tools12/build_msb.sh",
       "target": "tools12/build_msb.sh",
-      "sha256": "704477a3755e9b8fabba2443140b1d6d13c77b890a77eb60b0e9ef5067ca3d7c"
+      "sha256": "ff892091616de2ceec08743868fb0bc823ee52bdd29c37f24b2e5b6ed13ea499"
     },
     {
       "source": "stage19/tools12/translate_msb.sh",
@@ -827,7 +827,7 @@
     {
       "source": "merged/natbuild.py",
       "target": "merged/natbuild.py",
-      "sha256": "9427d0e47aac84eedcac3e63432de758322fffac8b9cc1aa3a4bb57f1aafca13"
+      "sha256": "5452709bab13caf7fffd35668edca1b58016d86d857583760b90930515885a70"
     },
     {
       "source": "merged/pin.py",
@@ -852,7 +852,7 @@
     {
       "source": "merged/sfglue.h",
       "target": "merged/sfglue.h",
-      "sha256": "635cfc71962fe631da2aeb0010d2eae2af02894bd03119365ca59c8aaf00a4b6"
+      "sha256": "d4be650d918c4aec72db64a0fe0c6c22c951ff87597e44b84df58433540e7434"
     },
     {
       "source": "merged/sfmem.c",
@@ -962,7 +962,7 @@
     {
       "source": "merged/sfspan.c",
       "target": "merged/sfspan.c",
-      "sha256": "e9ce58c7f9a8d52be4b51412ae93b6ecd6bc56346f48d7ea8a9165534d29e0ba"
+      "sha256": "8c3135bb6f9f174f689e1c443e4b58cbf693aec78469d39f93c02e5a0f5dc071"
     },
     {
       "source": "merged/include/gtecam.h",
@@ -1002,7 +1002,7 @@
     {
       "source": "merged/delayslot.py",
       "target": "merged/delayslot.py",
-      "sha256": "1851e234ca02d8202f1c85f56178b85d198ab19deb86dde818f318834dfa3dd5"
+      "sha256": "eec1f6251ae78789641069f00c97981bdb5a0297afed81d8a7f59c33e12f7cb9"
     },
     {
       "source": "merged/coldfit.py",

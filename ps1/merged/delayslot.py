@@ -131,7 +131,8 @@ def check(path, objdump='llvm-objdump'):
         if m:
             sec, prev = m.group(1), None
             continue
-        m = re.match(r'^\s*([0-9a-f]+):\s+([a-z][a-z0-9]*)\s*(.*)$', line)
+        # (an instruction llvm-objdump cannot name, such as the rfe in an exception handler's return slot, still fills the slot it sits in)
+        m = re.match(r'^\s*([0-9a-f]+):\s+([a-z][a-z0-9]*|<unknown>)\s*(.*)$', line)
         if not m:
             continue
         cur = (m.group(2), re.sub(r'<[^>]*>', '', m.group(3)))

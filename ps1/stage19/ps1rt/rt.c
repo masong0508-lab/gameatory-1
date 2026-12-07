@@ -104,9 +104,9 @@ void fl_poll(void);
 #define ROM_NPG 2048u
 #endif
 #ifdef B3_IW_BLOCK
-__asm__(".globl ip_guest_iw\n.set ip_guest_iw, 0x801f0000\n");
+__asm__(".globl ip_guest_iw\nip_guest_iw = 0x801f0000\n");
 #endif
-__asm__(".globl rom_pg\n.set rom_pg, 0x8002a000\n");
+__asm__(".globl rom_pg\nrom_pg = 0x8002a000\n");
 static u32 g_pres, g_gframes;   /* presented pictures, guest (GBA) frames */
 u32 g_flips;                    /* display-start changes (flip_to, the CD error and fatal screens): g_pres counts present() STARTS, so a picture
                                    can reach the screen with no g_pres step between two looks (issue #15); count pictures with this one */
@@ -410,8 +410,9 @@ extern const u32 CD_ROM_LBA, CD_COLD_LBA, CD_COLD_PAGES, CD_SNAP_LBA, CD_SNAP_N,
  * variants reject overlap with resident pages or a relocated ragdoll module.
  */
 __attribute__((used)) static void ps1_memory_layout(void){
-  __asm__ volatile(".globl __ps1_pcache_start\n.set __ps1_pcache_start, %0\n"
-                   ".globl __ps1_pcache_end\n.set __ps1_pcache_end, %1\n"
+  /* (sym = value, not .set sym, value: clang -S drops a MIPS .set assignment, and RT_DSLOT=1 assembles the runtime from clang -S) */
+  __asm__ volatile(".globl __ps1_pcache_start\n__ps1_pcache_start = %0\n"
+                   ".globl __ps1_pcache_end\n__ps1_pcache_end = %1\n"
                    : : "i"(PCACHE_ADDR), "i"(PCACHE_ADDR+NSLOT*4096u));
 }
 static u32 slot_owner[NSLOT], slot_next, cd_ready;
@@ -2178,7 +2179,8 @@ __asm__(
   "dsp_new:\n"
 #if defined(DISP_D1)||defined(DISP_D2)
   " j rt_mcache\n"                  /* 0x80030008 */
-  " addu $24,$25,$0\n"              /* 0x8003000c: RT_MISS's first word, now in the delay slot */
+  " .word 0x0320c021\n"              /* 0x8003000c: RT_MISS's first word, addu $24,$25,$0, now in the delay slot (a word, as clang -S
+                                       prints the instruction as move, which assembles to or $24,$25,$0: RT_DSLOT=1 assembles from clang -S) */
 #endif
 #ifdef DISP_D4
   " j rd_front\n"                   /* 0x80030044 */

@@ -227,7 +227,18 @@ PY
     else IPO=; CFL_IP=-DNO_INTERP; fi
     set --
     if [ -n "${B3CACHE_DIR:-}" ]; then set -- -DB3_CACHE "-I$B3CACHE_DIR"; fi
-    run "runtime-$PASS" "$PS1_CC" $F $CFL $CFL_IP $PZI ${SFNAT:+-I$SFNAT} ${SFNAT:+-DSF3_STUB_LINKED} ${RTOPT:--Os} "$@" -c rt.c -o "$WORK/rt.o"
+    if [ "${RT_DSLOT:-0}" = 1 ]; then
+        # Stock speed (Milestone B): the runtime with clang's branch delay slots filled (backward search only), repaired for the R3000's load
+        # delay by ps1/merged/delayslot.py as natbuild.py does for native Stunt Fox, and checked: no load in a delay slot and no instruction
+        # reading the register the instruction before it loads, or the build fails.  RT_DSLOT=0: a nop in every slot, as before.
+        FD=$(printf '%s\n' "$F" | sed 's/-mllvm -disable-mips-delay-filler/-mllvm -disable-mips-df-forward-search=true -mllvm -disable-mips-df-succbb-search=true/')
+        run "runtime-s-$PASS" "$PS1_CC" $FD $CFL $CFL_IP $PZI ${SFNAT:+-I$SFNAT} ${SFNAT:+-DSF3_STUB_LINKED} ${RTOPT:--Os} "$@" -S rt.c -o "$WORK/rt.filled.s"
+        run "runtime-dslot-$PASS" python3 ../merged/delayslot.py fix "$WORK/rt.filled.s" "$WORK/rt.s"
+        run "runtime-$PASS" "$PS1_CC" $F -c "$WORK/rt.s" -o "$WORK/rt.o"
+        run "runtime-dcheck-$PASS" python3 ../merged/delayslot.py check "$WORK/rt.o"
+    else
+        run "runtime-$PASS" "$PS1_CC" $F $CFL $CFL_IP $PZI ${SFNAT:+-I$SFNAT} ${SFNAT:+-DSF3_STUB_LINKED} ${RTOPT:--Os} "$@" -c rt.c -o "$WORK/rt.o"
+    fi
     if [ "$EXEPACK" = 1 ]; then ASF=-Wa,-defsym,EXEPACK=1; else ASF=; fi
     run "startup-$PASS" "$PS1_CC" $F $ASF -c crt0.s -o "$WORK/crt0.o"
     run "symbols-$PASS" "$PS1_CC" $F -c "$WORK/syms.c" -o "$WORK/syms.o"

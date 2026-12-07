@@ -21,7 +21,7 @@ GEN_NATIVE = ['pbtables.c', 'tables.c']
 GEN_ROM = ['consttab.c', 'logo.c', 'merge_sig.c', 'pbmip.c', 'planetdata.c']   # read where they lie in the ROM (RAM is short)
 # functions written in C for the PS1 in place of Stunt Fox's ARM assembly (sfport.c); the other assembly functions run in the interpreter
 PORTED = {'fill_trap', 'rec_hash', 'tex_hrun', 'tex_hrun4', 'tex_vrun', 'tex_mrun1', 'tex_vrun4', 'tex_mrun', 'tex_walk'}
-RUNTIME = {'sf_rd', 'sf_wr', 'sf_resolve', 'sf_native_of', 'sf_gthunk', 'sf_gtarget', '__sf_guest_lr', 'sf_fast_poll'}
+RUNTIME = {'sf_rd', 'sf_wr', 'sf_resolve', 'sf_resolve_pair', 'sf_mapped', 'sf_native_of', 'sf_gthunk', 'sf_gtarget', '__sf_guest_lr', 'sf_fast_poll'}
 LINKER = re.compile(r'^__(hot\d*b?_(start|end|lma|save)|data_(start|end|lma)|bss_(start|end)|keep_canary|pool_a(_end)?|scr)$')
 CF = ['--target=mipsel-none-elf', '-march=mips1', '-mno-abicalls', '-mfp32', '-msoft-float', '-fno-pic', '-ffreestanding', '-fno-builtin',
       '-G0', '-mno-gpopt', '-mno-check-zero-division', '-fomit-frame-pointer', '-Wno-everything']
@@ -297,7 +297,12 @@ def main():
     if fastspan == '1':
         sp = os.path.join(ir, 'sfspan.ll')
         # Host addresses in sfspan are intentional; never run irmem here.
-        run(['clang'] + CF + [opt, '-fno-strict-aliasing', '-S', '-emit-llvm', os.path.join(HERE, 'sfspan.c'), '-o', sp], log)
+        # SFNAT_NOSPAD=1: the spans keep off the PS1 scratchpad (build_b3.py's scratchpad registers use it).
+        nospad = os.environ.get('SFNAT_NOSPAD', '0')
+        if nospad not in ('0', '1'):
+            raise SystemExit('SFNAT_NOSPAD must be 0 or 1')
+        run(['clang'] + CF + [opt, '-fno-strict-aliasing'] + (['-DSFNAT_NOSPAD'] if nospad == '1' else []) +
+            ['-S', '-emit-llvm', os.path.join(HERE, 'sfspan.c'), '-o', sp], log)
         span_ll.append(sp)
     if fastwall == '1':
         from sfwall import generate

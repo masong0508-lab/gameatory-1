@@ -388,6 +388,26 @@ static __attribute__((noinline,minsize)) void pp_objmask(const volatile u16*oam,
   m[0]=m4; m[1]=m8;
 }
 /* PP_OBJMASK END */
+#ifdef PP_OBJ2
+/* PP_OBJLIST BEGIN  stock speed (PS1 at 100 % CPU): one pass over OAM gives pp_obj both the masks of the tile blocks the drawn sprites
+   use (pp_objmask's m[0] 4 bpp, m[1] 8 bpp: the same sprites, the same tests) and the sprites to draw by priority, each list from entry 127
+   down: the order pp_obj drew them in with four passes over all 128 entries (512 entry reads and tests each present, the most part of its
+   time with the 80 HUD sprites of a level).  lst[p][0..cnt[p]-1]: the OAM indices of priority p. */
+static __attribute__((noinline)) void pp_objlist(const volatile u16*oam,int map1d,u32 bg2pri,u8 lst[4][128],u32*cnt,u32*m){
+  u32 m4=0, m8=0; cnt[0]=cnt[1]=cnt[2]=cnt[3]=0;
+  for(int i=127;i>=0;i--){ const volatile u16*e=oam+i*4; u32 a0=e[0];
+    if(((a0>>8)&3)==2) continue; if(((a0>>10)&3)==2) continue; u32 sh=a0>>14; if(sh==3) continue;
+    u32 a2=e[2], tn=a2&1023; if(tn<512) continue; u32 pri=(a2>>10)&3; if(pri>bg2pri) continue;
+    u32 a1=e[1], b8=(a0>>13)&1, sz=a1>>14, dbl=(a0>>9)&(a0>>8)&1; int pw=PP_SZ[sh][sz][0]<<dbl, ph=PP_SZ[sh][sz][1]<<dbl;
+    int y=a0&255; if(y>=160) y-=256; int x=a1&511; if(x>=256) x-=512; if(x<=-pw||y<=-ph||x>=240) continue;
+    u32 tw=(u32)PP_SZ[sh][sz][0]>>3, th=(u32)PP_SZ[sh][sz][1]>>3, lo=tn-512;
+    u32 hi=lo+(map1d?((tw*th-1)<<b8):((th-1)*32+((tw-1)<<b8)))+b8; if(b8) lo&=~1u; if(hi>511) hi=511;
+    u32 k=((2u<<(hi>>6))-1)&~((1u<<(lo>>6))-1); if(b8) m8|=k; else m4|=k;
+    lst[pri][cnt[pri]++]=(u8)i; }
+  m[0]=m4; m[1]=m8;
+}
+/* PP_OBJLIST END */
+#endif
 /* rc10.2: the tiles of each texture that were all index 0 (fully transparent) when their block was last uploaded: pp_obj draws no quad for
    them (a texel 0000h draws nothing, so the picture is the same).  The title and the menus show four 64x64 double-size affine sprites
    whose 256 tiles are all index 0: their quads took about 110 lines of every present, waiting on the GPU.  4 bpp: bit = tile slot (512);
@@ -408,6 +428,61 @@ static __attribute__((noinline,minsize)) void pp_objblk(int b8,u32 k){
   for(u32 r=r0;r<r0+16;r++){ const u32*p=s+(r>>3)*256+((r&7)<<b8); for(u32 i=0;i<32;i++) *q++=p[((i>>b8)<<(3+b8))+(i&b8)]; }
   gpu_dma(PP_STG,512);
 }
+#ifdef PP_OBJ2
+/* stock speed: one sprite of pp_obj's list, the same quads in the same order as the per-tile loop below (#else), with the screen edges of
+   the sprite's columns and rows worked out once per sprite and each quad written to GP0 in line (the call of pp_q per tile with eleven
+   arguments made the loop keep its state on the stack, reloaded after every tile).  ps1/tests/ppu_obj_native.c compares the GP0 words. */
+static __attribute__((noinline)) int pp_obj_spr(const volatile u16*oam,u32 i,int map1d,u32 bm){
+  u32 a0=oam[i*4], a1=oam[i*4+1], a2=oam[i*4+2];
+  u32 aff=(a0>>8)&1, dbl=(a0>>9)&1, gm=(a0>>10)&3, sh=a0>>14, sz=a1>>14; int w=PP_SZ[sh][sz][0], h=PP_SZ[sh][sz][1];
+  int bw=dbl?2*w:w, bh=dbl?2*h:h;
+  int y=a0&255; if(y>=160) y-=256; int x=a1&511; if(x>=256) x-=512;
+  u32 tile=a2&1023; int tw=w/8, th=h/8; int b8=(a0>>13)&1; const u32*zp=pp_obj_z+(b8<<4);
+  u32 cl=b8?PP_CL(PS1_VRAM_PPU_CLUT_X,CLUT_Y+3):PP_CL(PS1_VRAM_PPU_CLUT_X+16*(a2>>12),CLUT_Y+2);
+  u32 tpb=b8?PP_TP8(OT_X,PS1_VRAM_PPU_OBJ8_Y):PP_TP4(OT_X,PS1_VRAM_PPU_OBJ4_Y); if(gm==1) tpb|=(bm<<5);
+  u32 cmd=(gm==1)?0x2f000000:0x2d000000;
+  u32 rs=map1d?(u32)tw<<b8:32u, cs=1u<<b8, vb=b8?(PS1_VRAM_PPU_OBJ8_Y&255):(PS1_VRAM_PPU_OBJ4_Y&255);
+  int nq=0;
+  if(aff){
+    int pa=(s16)oam[((a1>>9)&31)*16+3], pb=(s16)oam[((a1>>9)&31)*16+7], pc=(s16)oam[((a1>>9)&31)*16+11], pd=(s16)oam[((a1>>9)&31)*16+15];
+    s32 det=pa*pd-pb*pc; if(!det) return 0;
+    for(int ty=0;ty<th;ty++) for(int tx=0;tx<tw;tx++){
+      u32 slot=tile+(u32)ty*rs+(u32)tx*cs-512; if(slot>=512) continue;
+      { u32 zn=slot>>b8; if((zp[zn>>5]>>(zn&31))&1) continue; }
+      int u,v; if(b8){ u32 n=slot>>1; u=(n&15)*8; v=(n>>4)*8+vb; } else { u=(slot&31)*8; v=(slot>>5)*8+vb; }
+      int ue=u+8>255?255:u+8, ve=v+8>255?255:v+8;
+      int vx[4],vy[4]; int cx16=x*16+bw*8+8, cy16=y*16+bh*8+8;
+      for(int k=0;k<4;k++){ int du=2*(tx*8+((k&1)?8:0)-w/2)+1, dv=2*(ty*8+((k&2)?8:0)-h/2)+1;
+        s32 nx=pd*du-pb*dv, ny=-pc*du+pa*dv;
+        s32 sx16=(s32)((nx*2048)/det), sy16=(s32)((ny*2048)/det);
+        int Vx=cx16+sx16, Vy=cy16+sy16;
+        vx[k]=PP_FDIV(Vx*4,48); vy[k]=PP_Y0+PP_FDIV(Vy*7-16,80); }
+      pp_q4(vx,vy,u,v,ue,ve,cl,tpb,cmd);
+      nq++; }
+    return nq;
+  }
+  int hf=(a1>>12)&1, vf=(a1>>13)&1;
+  int ex[9], ey[9];                                  /* the PS1 edges of the sprite's 8-pixel columns and rows (as pp_q got them) */
+  for(int k=0;k<=tw;k++) ex[k]=(x+8*k)*4/3;
+  for(int k=0;k<=th;k++) ey[k]=PP_SY(y+8*k);
+  u32 cw=cl<<16, tpw=tpb<<16;
+  for(int ty=0;ty<th;ty++){
+    int py=vf?th-1-ty:ty, dy=y+py*8; if(dy<=-8||dy>=160) continue;
+    u32 Y0=(u32)ey[py]<<16, Y1=(u32)ey[py+1]<<16;
+    u32 slot=tile+(u32)ty*rs-512;
+    for(int tx=0;tx<tw;tx++,slot+=cs){
+      if(slot>=512) continue;
+      { u32 zn=slot>>b8; if((zp[zn>>5]>>(zn&31))&1) continue; }
+      int px=hf?tw-1-tx:tx, dx=x+px*8; if(dx<=-8||dx>=240) continue;
+      u32 u,v; if(b8){ u32 n=slot>>1; u=(n&15)*8; v=(n>>4)*8+vb; } else { u=(slot&31)*8; v=(slot>>5)*8+vb; }
+      u32 ue=u+8>255?255:u+8, ve=v+8>255?255:v+8;
+      u32 u0=hf?ue:u, u1=hf?u:ue, v0=vf?ve:v, v1=vf?v:ve;
+      u32 X0=(u32)ex[px]&0xffff, X1=(u32)ex[px+1]&0xffff;
+      gp0c(cmd); gp0p(Y0|X0); gp0p(u0|(v0<<8)|cw); gp0p(Y0|X1); gp0p(u1|(v0<<8)|tpw); gp0p(Y1|X0); gp0p(u0|(v1<<8)); gp0p(Y1|X1); gp0p(u1|(v1<<8));
+      nq++; } }
+  return nq;
+}
+#endif
 /* OBJ: sprites in OAM (regular and rotation/scaling, 4 bpp and 8 bpp, 1D and 2D tile mapping, normal and semi-transparent).
    The OBJ tile memory (GBA tiles 512..1023 = VRAM+0x14000, 16 KB) is repacked into two textures: a 4 bpp one (32 tile slots per row) at (OT_X,256) and an 8 bpp one
    (16 tiles per row) at (OT_X,384); only the texture(s) the visible sprites use are uploaded.  One textured quad per 8x8 tile (rotated parallelograms for affine sprites). */
@@ -419,8 +494,14 @@ static void pp_obj(void){
   u32 bm=(evb<=10)?0:1;                              /* PS1 blend: 0 = B/2+F/2, 1 = B+F  (GBA alpha with 8/8 and 16/16 are the cases the game uses) */
   (void)bldcnt;
   u32 up[2];
+#ifdef PP_OBJ2
+  u8 lst[4][128]; u32 cnt[4], mk[2]; pp_objlist(oam,map1d,bg2pri,lst,cnt,mk);
+#endif
 #ifdef PP_DIRTY
-  u32 mk[2]; pp_objmask(oam,map1d,bg2pri,mk); u32 m4=mk[0], m8=mk[1];
+#ifndef PP_OBJ2
+  u32 mk[2]; pp_objmask(oam,map1d,bg2pri,mk);
+#endif
+  u32 m4=mk[0], m8=mk[1];
   if(!(m4|m8)) return;
   /* rc10: the OBJ tiles are uploaded only when they changed since the last upload (the texture areas in PS1 VRAM belong to the 2D layer
      alone).  The guest writes OBJ VRAM with plain stores (its VRAM pointers are host addresses), DMA3 and the BIOS copies, so nothing marks
@@ -459,6 +540,9 @@ static void pp_obj(void){
   if(up[0]|up[1]){ objh_up_n++; objh_up_lines+=(RC1_VAL-qu_)&0xffff; }
 #endif
   int nq=0;
+#ifdef PP_OBJ2
+  for(int pri=3;pri>=0;pri--) for(u32 j=0;j<cnt[pri];j++) nq+=pp_obj_spr(oam,lst[pri][j],map1d,bm);
+#else
   for(int pri=3;pri>=0;pri--) for(int i=127;i>=0;i--){
     u32 a0=oam[i*4], a1=oam[i*4+1], a2=oam[i*4+2];
     u32 aff=(a0>>8)&1, dbl=(a0>>9)&1; if(!aff&&dbl) continue;
@@ -501,6 +585,7 @@ static void pp_obj(void){
       }
       nq++; }
   }
+#endif
   pp_nobj=nq;
 }
 static void pp_rect(int x,int y,int w,int h,u32 rgb){ gp0_2(0x60000000|rgb,XY(x,y),XY(w,h)); }
