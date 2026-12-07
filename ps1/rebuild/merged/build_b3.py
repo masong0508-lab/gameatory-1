@@ -87,7 +87,7 @@ def legacy_source(work):
     return destination
 
 
-def build(work, rom, seeds, amiga, scratchpad_registers=False):
+def build(work, rom, seeds, amiga, scratchpad_registers=False, ext_pages="auto", play_weights=None):
     logs = work / "logs"
     logs.mkdir()
     current, legacy = work / "b3", work / "simulator"
@@ -156,13 +156,14 @@ def build(work, rom, seeds, amiga, scratchpad_registers=False):
                                     ("touched_f1.pkl", "rank_S.pkl", {"EXTRA_TOUCH":"tools7/extra_touch.txt"})):
             run("rank-" + name, [PYTHON, "t/mkrank.py", "out/" + source, "out/pr_f1", "out/" + name],
                 legacy, **extra)
-    run("translate-merged", ["bash", "tools12/translate_msb.sh", current], current, ROM=merged, SEED=seeds)
+    run("translate-merged", ["bash", "tools12/translate_msb.sh", current], current, ROM=merged, SEED=seeds,
+        **({"PLAY_WEIGHTS": Path(play_weights).resolve()} if play_weights else {}))
     run("native-code", [PYTHON, current / "merged/natbuild.py", project / "stuntfox", gba_build, native],
         SFNAT_PROFILE="b3", SFNAT_STOCK_FX="1", SFNAT_GTECAM="1", SFNAT_FASTWALL="1", SFNAT_FASTSPAN="1")
     with (out / "pr_lb/meta_P.pkl").open("rb") as f:
         cold_host = int(pickle.load(f)["cold"]["start"])
     run("native-placement", [PYTHON, current / "merged/place.py", native, hex(cold_host),
-                             native / "ps1_native.ld", native / "sfnat_place.h"], SFNAT_EXT_PAGES="auto", SFNAT_SCALAR_SETS="512")
+                             native / "ps1_native.ld", native / "sfnat_place.h"], SFNAT_EXT_PAGES=ext_pages, SFNAT_SCALAR_SETS="512")
     flags = "-DMERGED_NATIVE -DB3_BOOT_CACHE -DB3_SPU_CACHE -DB3_SPU_CDDA_ONLY -DB3_KEY_EDGES -DB3_AUDIO_ORIGINALS"
     if scratchpad_registers:
         flags += " -DB3_SCRATCH_REGS"
@@ -195,6 +196,12 @@ def main():
     p.add_argument("--out", type=Path, help="new private build directory to create")
     p.add_argument("--seeds", type=Path, help="optional trusted owner's folder of original-guest simulation seeds")
     p.add_argument("--amiga", type=Path, help="optional owner's Amiga Payback folder containing maps/")
+    p.add_argument("--play-weights", type=Path,
+                   help="optional private play profile of the merged game (guest address -> executions in a level): "
+                        "translated code a level really runs is laid out first")
+    p.add_argument("--ext-pages", default="auto",
+                   help="extra ROM page frames below native code: auto, or 0..52 in steps of 4 "
+                        "(each 4 frames keep one 16 KiB group of translated code interpreted)")
     p.add_argument("--scratchpad-registers", action="store_true",
                    help="build the stock-speed preview using PS1 CPU scratchpad for guest registers")
     a = p.parse_args()
@@ -221,7 +228,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="starflyback-", dir="/tmp") as tmp:
         work = Path(tmp) / "private"
         work.symlink_to(root, target_is_directory=True)
-        build(work, rom, seeds, amiga, a.scratchpad_registers)
+        build(work, rom, seeds, amiga, a.scratchpad_registers, a.ext_pages, a.play_weights)
     print(root / "disc/Star-FlyBack-Coast.cue")
 
 

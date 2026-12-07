@@ -26,4 +26,8 @@ if [ "${B3_STOCK:-1}" = 1 ] && [[ $flags == *" -DMERGED_NATIVE "* && $flags == *
         flags+=" -DB3_SCALAR_LINES"
     fi
 fi
+# Stock speed: the cold table holds the functions the runtime can load, and the cell fix is found in this disc's cold image (merged/coldfit.py).
+if [[ $flags == *" -DMERGED_NATIVE "* ]] && [ -n "${SFNAT:-}" ]; then
+    flags+=" $(python3 merged/coldfit.py out/pr_lb "$SFNAT/sfnat_place.h") "
+fi
 NPAGES=61 RPG=${RPG:-t/resident_msb.txt} bash tools12/build.sh "${1:?give an output name}" "$flags"

@@ -1,7 +1,26 @@
-/* Optional exclusive read-only ROM backing store for the merged PS1
- * CDDA-only profile. DMA4 and SPU RAM [0x10000,0x70000) are reserved.
- * Never enable with sample playback, voice/reverb allocation, or CDSIM.
- * Data in this cache are disposable; CD remains authoritative.
+/* Second-level store for ROM pages of the merged PS1 build (CD audio only:
+ * never enable it with sample playback, voice/reverb allocation, or CDSIM).
+ * A 4 KiB ROM page that leaves its RAM frame keeps a copy in memory the
+ * game does not use:
+ *   fast tier  112 strips of 128x16 pixels in the seven world texture pages
+ *              that sf3stub leaves unused (B3_VRAM_CACHE)
+ *   slow tier  SPU RAM [0x10000,0x70000) through DMA4: 96 pages, about
+ *              1.6 ms a transfer on SwanStation at stock
+ * ROM pages never change, so a copy stays good for as long as its slot is
+ * not reused: a page that comes back into RAM keeps its copy and leaves
+ * again without a write.  A new copy takes an empty slot, else the slot of
+ * a page that sits in RAM (the one that came into RAM longest ago: such a
+ * page costs a write when it leaves, never a disc read), and only then the
+ * only copy of a page, the one that left RAM longest ago (b3_l2_used).
+ * An only copy moves from the fast tier to the slow one, through
+ * B3_L2_BOUNCE, before its strip is reused; in the slow tier it is given
+ * up.  So the store holds as many different pages as it has slots when it
+ * has to, and saves the writes when it has room.  A page read from the
+ * slow tier gives its slot up when the fast tier has a cheaper slot for
+ * it, so its next eviction writes it there.
+ * Data in this store are disposable; the CD remains authoritative: a copy
+ * that fails its check turns its device off and the page comes from the
+ * disc.
  */
 #ifndef B3_SPU_CACHE_H
 #define B3_SPU_CACHE_H
@@ -20,8 +39,20 @@ static u32 b3_vram_xy(u32 slot){
 static int b3_vram_transfer(u32 slot,u8 *p,int write);
 /* b3_spu_hits/writes remain the aggregate successful backing operations. */
 volatile u32 b3_vram_reads,b3_vram_writes;
+/* Slot numbers: the device named first by the build comes first. */
+#ifdef B3_VRAM_FIRST
+#define B3_FAST_LO 0u
+#define B3_SLOW_LO B3_VRAM_N
+#else
+#define B3_FAST_LO B3_SPU_N
+#define B3_SLOW_LO 0u
+#endif
+#define B3_FAST_N B3_VRAM_N
 #else
 #define B3_BACK_N B3_SPU_N
+#define B3_FAST_LO 0u
+#define B3_FAST_N 0u
+#define B3_SLOW_LO 0u
 #endif
 #define B3_SPU_U16(a) (*(volatile u16*)(a))
 #define B3_SPU_U32(a) (*(volatile u32*)(a))
@@ -34,32 +65,61 @@ volatile u32 b3_vram_reads,b3_vram_writes;
 #define B3_SPU_DPCR B3_SPU_U32(0x1f8010f0u)
 #define B3_SPU_DICR B3_SPU_U32(0x1f8010f4u)
 #define B3_SPU_DEV4 B3_SPU_U32(0x1f801014u)
-static u16 b3_spu_owner[B3_BACK_N];
-static u32 b3_spu_hash[B3_BACK_N];
-static u32 b3_spu_hand;
-u32 b3_spu_hits,b3_spu_writes,b3_spu_errors,b3_spu_disabled;
+/* What the pager tells the store (rt.c sets all four before the include). */
+#ifndef B3_L2_NPG
+#define B3_L2_NPG 4096u               /* ROM pages */
+#endif
+#ifndef B3_L2_DATA
+#define B3_L2_DATA                    /* the section of the tables: the runtime's own BSS has no room for them */
+#endif
+#ifndef B3_L2_RESIDENT
+#define B3_L2_RESIDENT(pg) 0          /* page pg sits in a RAM frame now */
+#endif
+#ifndef B3_L2_CODE
+#define B3_L2_CODE __attribute__((noinline))   /* where the store's larger functions go */
+#endif
+#if B3_FAST_N && !defined(B3_L2_BOUNCE)
+#error "the two-tier store needs B3_L2_BOUNCE, 4 KiB of word-aligned RAM that no page fault interrupts"
+#endif
+/* Every n-th word of a page goes into its check value: eight words of each
+ * strip row with 8, the whole page with 1 (soak tests). */
+#ifndef B3_CHECK_STEP
+#define B3_CHECK_STEP 8u
+#endif
+_Static_assert(B3_BACK_N<255u, "b3_pg_slot holds slot+1 in a byte");
+static u16 b3_spu_owner[B3_BACK_N] B3_L2_DATA;    /* page+1 whose copy each slot holds, 0 = empty */
+static u32 b3_spu_hash[B3_BACK_N] B3_L2_DATA;     /* check value of that copy */
+static u32 b3_l2_used[B3_BACK_N] B3_L2_DATA;      /* b3_l2_now when the page last came into RAM from the copy or left RAM */
+static u8 b3_pg_slot[B3_L2_NPG] B3_L2_DATA;       /* slot+1 that holds the copy of each page, 0 = none */
+static u32 b3_l2_now;
+u32 b3_spu_hits,b3_spu_writes,b3_spu_errors,b3_spu_disabled,b3_vram_disabled;
+/* evictions that needed no write, only copies moved to the slow tier, only
+ * copies given up, reads from the slow tier */
+u32 b3_l2_kept,b3_l2_moved,b3_l2_lost,b3_l2_slow;
 
 static u32 b3_spu_page_hash(const u8 *p){
   const u32 *w=(const u32*)p; u32 h=0x811c9dc5u;
-  for(u32 j=0;j<1024;j++){ h=(h<<5)|(h>>27); h^=w[j]; }
+  for(u32 j=0;j<1024;j+=B3_CHECK_STEP){ h=(h<<5)|(h>>27); h^=w[j]; }
   return h;
 }
+#ifndef B3_SPU_DEVICE
 static int b3_spu_wait(u32 mask,u32 value){
   for(u32 i=0;i<500000u;i++) if((B3_SPU_STAT&mask)==value) return 1;
   return 0;
 }
-static __attribute__((noinline)) int b3_spu_copy(u32 slot,u8 *p,int write){
-  if(b3_spu_disabled || slot>=B3_BACK_N || ((u32)p&3)) return 0;
+#endif
+/* One page between RAM and a slot.  A failed SPU transfer turns the SPU
+ * tier off here; the caller forgets its copies (b3_l2_drop). */
+static B3_L2_CODE int b3_spu_copy(u32 slot,u8 *p,int write){
+  if(slot>=B3_BACK_N || ((u32)p&3)) return 0;
 #ifdef B3_VRAM_CACHE
-/* Empty slots are filled in ascending order. Keep a single L2 owner for
-   * each page across both devices, whatever the preferred storage order. */
-#ifdef B3_VRAM_FIRST
-  if(slot<B3_VRAM_N) return b3_vram_transfer(slot,p,write);
-  slot-=B3_VRAM_N;
+  if(slot-B3_FAST_LO<B3_FAST_N) return b3_vram_disabled?0:b3_vram_transfer(slot-B3_FAST_LO,p,write);
+  slot-=B3_SLOW_LO;
+#endif
+  if(b3_spu_disabled) return 0;
+#ifdef B3_SPU_DEVICE                  /* host tests: a stand-in for DMA4 */
+  return B3_SPU_DEVICE(slot,p,write);
 #else
-  if(slot>=B3_SPU_N) return b3_vram_transfer(slot-B3_SPU_N,p,write);
-#endif
-#endif
   u16 orig=B3_SPU_CTRL;
   u32 dp=B3_SPU_DPCR,dev=B3_SPU_DEV4;
   /* Do not take over an active transfer. Disable rather than fighting it. */
@@ -87,50 +147,99 @@ done:
   B3_SPU_DPCR=dp; B3_SPU_DEV4=dev;
   if(!ok){b3_spu_errors++;b3_spu_disabled=1;}
   return ok;
+#endif
 }
-/* Also used when pause/pair/resident reads put a page into the base pool:
- * any backing entry for a newly resident page is expendable. */
-static void b3_spu_forget(u32 pg){
-  if(b3_spu_disabled) return;
-  for(u32 i=0;i<B3_BACK_N;i++) if(b3_spu_owner[i]==pg+1){b3_spu_owner[i]=0;return;}
+static void b3_l2_free(u32 s){
+  u32 o=b3_spu_owner[s];
+  if(o){ b3_pg_slot[o-1]=0; b3_spu_owner[s]=0; }
 }
-static int b3_spu_restore(u32 pg,u8 *d){
-  if(b3_spu_disabled) return 0;
-  for(u32 i=0;i<B3_BACK_N;i++) if(b3_spu_owner[i]==pg+1){
-    if(!b3_spu_copy(i,d,0)) return 0;
-    if(b3_spu_page_hash(d)!=b3_spu_hash[i]){b3_spu_errors++;b3_spu_disabled=1;return 0;}
-    b3_spu_owner[i]=0; b3_spu_hits++; return 1;
-  }
-  return 0;
+/* The device of slot s is not used again: every copy on it is forgotten. */
+static B3_L2_CODE void b3_l2_drop(u32 s){
+  u32 lo=B3_SLOW_LO;
+#if B3_FAST_N
+  if(s-B3_FAST_LO<B3_FAST_N){ b3_vram_disabled=1; lo=B3_FAST_LO; s=B3_FAST_N; } else
+#endif
+  { b3_spu_disabled=1; s=B3_SPU_N; }
+  for(u32 j=lo;j<lo+s;j++) b3_l2_free(j);
 }
-/* Prefer empty slots, avoid duplicating an existing entry, and never
- * overwrite the page about to be restored when storing its L1 victim. */
-static u32 b3_spu_pick(u32 pg,u32 wanted){
-  if(pg==wanted) return B3_BACK_N;
-  u32 i=B3_BACK_N;
-  for(u32 j=0;j<B3_BACK_N;j++){
-    if(b3_spu_owner[j]==pg+1) return B3_BACK_N;
-    if(!b3_spu_owner[j] && i==B3_BACK_N) i=j;
+/* The slot of one tier that a new copy goes into: an empty one, else the
+ * oldest copy of a page that sits in RAM, else the oldest only copy.
+ * Never the copy of `wanted`, which is read next. */
+static B3_L2_CODE u32 b3_l2_oldest(u32 lo,u32 n,u32 wanted){
+  u32 best=B3_BACK_N, age=0, now=b3_l2_now;
+  for(u32 s=lo;s<lo+n;s++){
+    u32 o=b3_spu_owner[s];
+    if(!o) return s;
+    if(o==wanted+1) continue;
+    u32 a=now-b3_l2_used[s];
+    if(B3_L2_RESIDENT(o-1)) a|=0x80000000u;
+    if(best==B3_BACK_N || a>age){ best=s; age=a; }
   }
-  /* Fill in the same direction as replacement. If a restore freed the
-   * slot at the hand, pass it now so it gets a turn before eviction. */
-  if(i!=B3_BACK_N){
-    if(i==b3_spu_hand) b3_spu_hand=i+1<B3_BACK_N?i+1:0;
-    return i;
-  }
-  for(u32 j=0;j<B3_BACK_N;j++){
-    u32 k=b3_spu_hand; b3_spu_hand=k+1<B3_BACK_N?k+1:0;
-    if(b3_spu_owner[k]!=wanted+1) return k;
-  }
-  return B3_BACK_N;
+  return best;
 }
+/* Page pg (data d) into slot s, whatever that held. */
+static B3_L2_CODE int b3_l2_put(u32 s,u32 pg,u8 *d){
+  b3_l2_free(s);
+  if(!b3_spu_copy(s,d,1)){ b3_l2_drop(s); return 0; }
+  b3_spu_hash[s]=b3_spu_page_hash(d); b3_spu_owner[s]=pg+1; b3_pg_slot[pg]=s+1;
+  b3_l2_used[s]=++b3_l2_now; b3_spu_writes++;
+  return 1;
+}
+static int b3_l2_only(u32 s){
+  u32 o=s<B3_BACK_N?b3_spu_owner[s]:0;
+  return o && !B3_L2_RESIDENT(o-1);
+}
+/* Page pg leaves its RAM frame (data d); `wanted` comes into that frame next. */
 static void b3_spu_store(u32 pg,u8 *d,u32 wanted){
-  if(b3_spu_disabled) return;
-  u32 i=b3_spu_pick(pg,wanted);
-  if(i==B3_BACK_N) return;
-  b3_spu_owner[i]=0;
-  if(b3_spu_copy(i,d,1)){
-    b3_spu_hash[i]=b3_spu_page_hash(d); b3_spu_owner[i]=pg+1; b3_spu_writes++;
+  if(pg==wanted) return;
+  if(b3_pg_slot[pg]){ b3_l2_used[b3_pg_slot[pg]-1]=++b3_l2_now; b3_l2_kept++; return; }
+  u32 s=B3_BACK_N;
+#if B3_FAST_N
+  if(!b3_vram_disabled){
+    s=b3_l2_oldest(B3_FAST_LO,B3_FAST_N,wanted);
+    if(b3_l2_only(s)){
+      u32 t=b3_spu_disabled?B3_BACK_N:b3_l2_oldest(B3_SLOW_LO,B3_SPU_N,wanted);
+      if(t==B3_BACK_N) b3_l2_lost++;
+      else {
+        u32 o=b3_spu_owner[s], used=b3_l2_used[s];
+        if(!b3_spu_copy(s,B3_L2_BOUNCE,0) || b3_spu_page_hash(B3_L2_BOUNCE)!=b3_spu_hash[s]){
+          b3_spu_errors++; b3_l2_drop(s); s=B3_BACK_N;
+        } else {
+          if(b3_l2_only(t)) b3_l2_lost++;
+          b3_l2_free(s);
+          if(b3_l2_put(t,o-1,B3_L2_BOUNCE)){ b3_l2_used[t]=used; b3_l2_moved++; }
+        }
+      }
+    }
   }
+#endif
+  if(s==B3_BACK_N){
+    if(b3_spu_disabled) return;
+    s=b3_l2_oldest(B3_SLOW_LO,B3_SPU_N,wanted);
+    if(s==B3_BACK_N) return;
+    if(b3_l2_only(s)) b3_l2_lost++;
+  }
+  b3_l2_put(s,pg,d);
+}
+/* Page pg into RAM (frame data d) from its copy; 0 = no usable copy, the
+ * caller reads the disc. */
+static int b3_spu_restore(u32 pg,u8 *d){
+  u32 s=b3_pg_slot[pg];
+  if(!s) return 0;
+  s--;
+  if(!b3_spu_copy(s,d,0)){ b3_l2_drop(s); return 0; }
+  if(b3_spu_page_hash(d)!=b3_spu_hash[s]){ b3_spu_errors++; b3_l2_drop(s); return 0; }
+  b3_spu_hits++;
+#if B3_FAST_N
+  if(s-B3_FAST_LO>=B3_FAST_N){
+    b3_l2_slow++;
+    if(!b3_vram_disabled){
+      u32 f=b3_l2_oldest(B3_FAST_LO,B3_FAST_N,pg);
+      if(f!=B3_BACK_N && (!b3_l2_only(f) || b3_l2_used[f]<b3_l2_used[s])){ b3_l2_free(s); return 1; }
+    }
+  }
+#endif
+  b3_l2_used[s]=++b3_l2_now;
+  return 1;
 }
 #endif

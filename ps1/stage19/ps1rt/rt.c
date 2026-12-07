@@ -50,6 +50,13 @@ _Static_assert(B3_EXT_SEED_COUNT<=SF_NAT_EXT_N,"expanded cache seed bounds");
    between the helper table and the ROM page-table area (0x80028040..0x8002a000) that nothing else uses; it is part of the EXE image (the BIOS loads and
    flushes it with the rest), so it needs no loading of its own */
 #define RTCOLD __attribute__((noinline,section(".rtcold.text")))
+/* Stock speed: runtime code behind native Stunt Fox (merged/place.py keeps RT_SPILL bytes for it).  The runtime's own region is full; what
+   goes there runs a few hundred times a second at most. */
+#ifdef MERGED_NATIVE
+#define RTSPILL __attribute__((noinline,section(".rt.spill.text")))
+#else
+#define RTSPILL __attribute__((noinline))
+#endif
 #define EW ((u8*)0x801b0000)
 #define IW ((u8*)0x801f0000)
 #define PAL ((u8*)0x80180000)
@@ -153,6 +160,112 @@ u32 pad_cd_off;   /* TEST ONLY: P6 on and off from one level state.  The session
 #define CD2 (*(volatile u8*)0x1F801802)
 #define CD3 (*(volatile u8*)0x1F801803)
 #define IMASK (*(volatile u32*)0x1F801074)
+#ifdef PCSAMP
+/* TEST-ONLY (-DPCSAMP): where the CPU's time goes, without the bias of one sample per emulated picture.  Root counter 0 (system clock, back
+   to 0 at PCSAMP_TGT) raises an interrupt about 2000 times a second; pcs_handler notes the interrupted pc, $ra, the guest pc of the innermost
+   interpreter frame, the interpreter depth and the region tag (pcs_tag) in pcs_ring, which the rig reads after every emulated frame.  The
+   handler uses $k0/$k1 only and keeps $at/$v0 in fixed words, never on a stack: translated code uses $29 as a scratch register.  An
+   exception that is not an interrupt goes on to the kernel's vector code (its four words are copied to pcs_orig).  As the kernel does, the
+   handler returns behind a GTE command at EPC: the CPU has run it already when it takes the interrupt. */
+#ifndef PCSAMP_TGT
+#define PCSAMP_TGT 16927
+#endif
+#define PCS_N 64u
+#define PCS_RING 0x801afc00u       /* 1 KiB between the renderer's BSS and the guest's EWRAM that nothing else uses: the runtime's own BSS has no room */
+u32 pcs_n, pcs_tag, pcs_save[2], pcs_other_n, pcs_gte_n, pcs_orig[6];
+#define PCS_TAG(v,x) u32 v=pcs_tag; pcs_tag=(x)
+#define PCS_UNTAG(v) (pcs_tag=(v))
+#define PCS_NOINLINE __attribute__((noinline))    /* one copy of a tagged wait: the cold runtime code has no room for more */
+extern void pcs_handler(void);
+extern u32 ip_depth;
+__asm__(
+".set push\n.set noreorder\n.set noat\n.text\n.globl pcs_handler\n.type pcs_handler,@function\n"
+"pcs_handler:\n"
+"  lui   $26,%hi(pcs_save)\n"
+"  addiu $26,$26,%lo(pcs_save)\n"
+"  sw    $1,0($26)\n"
+"  sw    $2,4($26)\n"
+"  mfc0  $27,$13\n"
+"  nop\n"
+"  andi  $27,$27,0x7c\n"
+"  bnez  $27,2f\n"
+"  lui   $27,%hi(pcs_n)\n"
+"  addiu $27,$27,%lo(pcs_n)\n"
+"  lw    $2,0($27)\n"
+"  nop\n"
+"  addiu $1,$2,1\n"
+"  sw    $1,0($27)\n"
+"  andi  $2,$2,63\n"
+"  sll   $2,$2,4\n"
+"  lui   $27,0x801a\n"
+"  ori   $27,$27,0xfc00\n"
+"  addu  $27,$27,$2\n"
+"  mfc0  $1,$14\n"
+"  nop\n"
+"  sw    $1,0($27)\n"
+"  sw    $31,4($27)\n"
+"  lui   $1,%hi(pcs_tag)\n"
+"  addiu $1,$1,%lo(pcs_tag)\n"
+"  lw    $1,0($1)\n"
+"  lui   $2,%hi(ip_depth)\n"
+"  addiu $2,$2,%lo(ip_depth)\n"
+"  lw    $2,0($2)\n"
+"  sll   $1,$1,16\n"
+"  or    $1,$1,$2\n"
+"  sw    $1,12($27)\n"
+"  blez  $2,1f\n"
+"  move  $1,$0\n"
+"  addiu $2,$2,-1\n"
+"  sll   $2,$2,7\n"
+"  lui   $1,%hi(ip_slab)\n"
+"  addiu $1,$1,%lo(ip_slab)\n"
+"  addu  $2,$2,$1\n"
+"  lw    $1,68($2)\n"
+"  nop\n"
+"1: sw   $1,8($27)\n"
+"  lui   $27,0x1f80\n"
+"  addiu $1,$0,-17\n"
+"  sw    $1,0x1070($27)\n"
+"  lw    $1,0x1104($27)\n"
+"  lw    $2,4($26)\n"
+"  lw    $1,0($26)\n"
+"  mfc0  $26,$14\n"
+"  nop\n"
+"  lw    $27,0($26)\n"
+"  nop\n"
+"  srl   $27,$27,25\n"
+"  xori  $27,$27,0x25\n"
+"  bnez  $27,3f\n"
+"  nop\n"
+"  lui   $27,%hi(pcs_gte_n)\n"
+"  addiu $27,$27,%lo(pcs_gte_n)\n"
+"  sw    $26,0($27)\n"
+"  addiu $26,$26,4\n"
+"3: jr   $26\n"
+"  .word 0x42000010\n"        /* rfe */
+"2: lui  $27,%hi(pcs_other_n)\n"
+"  addiu $27,$27,%lo(pcs_other_n)\n"
+"  lw    $2,0($27)\n"
+"  nop\n"
+"  addiu $2,$2,1\n"
+"  sw    $2,0($27)\n"
+"  lw    $2,4($26)\n"
+"  lw    $1,0($26)\n"
+"  lui   $26,%hi(pcs_orig)\n"
+"  addiu $26,$26,%lo(pcs_orig)\n"
+"  jr    $26\n"
+"  nop\n"
+".size pcs_handler,.-pcs_handler\n.set pop\n");
+#else
+#define PCS_TAG(v,x) do{}while(0)
+#define PCS_UNTAG(v) ((void)0)
+#define PCS_NOINLINE
+#endif
+#ifdef PCSAMP
+#define PCS_IMASK 0x10u
+#else
+#define PCS_IMASK 0u
+#endif
 extern const u32 CD_ROM_LBA, CD_COLD_LBA, CD_COLD_PAGES, CD_SNAP_LBA, CD_SNAP_N, CD_SNAPST_LBA;
 #ifndef PCACHE_ADDR
 #define PCACHE_ADDR 0x80138000
@@ -251,7 +364,7 @@ int sv_load(u8*ee,u32 n) RTCOLD;          /* rc7: once, at the first save-chip a
 #endif
 #if defined(CDPADPOLL) && !defined(CDSIM)
 __attribute__((noinline)) static void cd_padpoll(u32 lines){ u32 t=RC1_VAL&0xffff; if(((t-pad_cdt)&0xffff)<lines) return; pad_cdt=t;
-  u32 dn=0x3ffu&~runtime_pad_poll(); pad_cdlat|=dn&~pad_cddn; pad_cddn=dn; pad_latch|=pad_raw; CDSTAT_INC(pad_cdpolls); }
+  PCS_TAG(pt,5); u32 dn=0x3ffu&~runtime_pad_poll(); PCS_UNTAG(pt); pad_cdlat|=dn&~pad_cddn; pad_cddn=dn; pad_latch|=pad_raw; CDSTAT_INC(pad_cdpolls); }
 #endif
 #ifndef CDSIM
 void cdda_init(void) RTCOLD;              /* rc7: once, at boot */
@@ -288,7 +401,7 @@ static void cd_resume(void){}
    924h bytes: the address header comes with the data; the data mode is hw_cdda.h cdda_dmode) */
 static RTCOLD void cd_init(void){      /* rc7 .rtcold: at the first read and on every fourth failed pass */
 
-  u8 r[8]; IMASK=0; if(cd_ready) cd_reinits++; cd_ready=1;
+  u8 r[8]; IMASK=PCS_IMASK; if(cd_ready) cd_reinits++; cd_ready=1;
   cd_ack(); CD0=0; CD3=0x00; CD0=1; CD2=0x1f;                     /* acknowledge everything, data FIFO reset, all interrupt sources enabled (HINTMSK 1Fh) */
   cd_cmd(0x01,0,0,r);                                             /* Getstat */
   if(cd_cmd(0x0a,0,0,r)==3) cd_done(r);                           /* Init */
@@ -346,6 +459,11 @@ static void cd_read0(u32 lba,u32 nsec,u8*dst);
 static void cd_read(u32 lba,u32 nsec,u8*dst){ u32 t=sp_now(); cd_read0(lba,nsec,dst); u32 l=sp_now()-t; sp_acc[SP_CDL]+=l; if(!sp_inpres) sp_acc[SP_CDX]+=l; }
 #define cd_read cd_read0
 #endif
+#if defined(PCSAMP) && !defined(SPEEDPROF)
+static void cd_read0(u32 lba,u32 nsec,u8*dst);
+static void cd_read(u32 lba,u32 nsec,u8*dst){ PCS_TAG(t,2); cd_read0(lba,nsec,dst); PCS_UNTAG(t); }
+#define cd_read cd_read0
+#endif
 /* read nsec consecutive 2048-byte sectors starting at disc LBA into dst.  The drive is left reading: cd_idle() (once per presented picture)
    pauses it, so a read that follows at once costs no Pause and no seek back.  CD audio stays held until cd_resume() finds the disc quiet. */
 static void cd_read(u32 lba,u32 nsec,u8*dst){
@@ -381,7 +499,7 @@ static void cd_read(u32 lba,u32 nsec,u8*dst){
   cd_sectors+=nsec; cd_rd_gf=g_gframes;
   if(cd_err_on) cd_error_gone();                                  /* the disc reads again: the next picture replaces the message */
 }
-#ifdef SPEEDPROF
+#if defined(SPEEDPROF) || defined(PCSAMP)
 #undef cd_read
 #endif
 /* at the start of present(): pause a data read left running since the last picture */
@@ -431,7 +549,6 @@ static void dsp_phase(u32 ra){
 #if !defined(MERGED_NATIVE) || !defined(MERGED) || !defined(PCACHE1) || !defined(B3_SPU_CDDA_ONLY) || defined(CDSIM)
 #error "B3_SPU_CACHE requires hardware merged native single-page CDDA-only profile and explicit B3_SPU_CDDA_ONLY reservation"
 #endif
-#include "b3_spu_cache.h"
 #endif
 #define RP_MAX 64
 static u16 fr_pg[RP_MAX+NSLOT+SF_NAT_EXT_N];         /* page+1 held by each frame, 0 = empty: frames 0..pool_rp-1 are resident pages (rompack), then the slots */
@@ -441,6 +558,17 @@ static u8 pg_fr[ROM_NPG] __attribute__((section(".dl.bss.pg_fr")));       /* (B1
 static u8 pg_fr[2048] __attribute__((section(".sf.bss.pg_fr")));
 #endif                  /* frame+1 that holds each page (mapped or unmapped by the hand), 0 = not in RAM */
 _Static_assert(RP_MAX+NSLOT+SF_NAT_EXT_N<255, "pg_fr holds frame+1 in a byte");
+#ifdef B3_SPU_CACHE
+/* The second-level store (b3_spu_cache.h): its tables lie in the renderer region's BSS (cleared in main), the copy of a page
+   that sits in a RAM frame is the first to be replaced, and a copy that changes tier passes through the cold loader's 4 KiB scratch (rt.c
+   cold loading reads into it and looks at it at once: no page fault falls in between). */
+#define B3_L2_NPG ROM_NPG
+#define B3_L2_DATA __attribute__((section(".sf.bss.l2")))
+#define B3_L2_RESIDENT(pg) (pg_fr[(pg)]!=0)
+#define B3_L2_BOUNCE ((u8*)__veneer_scratch)
+#define B3_L2_CODE RTSPILL
+#include "b3_spu_cache.h"
+#endif
 static u32 rom_pool, pool_rp, pool_hand, rom_soft;
 #if SF_NAT_EXT_N
 static u32 b3_ext_hand;
@@ -463,9 +591,6 @@ static u32 rom_pairs;   /* speed item M3: fetches that read the aligned page pai
 #endif
 /* frame f gets page pg (data already in it): the maps both ways */
 static void pool_set(u32 f,u32 pg){
-#ifdef B3_SPU_CACHE
-  b3_spu_forget(pg);
-#endif
   fr_pg[f]=pg+1; pg_fr[pg]=f+1; rom_pg[pg]=pool_frame(f); if(POOL_SLOT(f)) slot_owner[f-pool_rp]=pg+1;
 }
 /* frame f is reused: its page (if any) leaves RAM */
@@ -601,6 +726,85 @@ static u32 b3_boot_pick(u32 first,u32 end,u32 *hand,const u16 *owners,const u8 *
 }
 /* B3_BOOT_PICK_END */
 #endif
+/* The frame a new page goes into while the pool runs.  Second chance: a mapped page under the hand is unmapped and keeps its data. */
+static u32 pool_victim(int b3_active){
+  u32 f, n=pool_rp+NSLOT;
+#if SF_NAT_EXT_N
+  /* Keep a single owner/reverse map for all frames, including pause
+     preloads and paired reads. The menu hand never addresses extension
+     frames, while existing extra pages can still be soft-remapped. */
+  u32 *hand=&pool_hand;
+  if(b3_active){
+    u32 first=n; n+=SF_NAT_EXT_N; hand=&b3_ext_hand;
+    if(*hand>=n) *hand=0;
+    for(f=first;f<n;f++) if(!fr_pg[f]) goto ext_victim;
+  }
+#ifdef B3_CACHE
+  f=b3_clock_victim(n,hand,fr_pg,rom_pg,b3_preferred,b3_active);
+#else
+  for(;;){ f=*hand; *hand=f+1<n?f+1:0; u32 o=fr_pg[f]; if(!o||!rom_pg[o-1]) break; rom_pg[o-1]=0; }
+#endif
+ext_victim:
+  if(f>=pool_rp+NSLOT) b3_ext_live=1;
+#else
+#ifdef B3_CACHE
+  f=b3_clock_victim(n,&pool_hand,fr_pg,rom_pg,b3_preferred,b3_active);
+#else
+  for(;;){ f=pool_hand; pool_hand=f+1<n?f+1:0; u32 o=fr_pg[f]; if(!o||!rom_pg[o-1]) break; rom_pg[o-1]=0; }
+#endif
+#endif
+  return f;
+}
+/* Frame f gives its page up for page pg: with the second-level store on, that page keeps a copy there. */
+static RTSPILL u8 *pool_take(u32 f,u32 pg,int b3_active){
+  u8 *d=pool_frame(f);
+#ifdef B3_SPU_CACHE
+  if(b3_active && fr_pg[f]) b3_spu_store(fr_pg[f]-1,d,pg);
+#else
+  (void)pg; (void)b3_active;
+#endif
+  pool_drop(f);
+  return d;
+}
+#if defined(B3_SPU_CACHE) && defined(PZBLOCK) && defined(RTC_GFRAMES)
+/* The level block, LEVEL.BIN (build.sh LVLIST; CD_LV_LBA is 0 without one): a sector with "LVP1", n and n page numbers, then those ROM
+   pages, two sectors each: what a level reads in play, coldest first.  Without it every one of those pages costs a seek the first time
+   the level reads it, about 126 ms each on SwanStation at stock, two a second in a level's first half minute.  When the level clock
+   starts, the pages of the block that are neither in RAM nor in the second-level store are read in runs of up to eight.  Each goes
+   through a RAM frame like a missed page and is left unmapped: the pages the load left behind move to the second-level store, the
+   block's last pages are in RAM when play starts, and a page of the block that the level never reads is the first to go.
+   Guest time stands still meanwhile: the limiter would make up for those seconds with logic steps nobody sees. */
+#ifndef LV_MAX
+#define LV_MAX 256u
+#endif
+extern const u32 CD_LV_LBA;
+u32 lv_pages, lv_runs;      /* pages and read requests of the level blocks so far (rig) */
+static RTSPILL void lv_preload(void){
+  if(!CD_LV_LBA) return;
+  u16 lst[LV_MAX]; u32 n;
+  u32 cl=clk_lines, ch=clk_hi, gl=gf_last, gr=gf_rem, gf=g_gframes;
+  { u8 *h=B3_L2_BOUNCE; cd_read(CD_LV_LBA,1,h); const u32 *w=(const u32*)h;
+    n=w[0]==0x3150564cu?w[1]:0; if(n>LV_MAX) n=LV_MAX;
+    memcpy(lst,h+8,2*n); }
+  for(u32 i=0;i<n;){
+    u8 *dst[8]; u32 k=0;
+    while(k<8 && i+k<n){ u32 pg=lst[i+k];
+      if(pg>=ROM_NPG || pg_fr[pg] || b3_pg_slot[pg]) break;
+      u32 f=pool_victim(1); dst[k]=pool_take(f,pg,1); pool_set(f,pg); k++; }
+    if(!k){ i++; continue; }
+    cd_scat=(u8*const*)dst; cd_read(CD_LV_LBA+1+2*i,2*k,0); cd_scat=0;
+    for(u32 j=0;j<k;j++) rom_pg[lst[i+j]]=0;
+    i+=k; lv_pages+=k; lv_runs++;
+  }
+  clk_poll(); clk_lines=cl; clk_hi=ch; gf_last=gl; gf_rem=gr; g_gframes=gf; cd_rd_gf=gf; if(cdda_held) cdda_hgf=gf;
+}
+#define LV_PRELOAD() lv_preload()
+#else
+#define LV_PRELOAD() ((void)0)
+#endif
+#ifdef PCSAMP
+#define cd_fetch cd_fetch_
+#endif
 static __attribute__((noinline)) const u8 *cd_fetch(u32 pg){
   { u32 f1=pg_fr[pg]; if(f1){ rom_pg[pg]=pool_frame(f1-1); rom_soft++; return rom_pg[pg]; } }   /* read again after the hand unmapped it: no disc read */
 #if defined(POOL_THRASH) && !defined(B3_BOOT_CACHE)
@@ -656,41 +860,11 @@ static __attribute__((noinline)) const u8 *cd_fetch(u32 pg){
 #else
   if(!rom_pool){ f=pool_rp+slot_next; slot_next=(slot_next+1)%NSLOT; }
 #endif
-  else {
-    u32 n=pool_rp+NSLOT;
-#if SF_NAT_EXT_N
-    /* Keep a single owner/reverse map for all frames, including pause
-       preloads and paired reads. The menu hand never addresses extension
-       frames, while existing extra pages can still be soft-remapped. */
-    u32 *hand=&pool_hand;
-    if(b3_active){
-      u32 first=n; n+=SF_NAT_EXT_N; hand=&b3_ext_hand;
-      if(*hand>=n) *hand=0;
-      for(f=first;f<n;f++) if(!fr_pg[f]) goto ext_victim;
-    }
-#ifdef B3_CACHE
-    f=b3_clock_victim(n,hand,fr_pg,rom_pg,b3_preferred,b3_active);
-#else
-    for(;;){ f=*hand; *hand=f+1<n?f+1:0; u32 o=fr_pg[f]; if(!o||!rom_pg[o-1]) break; rom_pg[o-1]=0; }
-#endif
-ext_victim:
-    if(f>=pool_rp+NSLOT) b3_ext_live=1;
-#else
-#ifdef B3_CACHE
-    f=b3_clock_victim(n,&pool_hand,fr_pg,rom_pg,b3_preferred,b3_active);
-#else
-    for(;;){ f=pool_hand; pool_hand=f+1<n?f+1:0; u32 o=fr_pg[f]; if(!o||!rom_pg[o-1]) break; rom_pg[o-1]=0; }
-#endif
-#endif
-  }   /* second chance: unmap, keep the data */
+  else f=pool_victim(b3_active);
 #ifdef POOL_THRASH
 rd:
 #endif
-  u8 *d=pool_frame(f);
-#ifdef B3_SPU_CACHE
-  if(b3_active && fr_pg[f]) b3_spu_store(fr_pg[f]-1,d,pg);
-#endif
-  pool_drop(f);
+  u8 *d=pool_take(f,pg,b3_active);
 #ifdef B3_SPU_CACHE
   if(b3_active && b3_spu_restore(pg,d)){
     pool_set(f,pg); rom_soft++; return d;
@@ -722,6 +896,10 @@ static __attribute__((noinline)) const u8 *cd_fetch(u32 pg){
   rom_miss_count++; rom_miss_last=pg<<12;
   return rom_pg[pg];
 }
+#endif
+#ifdef PCSAMP
+#undef cd_fetch
+static __attribute__((noinline)) const u8 *cd_fetch(u32 pg){ PCS_TAG(t,1); const u8*p=cd_fetch_(pg); PCS_UNTAG(t); return p; }
 #endif
 #ifdef MERGED
 u32 rom_past_n, rom_obus_n;
@@ -827,7 +1005,7 @@ static int b3_cache_active(void){
    raw pad words seen since the last present, so a tap shorter than one present (16 GBA frames) still reaches the radio / map switch / bail-out edge detectors (pad_new_extra, radio_poll). */
 static u32 pad_gf=0xffffffffu, pad_latch, pad_lastp, pad_new_extra, pad_gpolls;
 static u32 assist_off;
-static void pad_frame_poll(void){ pad_gba=runtime_pad_poll(); pad_latch|=pad_raw; pad_gpolls++; if(g_gframes<300&&(pad_raw&0x1000)) assist_off=1; }
+PCS_NOINLINE static void pad_frame_poll(void){ PCS_TAG(pt,5); pad_gba=runtime_pad_poll(); PCS_UNTAG(pt); pad_latch|=pad_raw; pad_gpolls++; if(g_gframes<300&&(pad_raw&0x1000)) assist_off=1; }
 /* GBA time base (stage 4): io_cyc = GBA cycles (16.78 MHz) since boot, advanced by VCOUNT/DISPSTAT polls (1232 cycles per scanline), by SWI 5 (to the next vblank) and by
    96 cycles per timer/KEYINPUT poll.  Timers are derived from io_cyc (prescaler, cascade, reload) instead of the old +37-per-read counter, which made Payback's
    timed wait loops (title slide show: 0x7000 counts of TM3:TM2) expire after two polls so a key press was never sampled. */
@@ -1297,8 +1475,11 @@ static int pal_bg_zero(void){ const volatile u32*p=(const volatile u32*)PAL; u32
    picture stopped.  The translated test (cold group, COLD.BIN offset 0x6c764) becomes "not a ROM pointer (0x08000000..0x09ffffff)": the same
    answer for every GBA pointer, and right for host pointers.  Patched only when the five words are the ones expected; b2_cellfix counts it. */
 static u32 b2_cellfix;
+#ifndef B2_CELLFIX_OFF       /* (merged/coldfit.py finds the five words in the cold image of the disc: a play-profile layout moves them) */
+#define B2_CELLFIX_OFF 0x6c764u
+#endif
 static void b2_coldfix(void){
-  volatile u32*w=(volatile u32*)(COLD_HOST+0x6c764u);
+  volatile u32*w=(volatile u32*)(COLD_HOST+B2_CELLFIX_OFF);
   if((u32)w+20>SF_COLD_LIMIT) return;
   if(w[0]==0x3c1007ffu&&w[1]==0x3610ffffu&&w[2]==0x02405821u&&w[3]==0x0212082bu&&w[4]==0x1020014bu){
     w[0]=0x3c10f800u;      /* lui  $16,0xf800        r0 = -0x08000000 */
@@ -1380,8 +1561,8 @@ found:;
 #endif
   if(loaded){ last_cold_pres=g_pres; flush_icache(); dbg("COLD load "); hex(addr); dec(g0); dec(g1); dbg("\n"); }
 #ifdef MERGED_NATIVE
-  CF_PERM(COLD_HOST+(g1+1)*16384u<=SF_WORLD_LO &&
-          COLD_HOST+(g1+1)*16384u<=SF_COLD_LIMIT);
+  /* (no renderer world window on the merged disc: a group that could be loaded is never dropped, so every span below the limit is permanent) */
+  CF_PERM(COLD_HOST+(g1+1)*16384u<=SF_COLD_LIMIT);
 #else
   CF_PERM(COLD_HOST+(g1+1)*16384u<=SF_WORLD_LO);
 #endif     /* every group of the span ends below the world window: never dropped (present()) */
@@ -1747,7 +1928,7 @@ static inline __attribute__((always_inline)) void gp0e0(u32 w){ while((GP1&0x140
    before the command word, then the parameters.  (It also keeps every caller free of a second wait between two such commands.) */
 static __attribute__((noinline)) void gp0_2(u32 c,u32 p1,u32 p2){ gp0c(c); gp0p(p1); gp0p(p2); }
 /* the GPU has everything and has drawn it: DMA2 finished, ready for a command and write FIFO empty */
-static void gpu_idle(void){ while(D2_CHCR&0x01000000){} while((GP1&0x14000000)!=0x14000000){} }
+PCS_NOINLINE static void gpu_idle(void){ PCS_TAG(pt,4); while(D2_CHCR&0x01000000){} while((GP1&0x14000000)!=0x14000000){} PCS_UNTAG(pt); }
 /* nw data words by DMA2 in request mode: blocks of 16 words, a remainder as one shorter block.  chcr 0x01000201: RAM to GP0 (after a GP0(A0h) and
    its two parameters); 0x01000200: GPUREAD to RAM (after a GP0(C0h), ppu12.h pp_vread_rows; rc10 review: the same 16-word blocks both ways) */
 static void gpu_dma_x(const void*src,u32 nw,u32 chcr){
@@ -1789,7 +1970,7 @@ static RTCOLD void gpu_region(void){
   dbg("disc region E: PAL display\n");
 }
 #endif
-static void vsync(void){ ISTAT=~1u; for(volatile int n=0;n<400000;n++){ if(ISTAT&1) break; } ISTAT=~1u; CLK_POLL(); }
+PCS_NOINLINE static void vsync(void){ PCS_TAG(pt,3); ISTAT=~1u; for(volatile int n=0;n<400000;n++){ if(ISTAT&1) break; } ISTAT=~1u; CLK_POLL(); PCS_UNTAG(pt); }
 /* show the buffer at (0,o) once everything drawn into it is finished, at the next vertical blank; the display comes on with the first one */
 #ifdef PRES_ASYNC
 static u32 fl_tl;              /* rc10 review: clk_lines at the last display-start change of the level (fl_do, flip_to) */
@@ -2081,6 +2262,12 @@ static void present_(void);
 static void present(void){ u32 t0=dsp_rc(), c0=dsp_cdl; present_(); dsp_prl+=(dsp_rc()-t0)-(dsp_cdl-c0); }   /* TEST-ONLY timing wrapper */
 #define present present_
 #endif
+#if defined(PCSAMP) && !defined(DISP_PROF)
+static void pcs_keep(void);
+static void present_(void);
+static void present(void){ PCS_TAG(pt,6); present_(); PCS_UNTAG(pt); pcs_keep(); }
+#define present present_
+#endif
 static void present(void){
 #ifdef SPEEDPROF
   u32 sp_t=sp_now(); int sp_lvl=0; SP_T0(ts); sp_inpres++;
@@ -2098,7 +2285,11 @@ static void present(void){
 #ifdef MERGED_NATIVE
   nat_flips_shown=nat_flips;   /* a page flipped from here on is the next picture */
   { static u32 lc, nl; u32 c=*(volatile u32*)(EW+0x1e00); s32 ne=*(volatile s16*)(IW+0xc);
-    if(!nat_lvl){ if(c && ne>=0 && lc && c!=lc){ nat_lvl=1; nl=0; dbg("B2 level running, level clock "); dec(c); dbg("\n"); } }
+    if(!nat_lvl){ if(c && ne>=0 && lc && c!=lc){ nat_lvl=1; nl=0; dbg("B2 level running, level clock "); dec(c); dbg("\n");
+#ifdef PCACHE1
+      rom_pool=1; LV_PRELOAD();          /* stock speed: the level's pages come in now, in one go, not one seek each in play */
+#endif
+    } }
     else if(ne==-1 && c==lc){ if(++nl>=3){ nl=0; nat_lvl=0; dbg("B2 level left, level clock "); dec(c); dbg("\n"); } }
     else nl=0;
     lc=c;
@@ -2388,12 +2579,28 @@ static RTCOLD void snap_restore(void){
   dbg("snapshot restored: gba frame "); dec(io_cyc/280896); dbg("tick "); dec(io_nd); dbg("\n");
 }
 #endif
+#ifdef PCSAMP
+static __attribute__((noinline)) void pcs_keep(void){ IMASK=PCS_IMASK; __asm__ volatile("mfc0 $8,$12\n nop\n ori $8,$8,0x401\n mtc0 $8,$12\n nop":::"$8"); }
+static __attribute__((noinline)) void pcs_start(void){
+  _Static_assert(PCS_RING==0x801afc00u && PCS_N==64u, "pcs_handler has the ring's address and size");
+  { extern u8 __sfbss_end[]; if((u32)__sfbss_end>PCS_RING) fatal_screen("PC SAMPLER RING",(u32)__sfbss_end); }
+  volatile u32*v=(volatile u32*)0x80000080u; u32 a=(u32)pcs_handler;
+  for(int k=0;k<4;k++) pcs_orig[k]=v[k];
+  pcs_orig[4]=0x1000ffffu; pcs_orig[5]=0;               /* behind the kernel's four words: stay here (they jump away) */
+  v[0]=0x08000000u|((a>>2)&0x03ffffffu); v[1]=0;        /* j pcs_handler; nop */
+  flush_icache();
+  *(volatile u32*)0x1F801108=PCSAMP_TGT;
+  *(volatile u32*)0x1F801104=0x0058;                    /* root counter 0: system clock, back to 0 at the target, an interrupt every time */
+  ISTAT=~0x10u; pcs_keep();
+  dbg("TEST-ONLY: PC sampler on\n");
+}
+#endif
 /* ---------------------------------------------------------------- start */
 extern u32 GUEST_MAIN_HOST;       /* from payback_syms.c */
 RTCOLD int main(void){      /* rc7: in .rtcold (it runs once) */
   /* stage 19: take the machine over before any device is used.  crt0.s has set SR (GTE on, interrupts and every interrupt mask bit off), so no
      interrupt can reach a kernel handler; here I_MASK = 0, every pending I_STAT bit and every CD-ROM controller interrupt is acknowledged. */
-  IMASK=0; ISTAT=0;
+  IMASK=PCS_IMASK; ISTAT=0;
   /* the renderer's and the ragdoll's BSS: cleared first, the runtime keeps pg_fr and dsp_lq in .sfbss (rc8, room in the runtime) */
   { extern u8 __sfbss_start[],__sfbss_end[]; for(u8*q=__sfbss_start;q<__sfbss_end;q++) *q=0; }
   { extern u8 __dlbss_start[],__dlbss_end[]; for(u8*q=__dlbss_start;q<__dlbss_end;q++) *q=0; }
@@ -2406,6 +2613,9 @@ RTCOLD int main(void){      /* rc7: in .rtcold (it runs once) */
 #endif
   ISTAT=0;
   dbg("PAYBACK PS1 stage2: start\n");
+#ifdef PCSAMP
+  pcs_start();
+#endif
   gpu_init(); cdda_init();
 #ifndef CDSIM
   gpu_region();

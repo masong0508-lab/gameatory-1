@@ -147,7 +147,7 @@
     {
       "source": "stage19/ps1rt/build.sh",
       "target": "ps1rt/build.sh",
-      "sha256": "7b6751d99d9d4e10e54e0a336460c7c4256ea7fee32daf84d8e438e9c51fdbb4"
+      "sha256": "71028647a740866b786f3035e805fee4a7d62cef55fbb5adcdab9f98426cdd21"
     },
     {
       "source": "stage19/ps1rt/clk.h",
@@ -222,7 +222,7 @@
     {
       "source": "stage19/ps1rt/rt.c",
       "target": "ps1rt/rt.c",
-      "sha256": "c010c3b9ff10a49eb73db8b55e451d67d7cf5cfae79fc3c3e480e12c80cf2ae1"
+      "sha256": "23315c76b6b69dc50ba54004a40bc121e271554cdfd0d5432ca1d074fa7069f2"
     },
     {
       "source": "stage19/rd/doll.c",
@@ -467,7 +467,7 @@
     {
       "source": "stage19/t2m.py",
       "target": "t2m.py",
-      "sha256": "a51cfe086068898fdcf19d4c5911b0ca36d7fe9c52e2202b2844a95cd08d5b82"
+      "sha256": "a57fd17d7a550c65ef305d31bed2eb3147055eea36ab4351efea43d3d455de3b"
     },
     {
       "source": "stage7/integration/tools/mksf3.py",
@@ -797,12 +797,12 @@
     {
       "source": "stage19/tools12/build_msb.sh",
       "target": "tools12/build_msb.sh",
-      "sha256": "37069bd8697dbf3f68bc84923790b84fdb93a194ef585e40c8d6f2fd640dec66"
+      "sha256": "c90adddc764e3bb47ad95b15922da322d19f9411562bd0077f93453581a89d37"
     },
     {
       "source": "stage19/tools12/translate_msb.sh",
       "target": "tools12/translate_msb.sh",
-      "sha256": "9ef8ee34963dd7ddbf3905082adf62db0b55da65efac21a35fc35468770bde0b"
+      "sha256": "0474eab163c1d3606531002586ba620e958fbf99fa082680e7f623ebba8f3d4b"
     },
     {
       "source": "stage19/t/resident_msb.txt",
@@ -827,7 +827,7 @@
     {
       "source": "merged/natbuild.py",
       "target": "merged/natbuild.py",
-      "sha256": "5367873fc7e6372d8d011f93162a67dc294cf4fb0a07908e979c16731e4f3726"
+      "sha256": "b7d2476a383a918ff24095767725cabac0019467c8d1c21ac618ff557c147450"
     },
     {
       "source": "merged/pin.py",
@@ -842,7 +842,7 @@
     {
       "source": "merged/place.py",
       "target": "merged/place.py",
-      "sha256": "621772d30ca46073559d09bfe50dc6864d91ff1b4c054d365b880bb1e61fc977"
+      "sha256": "b7b3d7b1230676e03ea57e6a04b0f535984f5cf0167e642f892d4d0ef883696d"
     },
     {
       "source": "merged/sf3stub.c",
@@ -952,7 +952,7 @@
     {
       "source": "stage19/ps1rt/b3_spu_cache.h",
       "target": "ps1rt/b3_spu_cache.h",
-      "sha256": "ee568c6064a173b72b51b078cfb107a64557ae246b852547e5f4216173934661"
+      "sha256": "b1f4f8ad00215fa380670e9fa7f367067fbc17cfa6aa5c632ff2aa9de9bfdd05"
     },
     {
       "source": "stage19/ps1rt/b3_key_edges.h",
@@ -998,6 +998,16 @@
       "source": "merged/iwblock.py",
       "target": "merged/iwblock.py",
       "sha256": "ac40b0596899ce8bb53e81ae573ff4afb672fc568d22260a92f27d53aa1c5b19"
+    },
+    {
+      "source": "merged/delayslot.py",
+      "target": "merged/delayslot.py",
+      "sha256": "1851e234ca02d8202f1c85f56178b85d198ab19deb86dde818f318834dfa3dd5"
+    },
+    {
+      "source": "merged/coldfit.py",
+      "target": "merged/coldfit.py",
+      "sha256": "8d6480128e2ef3b634b90aae167fae1980891a7b6549482d75a33bb7d17a8fc0"
     }
   ],
   "patches": [

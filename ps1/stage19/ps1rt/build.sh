@@ -64,6 +64,7 @@ if [ "$EXEPACK" = 1 ] && [ ! -f exepack.py ]; then echo 'Missing input: exepack.
 # rc9 (-DPZBLOCK in CFL): the pause block PAUSE.BIN, the ROM pages of t/pause_pages.txt in consecutive sectors (rt.c pz_load)
 PZ=0; case " $CFL " in *" -DPZBLOCK "*) PZ=1 ;; esac
 if [ "$PZ" = 1 ] && [ ! -f ../${PZLIST:-t/pause_pages.txt} ]; then echo "Missing input: ../${PZLIST:-t/pause_pages.txt}" >&2; missing=1; fi
+if [ -n "${LVLIST:-}" ] && [ ! -f "$LVLIST" ]; then echo "Missing input: $LVLIST" >&2; missing=1; fi
 [ "$missing" = 0 ] || fail 'assemble the source tree and generate its private translation/map inputs first; see ps1/STATUS.md'
 # B3's GPU producer is currently a compile/probe target, not a connected
 # disc profile. In particular SFNAT substitutes sf3stub.c and uses the
@@ -198,6 +199,14 @@ print('pause block: %d pages' % len(pages))
 PY
         PZI="-I$WORK"
     fi
+    # Stock speed: the level block LEVEL.BIN (LVLIST: a list of the ROM pages a level reads in play, coldest first; rt.c lv_preload).
+    # Its sector is the last field of LBAS; 0 in the first pass and without a list, and the runtime then reads no block.
+    run "lvsyms-$PASS" python3 - "$WORK/syms.c" "${LBAS:-}" "${LVLIST:-}" <<'PY'
+import sys
+lb = sys.argv[2].split(',') if sys.argv[2] and sys.argv[3] else []
+with open(sys.argv[1], 'a') as f:
+    f.write('const unsigned CD_LV_LBA=%d;\n' % (int(lb[-1]) if lb else 0))
+PY
     if [ -z "$NO_INTERP" ]; then
         case " $CFL " in *" -DB3_IP_CACHE "*) ip_cache=-DB3_IP_CACHE ;; *) ip_cache= ;; esac
         case " $CFL " in *" -DB3_IP_LOOP "*) ip_cache="$ip_cache -DB3_IP_LOOP" ;; esac
@@ -282,13 +291,29 @@ pages = sorted({int(t, 16) for line in open(sys.argv[2]) for t in line.split('#'
 open(sys.argv[3], 'wb').write(b''.join(rom[p * 4096:(p + 1) * 4096] for p in pages))
 PY
     fi
+    if [ -n "${LVLIST:-}" ]; then
+        run "lvfile-$PASS" python3 - "$ROM" "$LVLIST" "$ISO_DIR/LEVEL.BIN" <<'PY'
+import struct, sys
+rom = open(sys.argv[1], 'rb').read()
+pages = []
+for line in open(sys.argv[2]):
+    for t in line.split('#')[0].split():
+        if int(t, 16) not in pages:
+            pages.append(int(t, 16))
+if not 0 < len(pages) <= 1000 or max(pages) * 4096 >= len(rom):
+    raise SystemExit('level page list: 1..1000 page numbers inside the ROM expected, got %d' % len(pages))
+head = struct.pack('<4sI%dH' % len(pages), b'LVP1', len(pages), *pages)
+open(sys.argv[3], 'wb').write(head.ljust(2048, b'\0') + b''.join(rom[p * 4096:(p + 1) * 4096] for p in pages))
+print('level block: %d pages' % len(pages))
+PY
+    fi
     printf 'BOOT = cdrom:\\PSX.EXE;1\r\nTCB = 4\r\nEVENT = 10\r\nSTACK = 801FFF00\r\n' > "$ISO_DIR/SYSTEM.CNF"
     run "iso-$PASS" "$PS1_GENISOIMAGE" -quiet -V "${VOL:-PAYBACKSF3}" -sysid PLAYSTATION -o "$WORK/$NAME.iso" "$ISO_DIR"
 }
 
 lbas() {
     run "isoinfo-$PASS" "$PS1_ISOINFO" -l -i "$WORK/$NAME.iso" || return $?
-    python3 - "$WORK/logs/isoinfo-$PASS.log" "../out/$PRD/cold_P.bin" "$SNAP" "$SNAPFILE" "$PZ" <<'PY'
+    python3 - "$WORK/logs/isoinfo-$PASS.log" "../out/$PRD/cold_P.bin" "$SNAP" "$SNAPFILE" "$PZ" "${LVLIST:-}" <<'PY'
 import re, sys
 from pathlib import Path
 entries = {}
@@ -302,6 +327,7 @@ if cold.exists(): required.append('COLD.BIN')
 if sys.argv[3] == '1': required.append('SNAP.BIN')
 if sys.argv[4]: required.append('SNAPST.BIN')
 if sys.argv[5] == '1': required.append('PAUSE.BIN')
+if sys.argv[6]: required.append('LEVEL.BIN')
 for name in required:
     if name not in entries:
         raise SystemExit('missing ISO directory entry: ' + name)
@@ -309,7 +335,8 @@ pages = (cold.stat().st_size + 4095) // 4096 if cold.exists() else 0
 print(','.join(map(str, (entries['ROM.BIN'], entries.get('COLD.BIN', 0), pages,
                        entries['SF3M.BIN'], entries['SF3M.BIN'],
                        entries.get('SNAP.BIN', 0), entries.get('SNAPST.BIN', 0))
-               + ((entries['PAUSE.BIN'],) if sys.argv[5] == '1' else ()))))
+               + ((entries['PAUSE.BIN'],) if sys.argv[5] == '1' else ())
+               + ((entries['LEVEL.BIN'],) if sys.argv[6] else ()))))
 PY
 }
 
