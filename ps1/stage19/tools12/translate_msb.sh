@@ -41,9 +41,12 @@ cp "$SEED/rank_S0.pkl" "$SEED/rank_B.pkl" "$SEED/rank_S.pkl" out/
 # the two tiers above.  The level tier pr_l below stays as it was: on this disc it only names the end of the old renderer window.
 # COLD_PIN: Payback's CUBE_BeginModify (rt.c b2_coldfix patches its translation) must be loadable whatever the profile saw; so must the
 # word search in RAM at 0x03000d84 (a plain loop, no self-modification) that the level loader calls for every cell: left to the interpreter
-# with the other RAM code it was a quarter of the wait before a level.
+# with the other RAM code it was a quarter of the wait before a level.  So must the plain copy loops in RAM that draw the score digits and
+# icons every picture (0x03005eb8 with 0x03005f68: no literals, no stores into code), and three cases of a jump table in RAM that the
+# translated function around them reaches (0x03006210, 0x03006230, 0x03006238: a few instructions on stack values): in a level they
+# were two thirds of everything the interpreter ran while standing, and every taken branch in them cost a full target lookup.
 PW=""; PIN=""
-if [ -n "${PLAY_WEIGHTS:-}" ]; then cp "$PLAY_WEIGHTS" out/play_weights.pkl; PW=out/play_weights.pkl; PIN=0803c3bc,03000d84; echo "    play profile: $(stat -c %s out/play_weights.pkl) bytes"; fi
+if [ -n "${PLAY_WEIGHTS:-}" ]; then cp "$PLAY_WEIGHTS" out/play_weights.pkl; PW=out/play_weights.pkl; PIN=0803c3bc,03000d84,03005f68,03006210,03006230,03006238; echo "    play profile: $(stat -c %s out/play_weights.pkl) bytes"; fi
 step "b10 title-boot translation pr_lb"
 COLD_WEIGHTS=$PW COLD_PIN=$PIN COLD_RANK=out/rank_S0.pkl COLD_RANK2=out/rank_B.pkl COLD_GAP=$GAP python3 t2m.py "$ROM" out/iw.bin out/pr_f2b $T2M --cold out/cold_all.pkl > out/pr_f2b.log 2>&1
 COLD_WEIGHTS=$PW COLD_PIN=$PIN COLD_RANK=out/rank_S0.pkl COLD_RANK2=out/rank_B.pkl COLD_MAXRANK=1 COLD_ONLY=1 COLD_FULLTAB=out/pr_f2b/coldtab_P.bin python3 t2m.py "$ROM" out/iw.bin out/pr_lb $T2M --cold out/cold_all.pkl > out/pr_lb.log 2>&1

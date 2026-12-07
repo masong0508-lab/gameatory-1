@@ -284,9 +284,17 @@ u32 interp_top(IS*g){
 #ifdef MERGED
   if(*IP_CANARY_AT!=IP_CANARY) gpu_panic("INTERP stack reached the ROM page table: ",ip_depth);
 #endif
-  u32 t=g->pc&~1u; g->pc=t|(ip_arm_code(t)?0:1); ip_enters++; ip_hle(g,g->pc); if(ip_depth>ip_depth_max) ip_depth_max=ip_depth;
-  { u32 k; for(k=0;k<ip_nseen;k++) if(ip_seen[k]==t) break; if(k==ip_nseen&&ip_nseen<64){ ip_seen[ip_nseen++]=t; dbg("INTERP guest "); hex(t); dbg("depth "); dec(ip_depth); dbg("\n"); } }
+  u32 t=g->pc&~1u; g->pc=t|(ip_arm_code(t)?0:1); ip_enters++;
+#ifdef IPTRACE
+  u32 ipt_s0=ip_stat_steps, ipt_lr=g->r[14];
+#endif
+  ip_hle(g,g->pc); if(ip_depth>ip_depth_max) ip_depth_max=ip_depth;
+  /* the first 64 entry points on the TTY (stock speed: no search once the list is full; it was 64 loads on every entry in a level) */
+  if(ip_nseen<64){ u32 k; for(k=0;k<ip_nseen;k++) if(ip_seen[k]==t) break; if(k==ip_nseen){ ip_seen[ip_nseen++]=t; dbg("INTERP guest "); hex(t); dbg("depth "); dec(ip_depth); dbg("\n"); } }
   u32 h=interp_run(g);
+#ifdef IPTRACE
+  IPT_NOTE(IPT_A,t,ip_stat_steps-ipt_s0,ipt_lr);
+#endif
 #ifdef MERGED
   if(*IP_CANARY_AT!=IP_CANARY) gpu_panic("INTERP stack reached the ROM page table: ",ip_depth);
 #endif

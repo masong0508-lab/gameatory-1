@@ -192,7 +192,7 @@
     {
       "source": "stage19/ps1rt/interp_glue.h",
       "target": "ps1rt/interp_glue.h",
-      "sha256": "3e03ca81398cdd70f4d8643730576f97f082e5f071fe668f56b92f7880337076"
+      "sha256": "9e735d1b2656708d4e6404502db7b968fe8571b28dc5afb4d5976685d3d8ed88"
     },
     {
       "source": "stage7/integration/ps1rt/mkfont.py",
@@ -222,7 +222,7 @@
     {
       "source": "stage19/ps1rt/rt.c",
       "target": "ps1rt/rt.c",
-      "sha256": "7ccfc7bf91ea3d529050b88b5e7b9160a88929198b6db7cf9b8c9a50b41d7355"
+      "sha256": "e73a8795cdc189b823cba08aa55d9fdab4284b378ad50ffdd42bd8643fbcdf49"
     },
     {
       "source": "stage19/rd/doll.c",
@@ -797,12 +797,12 @@
     {
       "source": "stage19/tools12/build_msb.sh",
       "target": "tools12/build_msb.sh",
-      "sha256": "5b31887a79391783e332b3b8f66a026f7fa3d0ae1265c4756d99ff5fba51ac56"
+      "sha256": "e7e62036c0d326fac85fe1402587be98328e45a18bd16dcbbc42298581d3b1be"
     },
     {
       "source": "stage19/tools12/translate_msb.sh",
       "target": "tools12/translate_msb.sh",
-      "sha256": "88dddb40462924cd32551d112752a3d8d9741bd4dc9a9be0360e43bcbe5330bf"
+      "sha256": "edf8b57acd83c441bb8b6b21c1ac6cad4799985e41a52a8c6a0066cc1630ee94"
     },
     {
       "source": "stage19/t/resident_msb.txt",
@@ -952,7 +952,7 @@
     {
       "source": "stage19/ps1rt/b3_spu_cache.h",
       "target": "ps1rt/b3_spu_cache.h",
-      "sha256": "57ea732e08254c0bbad7bb7e77f2a5306fcabbd3920ac425f0aa356e9a30d2d8"
+      "sha256": "cdbb480575ce1843f52698b4e9ad1c66da58ef91013a547bbdbad0ce306e6224"
     },
     {
       "source": "stage19/ps1rt/b3_key_edges.h",

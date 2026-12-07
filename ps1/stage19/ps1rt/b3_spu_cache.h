@@ -4,8 +4,13 @@
  * game does not use:
  *   fast tier  112 strips of 128x16 pixels in the seven world texture pages
  *              that sf3stub leaves unused (B3_VRAM_CACHE)
- *   slow tier  SPU RAM [0x10000,0x70000) through DMA4: 96 pages, about
- *              1.6 ms a transfer on SwanStation at stock
+ *   slow tier  SPU RAM [0x1000,0x80000) through DMA4: 127 pages, about
+ *              1.6 ms a transfer on SwanStation at stock.  The SPU plays no
+ *              samples and has reverb off (hw_cdda.h: SPUCNT 0xC001), so only
+ *              its capture buffers [0,0x1000) are written behind our back;
+ *              stock speed: the 31 pages above and below the old window
+ *              [0x10000,0x70000) were idle while busy streets read pages
+ *              from the disc again
  * ROM pages never change, so a copy stays good for as long as its slot is
  * not reused: a page that comes back into RAM keeps its copy and leaves
  * again without a write.  A new copy takes an empty slot, else the slot of
@@ -24,7 +29,7 @@
  */
 #ifndef B3_SPU_CACHE_H
 #define B3_SPU_CACHE_H
-#define B3_SPU_N 96u
+#define B3_SPU_N 127u
 #ifdef B3_VRAM_CACHE
 #define B3_VRAM_N 112u
 #define B3_BACK_N (B3_SPU_N + B3_VRAM_N)
@@ -131,7 +136,7 @@ static B3_L2_CODE int b3_spu_copy(u32 slot,u8 *p,int write){
   B3_SPU_DEV4=0x220931e1u; B3_SPU_DPCR=dp|0x00080000u;
   B3_SPU_CTRL=orig&~0x30u;
   if(!b3_spu_wait(0x30u,0)) goto done;
-  B3_SPU_ADDR=(0x10000u+slot*4096u)>>3;
+  B3_SPU_ADDR=(0x1000u+slot*4096u)>>3;
   B3_SPU_CTRL=(orig&~0x30u)|mode;
   if(!b3_spu_wait(0x30u,mode)) goto done;
   B3_SPU_D4_MA=(u32)p&0x1fffffu; B3_SPU_D4_BC=0x00400010u;

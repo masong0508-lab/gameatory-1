@@ -234,7 +234,7 @@ u32 fl_irq_on, fl_nirq;        /* (rig) the handler is in; flips it did */
 #define PCSAMP_TGT 16927
 #endif
 #define PCS_N 64u
-#define PCS_RING 0x801afc00u       /* 1 KiB between the renderer's BSS and the guest's EWRAM that nothing else uses: the runtime's own BSS has no room */
+#define PCS_RING 0x80179c00u       /* the last 1 KiB below the PPU scratch (0x8017a000), free behind native Stunt Fox's R2 part (checked at boot): the runtime's own BSS has no room */
 u32 pcs_n, pcs_tag, pcs_save[2], pcs_other_n, pcs_gte_n, pcs_orig[6];
 #define PCS_TAG(v,x) u32 v=pcs_tag; pcs_tag=(x)
 #define PCS_UNTAG(v) (pcs_tag=(v))
@@ -268,8 +268,8 @@ FL_IRQ_ASM
 "  sw    $1,0($27)\n"
 "  andi  $2,$2,63\n"
 "  sll   $2,$2,4\n"
-"  lui   $27,0x801a\n"
-"  ori   $27,$27,0xfc00\n"
+"  lui   $27,0x8017\n"
+"  ori   $27,$27,0x9c00\n"
 "  addu  $27,$27,$2\n"
 "  mfc0  $1,$14\n"
 "  nop\n"
@@ -369,6 +369,22 @@ FL_IRQ_ASM
 ".size pcs_handler,.-pcs_handler\n.set pop\n");
 #endif
 #endif
+#ifdef IPTRACE
+/* TEST-ONLY (-DIPTRACE): who enters the interpreter and which cold calls keep reaching cold_find.  Two tables of 96 x {key, count, sum, last}
+   in the free end of R2 (below the PC sampler's ring), cleared and read by the test rig: IPT_A by interpreter entry (sum = instructions
+   interpreted, last = the guest lr), IPT_B by h_miss target that cold_find knew (sum = times the call site was linked or queued,
+   last = the host return address). */
+#define IPT_A 0x80179000u
+#define IPT_B 0x80179600u
+u32 ipt_over;
+static __attribute__((noinline)) void ipt_note(u32 tab,u32 key,u32 add,u32 last){
+  volatile u32*t=(volatile u32*)tab; u32 k=((key>>1)^(key>>9))%96u;
+  for(u32 q=0;q<96;q++){ volatile u32*e=t+4*((k+q)%96u); if(e[0]==key||!e[0]){ e[0]=key; e[1]++; e[2]+=add; e[3]=last; return; } }
+  ipt_over++; }
+#define IPT_NOTE(tab,key,add,last) ipt_note((tab),(key),(add),(last))
+#else
+#define IPT_NOTE(tab,key,add,last) ((void)0)
+#endif
 #ifdef PCSAMP
 #define PCS_IMASK (0x10u|FL_IMASK)
 #else
@@ -408,6 +424,19 @@ u32 cd_retries, cd_timeouts, cd_int5, cd_badsec, cd_reinits, cd_drained, cd_fail
 u32 cdda_ended;          /* INT4 (end of a CD-DA track) seen by the data driver; hw_cdda.h acts on it */
 static u32 cd_mode=0xffu, cd_reading;   /* the drive's mode as last set (Setmode), and "ReadN still running" (the Pause is sent lazily) */
 static u8 cd_stat;
+#ifdef CDT_PROF
+/* TEST-ONLY: hblank lines spent in each step of the data reads (rig): 0 music hold, 1 Setmode, 2 Setloc, 3 ReadN answer, 4 first
+   sector (the seek), 5 the other sectors, 6 reads, 7 Pause at a picture, 8 those pauses, 9 music resume, 10 resumes, 11 sectors */
+u32 cdt[12]; static u32 cdt_t;
+static u32 cdt_lap(void){ u32 t=RC1_VAL&0xffff, d=(t-cdt_t)&0xffff; cdt_t=t; return d; }
+#define CDT(i) (cdt[i]+=cdt_lap())
+#define CDT0() ((void)cdt_lap())
+#define CDTN(i) (cdt[i]++)
+#else
+#define CDT(i) ((void)0)
+#define CDT0() ((void)0)
+#define CDTN(i) ((void)0)
+#endif
 #ifndef CDSIM
 /* psx-spx "CDROM Controller I/O Ports": 1F801800h = index/status (bit 5 response FIFO not empty, bit 6 DRQSTS data request, bit 7 BUSYSTS);
    index 1: 1F801803h read = interrupt flags (bits 0-2 = INT1..INT5), write = acknowledge (bits 0-4) / bit 6 reset the parameter FIFO;
@@ -532,11 +561,18 @@ static int cd_pass(u32 lba,u32 n,u8*dst,u32*left){
   CDSTAT_INC(cd_npass);
   u32 first=0; while(first<n&&((cd_map[first>>5]>>(first&31))&1)) first++;
   u32 a=lba+first+150; u8 p[3]={bcd(a/4500),bcd((a/75)%60),bcd(a%75)}, r[8];
+  CDT0();
   if(cd_cmd(0x02,p,3,r)!=3) return -1;                            /* Setloc */
+  CDT(2);
   if(cd_cmd(0x06,0,0,r)!=3) return -1;                            /* ReadN: INT3 now, then INT1 for every sector */
+  CDT(3);
   cd_reading=1; u32 lim=HL_LONG, got=0, junk=0;
   while(*left){
     u32 f=cd_waitint(lim); cd_result(r);
+#ifdef CDT_PROF
+    if(lim==HL_LONG) CDT(4); else CDT(5);
+    CDTN(11);
+#endif
     if(f!=1){ cd_ack(); if(f==4){ cdda_ended=1; continue; } if(f==5) cd_int5++; return -1; }
     CD0=0; CD3=0x00; CD3=0x80;                                    /* BFRD: reset the data FIFO, then load this sector into it */
     hl_start(); while(!(CD0&0x40)&&hl_past()<200){}               /* DRQSTS: the data is there */
@@ -576,7 +612,9 @@ static void cd_read(u32 lba,u32 nsec,u8*dst){ PCS_TAG(t,2); cd_read0(lba,nsec,ds
    pauses it, so a read that follows at once costs no Pause and no seek back.  CD audio stays held until cd_resume() finds the disc quiet. */
 static void cd_read(u32 lba,u32 nsec,u8*dst){
   while(nsec>CD_RUN){ cd_read(lba,CD_RUN,dst); lba+=CD_RUN; nsec-=CD_RUN; dst+=CD_RUN*2048; }
+  CDT0();
   cdda_hold();                                                    /* a data seek ends CD-DA playback: remember the position, pause */
+  CDT(0); CDTN(6);
   CDSTAT_INC(cd_nreq);
   if(!cd_ready) cd_init();
   for(u32 i=0;i<CD_RUN/32;i++) cd_map[i]=0;
@@ -592,7 +630,10 @@ static void cd_read(u32 lba,u32 nsec,u8*dst){
 #ifdef CD_FAILTEST
     if(ft_left){ ft_left--; hl_start(); while(hl_past()<1600u){} } else
 #endif
-    if(cd_setmode(cdda_dmode())==3) e=cd_pass(lba,nsec,dst,&left);
+    CDT0();
+    u32 sm=cd_setmode(cdda_dmode());
+    CDT(1);
+    if(sm==3) e=cd_pass(lba,nsec,dst,&left);
     if(!e) break;
     if(left<l0) fails=0;
     fails++; cd_retries++;
@@ -611,9 +652,16 @@ static void cd_read(u32 lba,u32 nsec,u8*dst){
 #undef cd_read
 #endif
 /* at the start of present(): pause a data read left running since the last picture */
-static void cd_idle(void){ if(cd_reading) cd_pause(); }
+static void cd_idle(void){ if(cd_reading){ CDT0(); cd_pause(); CDT(7); CDTN(8); } }
 /* at the end of present(): CD audio held for data reads comes back once the disc has been quiet for a while (hw_cdda.h) */
-static void cd_resume(void){ cdda_idle(); }
+static void cd_resume(void){
+#ifdef CDT_PROF
+  extern u32 cdda_resumes;
+  u32 r0=cdda_resumes; CDT0(); cdda_idle(); if(cdda_resumes!=r0){ CDT(9); CDTN(10); }
+#else
+  cdda_idle();
+#endif
+}
 #endif
 #ifdef DISP_PROF
 /* TEST-ONLY (stage 20 dispatch measurements): where the time of a level-loop iteration goes, in hblank lines (RC1, 15734 per second).  RC1 is
@@ -697,8 +745,20 @@ static u32 cold_m5; static void cold_all(void); static int pal_bg_zero(void);
 #ifdef PCPAIR
 static u32 rom_pairs;   /* speed item M3: fetches that read the aligned page pair */
 #endif
+#ifdef B3_MISS_RUN
+/* frames that hold a page read ahead (mr_read) that nothing has read yet: when such a page leaves RAM, its copy in the store is made the
+   oldest, so a read-ahead page that was not wanted never pushes out a page that was */
+static u32 mr_pf[(RP_MAX+NSLOT+SF_NAT_EXT_N+31)/32];
+u32 mr_unused;          /* read-ahead pages that left RAM unread (rig) */
+#define MR_SET(f) (mr_pf[(f)>>5]|=1u<<((f)&31))
+#define MR_CLR(f) (mr_pf[(f)>>5]&=~(1u<<((f)&31)))
+#define MR_TEST(f) ((mr_pf[(f)>>5]>>((f)&31))&1u)
+#else
+#define MR_CLR(f) ((void)0)
+#endif
 /* frame f gets page pg (data already in it): the maps both ways */
 static void pool_set(u32 f,u32 pg){
+  MR_CLR(f);
   fr_pg[f]=pg+1; pg_fr[pg]=f+1; rom_pg[pg]=pool_frame(f); if(POOL_SLOT(f)) slot_owner[f-pool_rp]=pg+1;
 }
 /* frame f is reused: its page (if any) leaves RAM */
@@ -868,6 +928,10 @@ static RTSPILL u8 *pool_take(u32 f,u32 pg,int b3_active){
   u8 *d=pool_frame(f);
 #ifdef B3_SPU_CACHE
   if(b3_active && fr_pg[f]) b3_spu_store(fr_pg[f]-1,d,pg);
+#ifdef B3_MISS_RUN
+  if(MR_TEST(f)){ MR_CLR(f);
+    if(b3_active && fr_pg[f]){ u32 s=b3_pg_slot[fr_pg[f]-1]; if(s) b3_l2_used[s-1]=b3_l2_now-0x40000000u; mr_unused++; } }
+#endif
 #else
   (void)pg; (void)b3_active;
 #endif
@@ -923,11 +987,46 @@ static RTSPILL void ld_start(void){ ld_state=2; ld_quiet=0; rom_pool=1; lv_block
 #else
 #define LV_PRELOAD() ((void)0)
 #endif
+#ifdef B3_MISS_RUN
+#if !defined(B3_SPU_CACHE) || !defined(PZBLOCK) || !defined(RTC_GFRAMES)
+#error "B3_MISS_RUN needs the level block's machinery (B3_SPU_CACHE, PZBLOCK, RTC_GFRAMES)"
+#endif
+/* Stock speed: a page that is in neither RAM nor the second-level store is read with the pages around it that are missing too, in one
+   request, from the aligned block of mr_n pages it lies in.  A walk onto a bridge read 35 pages from the disc in 30 seconds, each a seek
+   of 126 to 255 ms with the music held (30 % of the time), and most of them came in runs from the same few blocks (0xdf-0xe8, 0xd3-0xdb):
+   the extra sectors cost about 7 ms a page, the seek is paid once.  Each extra page goes through a RAM frame like a missed one and is left
+   unmapped, as the level block does: the hand takes it first if it is not read soon, and it leaves a copy in the store when it goes,
+   the oldest one there while nothing has read it (mr_pf): standing still, where the misses are a slow churn of the store and not new
+   ground, the first try without that lost 11 % (the unwanted neighbours pushed wanted copies out).
+   mr_n = 1 turns it off (the rig's A/B runs from one state). */
+#ifndef MR_N
+#define MR_N 8u
+#endif
+_Static_assert(MR_N>=2u && MR_N<=16u && !(MR_N&(MR_N-1u)), "read-ahead block: a power of two, 16 at most");
+u32 mr_n=MR_N, mr_runs, mr_pages;
+static RTSPILL void mr_read(u32 f,u32 pg,u8 *d){
+  u32 n=mr_n-1u<MR_N?mr_n:1u, lo=pg&~(n-1u), hi=lo+n, a=pg, b=pg+1u;
+  if(hi>ROM_NPG) hi=ROM_NPG;
+  while(a>lo && !pg_fr[a-1u] && !b3_pg_slot[a-1u]) a--;
+  while(b<hi && !pg_fr[b] && !b3_pg_slot[b]) b++;
+  if(b-a<2u){ cd_read(CD_ROM_LBA+pg*2u,2,d); return; }
+  u8 *dst[MR_N];
+  pool_set(f,pg); dst[pg-a]=d;
+  for(u32 q=a;q<b;q++){
+    if(q==pg) continue;
+    for(u32 r=a;r<b;r++) if(r==pg||(r<q)) rom_pg[r]=dst[r-a];    /* the hand passes the run's frames and never takes one */
+    u32 f2=pool_victim(1); dst[q-a]=pool_take(f2,q,1); pool_set(f2,q);
+  }
+  cd_scat=(u8*const*)dst; cd_read(CD_ROM_LBA+a*2u,2u*(b-a),0); cd_scat=0;
+  for(u32 q=a;q<b;q++) if(q!=pg){ rom_pg[q]=0; MR_SET(pg_fr[q]-1u); }
+  mr_runs++; mr_pages+=b-a-1u;
+}
+#endif
 #ifdef PCSAMP
 #define cd_fetch cd_fetch_
 #endif
 static __attribute__((noinline)) const u8 *cd_fetch(u32 pg){
-  { u32 f1=pg_fr[pg]; if(f1){ rom_pg[pg]=pool_frame(f1-1); rom_soft++; return rom_pg[pg]; } }   /* read again after the hand unmapped it: no disc read */
+  { u32 f1=pg_fr[pg]; if(f1){ MR_CLR(f1-1); rom_pg[pg]=pool_frame(f1-1); rom_soft++; return rom_pg[pg]; } }   /* read again after the hand unmapped it: no disc read */
 #if defined(POOL_THRASH) && !defined(B3_BOOT_CACHE)
   if(!rom_pool || pool_menu){ u32 k=0; while(k<16 && ev_ring[k]!=pg+1) k++;
     if(k<16){ if(pool_refetch<POOL_THRASH) pool_refetch++; } else { u32 d=rom_pool?4u:1u; pool_refetch=pool_refetch>d?pool_refetch-d:0; }
@@ -1007,6 +1106,8 @@ rd:
 #endif
 #ifdef DISP_PROF
   { u32 t0=dsp_rc(); cd_read(CD_ROM_LBA+pg*2,2,d); dsp_cdl+=dsp_rc()-t0; }
+#elif defined(B3_MISS_RUN)
+  if(b3_active && rom_pool) mr_read(f,pg,d); else cd_read(CD_ROM_LBA+pg*2,2,d);
 #else
   cd_read(CD_ROM_LBA+pg*2,2,d);
 #endif
@@ -1804,6 +1905,97 @@ static const u32 ip_enters = 0;  /* diagnostic value for the full-cold simulator
 u32 h_miss(u32 addr,u32 ra){ (void)ra; SP_INC(SP_MISS); DSP_PROF(dsp_nmiss++); u32 h=cold_find(addr); if(h){ if(!D2_LINK(addr,ra,h)) MC_FILL(addr,h); return h; } gpu_panic("RT_MISS guest code not in cold set: ",addr); return 0; }
 #else
 #include "interp_glue.h"
+#if defined(B3_HOOK_FAST) && (!defined(MERGED_NATIVE) || !defined(DISP_D1) || defined(DISP_D1CHK) || defined(IP_EXT))
+#error "B3_HOOK_FAST needs the merged native build with the D1 cache (and no D1 check)"
+#endif
+#ifdef B3_HOOK_FAST
+/* Stock speed: translated Payback reaches a Stunt Fox function that runs natively (sfglue.h sf_native_of) through RT_MISS.  That was
+   h_miss -> cold_find (a binary search, not found) -> interp_enter -> interp_top -> ip_hle -> sf_hle on every call, 160 to 300 calls a
+   second in a level.  h_miss now hands such a target a thunk of its own (hk_thunks: k = its slot) and lets D2 link the call site or D1
+   keep it, so the next calls go straight to hk_common, which does what sf_hle does with the live guest registers: r0-r3 and the first
+   twelve guest stack words are the arguments, the result goes to r0/r1, r2, r3 and r12 become 0, and it returns to the caller's $31
+   (a host address: translated callers keep one in lr).  r4-r11 and sp come back as they were, as from the interpreter.  The
+   interpreter's depth moves as interp_enter moves it, so a guest call made by the native function takes the next interpreter frame and
+   stack; too deep, the thunk takes the old path, which stops with interp_top's message. */
+#define HK_N 32u
+u32 hk_fn[HK_N], hk_tg[HK_N], hk_n, hk_calls, hk_full;
+extern void hk_thunks(void);
+static u32 hk_host(u32 addr){
+  u32 g=addr&~1u;
+  for(u32 k=0;k<hk_n;k++) if(hk_tg[k]==g) return (u32)hk_thunks+8u*k;
+  void*f=sf_native_of(g); if(!f) return 0;
+  if(hk_n>=HK_N){ hk_full++; return 0; }
+  hk_fn[hk_n]=(u32)f; hk_tg[hk_n]=g; hk_n++;
+  return (u32)hk_thunks+8u*(hk_n-1u);
+}
+u64 hk_call(u32 k,u32 r0,u32 r1,u32 r2,u32 r3,u32 gsp,u32 lr){
+  u32 a[SF_NARG]; a[0]=r0; a[1]=r1; a[2]=r2; a[3]=r3;
+  sf_last_t=hk_tg[k]; sf_last_lr=lr; sf_last_r0=r0; hk_calls++;
+  if(!(gsp&3u)&&gsp-0x03000000u<0x8000u-4u*(SF_NARG-4)){ const u32*p=(const u32*)(IW+(gsp&0x7fffu)); for(int i=0;i<SF_NARG-4;i++) a[4+i]=p[i]; }
+  else for(int i=0;i<SF_NARG-4;i++) a[4+i]=ip_rd(gsp+4u*(u32)i,4);
+  return sf_native_call(hk_fn[k],a,gsp);
+}
+#define HK_S(x) #x
+#define HK_X(x) HK_S(x)
+__asm__(
+  ".pushsection .text,\"ax\",@progbits\n.set push\n.set noreorder\n.set noat\n.align 2\n"
+  ".globl hk_thunks\nhk_thunks:\n"
+  ".set hk_k,0\n.rept " HK_X(HK_N) "\n  j hk_common\n  ori $24,$0,hk_k\n.set hk_k,hk_k+1\n.endr\n"
+  "hk_common:\n"                         /* $24 = k; guest registers live; $31 = the caller's return address */
+  "  lui $1,%hi(ip_depth)\n"
+  "  lw $2,%lo(ip_depth)($1)\n"
+  "  nop\n"
+  "  sltiu $3,$2," HK_X(IP_MAXD) "\n"
+  "  beqz $3,hk_slow\n"
+  "  addiu $3,$2,1\n"
+  "  sw $3,%lo(ip_depth)($1)\n"         /* ip_depth++ (as interp_enter) */
+  "  lui $1,%hi(ip_stacks+0x4400)\n"
+  "  addiu $1,$1,%lo(ip_stacks+0x4400)\n"
+  "  sll $3,$3,10\n"
+  "  subu $1,$1,$3\n"                    /* the C stack interp_enter would take at this depth */
+  "  addiu $1,$1,-64\n"
+  "  sw $29,60($1)\n"
+  "  addu $29,$1,$0\n"
+  "  sw $31,56($29)\n"
+  "  sw $11,52($29)\n"                   /* r8-r11: the C code may use them */
+  "  sw $12,48($29)\n"
+  "  sw $13,44($29)\n"
+  "  sw $14,40($29)\n"
+  "  sw $19,16($29)\n"                   /* hk_call(k, r0, r1, r2, r3, sp, lr) */
+  "  sw $30,20($29)\n"
+  "  sw $31,24($29)\n"
+  "  addu $4,$24,$0\n"
+  "  addu $5,$16,$0\n"
+  "  addu $6,$17,$0\n"
+  "  jal hk_call\n"
+  "  addu $7,$18,$0\n"
+  "  addu $16,$2,$0\n"                   /* r0, r1 = the result; r2, r3, r12 = 0 (sf_hle) */
+  "  addu $17,$3,$0\n"
+  "  addu $18,$0,$0\n"
+  "  addu $19,$0,$0\n"
+  "  addu $15,$0,$0\n"
+  "  lw $31,56($29)\n"
+  "  lw $11,52($29)\n"
+  "  lw $12,48($29)\n"
+  "  lw $13,44($29)\n"
+  "  lw $14,40($29)\n"
+  "  lw $29,60($29)\n"
+  "  lui $1,%hi(ip_depth)\n"
+  "  lw $2,%lo(ip_depth)($1)\n"
+  "  nop\n"
+  "  addiu $2,$2,-1\n"
+  "  jr $31\n"
+  "  sw $2,%lo(ip_depth)($1)\n"
+  "hk_slow:\n"                           /* too deep: the old path */
+  "  sll $2,$24,2\n"
+  "  lui $1,%hi(hk_tg)\n"
+  "  addu $1,$1,$2\n"
+  "  lw $2,%lo(hk_tg)($1)\n"
+  "  lui $1,%hi(interp_target)\n"
+  "  j interp_enter\n"
+  "  sw $2,%lo(interp_target)($1)\n"
+  ".set pop\n.popsection\n");
+#endif
 /* RT_MISS: overlay loader, else the interpreter (stage 8: nothing halts).  a1 = the caller's $31 when the stage 20 RT_MISS patch is in (rt_mcache).
    rc8: the overlay-area targets of the intro fix (rc7) are decided first.  rc8 review: an overlay-0 target with a cold-table entry
    (0x03000da8, OV1_INIT) fell through to the D2 link and the D1 fill, so a later call there while the film overlay is resident could have
@@ -1815,7 +2007,11 @@ u32 h_miss(u32 addr,u32 ra){
   ov_sync();
   if(((addr&~1u)-OV_BASE)<OV1_SIZE){ if(!ov_res()) return film_miss(addr); u32 h=hot_lookup(addr&~1u); if(h) return h;   /* intro fix: overlay area (interp_glue.h) */
     h=cold_find(addr); if(h){ MC_FILL(addr,h); return h; } interp_target=addr&~1u; return (u32)interp_enter; }
-  u32 h=cold_find(addr); if(h){ if(!D2_LINK(addr,ra,h)) MC_FILL(addr,h); return h; } interp_target=addr&~1u; return (u32)interp_enter; }
+  u32 h=cold_find(addr); if(h){ int l=D2_LINK(addr,ra,h); if(!l) MC_FILL(addr,h); IPT_NOTE(IPT_B,addr&~1u,(u32)l,ra); (void)l; return h; }
+#ifdef B3_HOOK_FAST
+  if(dsp_ok&&(h=hk_host(addr))!=0){ CF_PERM(1); if(!D2_LINK(addr,ra,h)) MC_FILL(addr,h); return h; }     /* the thunk never goes away */
+#endif
+  interp_target=addr&~1u; return (u32)interp_enter; }
 #endif
 #ifdef DISP_D1CHK
 static u32 h_miss2(u32 addr,u32 ra){ return h_miss(addr,ra); }
@@ -2766,8 +2962,8 @@ static RTSPILL void pcs_keep(void){
   __asm__ volatile("mfc0 $8,$12\n nop\n ori $8,$8,0x401\n mtc0 $8,$12\n nop":::"$8"); }
 static RTSPILL void pcs_start(void){
 #ifdef PCSAMP
-  _Static_assert(PCS_RING==0x801afc00u && PCS_N==64u, "pcs_handler has the ring's address and size");
-  { extern u8 __sfbss_end[]; if((u32)__sfbss_end>PCS_RING) fatal_screen("PC SAMPLER RING",(u32)__sfbss_end); }
+  _Static_assert(PCS_RING==0x80179c00u && PCS_N==64u, "pcs_handler has the ring's address and size");
+  { extern u8 __native_got_end[]; if((u32)__native_got_end>PCS_RING) fatal_screen("PC SAMPLER RING",(u32)__native_got_end); }
 #endif
   volatile u32*v=(volatile u32*)0x80000080u; u32 a=(u32)pcs_handler;
   for(int k=0;k<4;k++) pcs_orig[k]=v[k];
