@@ -676,7 +676,7 @@ HOT static void raster(const Poly *p)
 #endif
 #endif
 #if defined(RASTER_ASM) && defined(SPD_AB)
-u32 spd_off;                       /* A/B: bits turn this pass's speedups off (1: raster.s, 2: glyph.s) */
+u32 spd_off;                       /* A/B: bits turn speedups off (1 raster.s, 2 glyph.s, 4 planet clip, 8 tile cull, 16 star skip, 32 table roots, 64 sky cut, 128 rock list, 256 rocks out of sight spin) */
 static void raster_ab(const Poly *p)
 {
     if (spd_off & 1)
@@ -724,6 +724,90 @@ void r_flush_bg(void)
     tex_bg = 0;
 #endif
 }
+
+int r_bg_count(void) { return nbg; }
+
+#ifndef PS1
+/* The background list's latest polygon, drawn flat: from which row down does raster() fill every row from side to
+   side? Where its lower part is the screen's sides and bottom ((0, ya) (0, 2560) (3840, 2560) (3840, yb) in turn) and
+   its corners run down to them on both sides, each row whose middle is below ya and yb has those sides for its ends:
+   pixels 0 to 239. 160: none. */
+static int full_from(const Poly *o)
+{
+    int n = o->n & 0x3f, i0 = -1, i1 = -1, top = 0;
+    const s16 *xy = o->xy;
+    if (o->n >> 6 || n < 3)
+        return 160;
+    for (int i = 0; i < n; i++) {
+        if (xy[2 * i + 1] == 2560 && xy[2 * i] == 0) i0 = i;
+        if (xy[2 * i + 1] == 2560 && xy[2 * i] == 3840) i1 = i;
+        if (xy[2 * i + 1] < xy[2 * top + 1]) top = i;
+    }
+    if (i0 < 0 || i1 < 0)
+        return 160;
+    /* i0 and i1 next to each other (the bottom edge), and from the top down to them y never goes back up */
+    int f = i0 + 1 == n ? 0 : i0 + 1, b = i0 ? i0 - 1 : n - 1, dir = f == i1 ? -1 : b == i1 ? 1 : 0;
+    if (!dir)
+        return 160;
+    int u0 = dir > 0 ? f : b, u1 = dir > 0 ? (i1 ? i1 - 1 : n - 1) : (i1 + 1 == n ? 0 : i1 + 1);
+    if (xy[2 * u0] != 0 || xy[2 * u1] != 3840)
+        return 160;
+    /* (top to i0 the way that misses i1, then top to i1 the other way: a step of n - 1 is one back, wrapped by a
+       subtraction, not %, which calls the BIOS's slow divide) */
+    int back = dir > 0 ? n - 1 : 1, on = dir > 0 ? 1 : n - 1;
+    for (int i = top, k = 0; i != i0; k++) {
+        int j = i + back >= n ? i + back - n : i + back;
+        if (k > n || j == i1 || xy[2 * j + 1] < xy[2 * i + 1])
+            return 160;
+        i = j;
+    }
+    for (int i = top, k = 0; i != i1; k++) {
+        int j = i + on >= n ? i + on - n : i + on;
+        if (k > n || j == i0 || xy[2 * j + 1] < xy[2 * i + 1])
+            return 160;
+        i = j;
+    }
+    s32 ya = (xy[2 * u0 + 1] + 7) >> 4, yb = (xy[2 * u1 + 1] + 7) >> 4;
+    return ya > yb ? ya : yb;
+}
+
+/* The background polygons from first on, before the latest: the rows the latest fills from side to side
+   (full_from) would only be painted over, so each polygon drawn flat whose sides run straight down into those rows
+   stops at the first of them: its corners below that row move up to it, along those upright sides, which leaves
+   every row above it as it was (raster: the same sides, so the same ends). Others are left whole. The sky under the
+   planet's rim, the rim under the planet. */
+void r_bg_cut(int first)
+{
+#ifdef SPD_AB
+    if (spd_off & 64)
+        return;
+#endif
+    if (nbg - 1 <= first)
+        return;
+    int Y = full_from(PPTR(bglist[nbg - 1]));
+    if (Y >= 160)
+        return;
+    s32 cut = Y * 16;
+    for (int k = first; k < nbg - 1; k++) {
+        Poly *p = PPTR(bglist[k]);
+        int n = p->n & 0x3f, low = 0, ok = !(p->n >> 6) && n >= 3;
+        s16 *xy = p->xy;
+        for (int i = 0; i < n && ok; i++) {
+            if (xy[2 * i + 1] <= cut)
+                continue;
+            low++;
+            int a = i + 1 == n ? 0 : i + 1, b = i ? i - 1 : n - 1;      /* (a side up to a corner not below: upright) */
+            if ((xy[2 * a + 1] <= cut && xy[2 * a] != xy[2 * i]) || (xy[2 * b + 1] <= cut && xy[2 * b] != xy[2 * i]))
+                ok = 0;
+        }
+        if (!ok || !low || low == n)
+            continue;
+        for (int i = 0; i < n; i++)
+            if (xy[2 * i + 1] > cut)
+                xy[2 * i + 1] = cut;
+    }
+}
+#endif
 
 /* far to near: the buckets in use, the highest first, found a word of bits at a time */
 #ifdef SPD_AB

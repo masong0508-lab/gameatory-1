@@ -59,6 +59,8 @@ void r_poly2d(const s32 *xy, int n, int color, int key, int bg);
 void r_sky(const u16 *colors, const s32 *bounds, int nbands, int ndraw);
 void r_back(void);                /* (MERGE) the target page only, for a menu's 2D drawing */
 void r_flush_bg(void);            /* draw the background list into the back buffer */
+int r_bg_count(void);             /* how many background polygons so far */
+void r_bg_cut(int first);         /* leave out of those from first on what the latest fills side to side under them */
 void r_flush_fg(void);            /* then everything else, far to near */
 #ifdef MERGE
 void r_end(void);                 /* the frame's polygons are drawn: give the pool's RAM back */

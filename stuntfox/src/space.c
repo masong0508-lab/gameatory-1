@@ -295,8 +295,20 @@ void space_draw(void)
         V3 e = vsub(rocks[i].c, cam.pos);
         if (e.x > 30000 || e.x < -30000 || e.y > 30000 || e.y < -30000 || e.z > 30000 || e.z < -30000)
             continue;
+#ifdef SPD_AB
+        if (spd_off & 256) {                                /* (every rock in reach spins, seen or not, as before) */
+            mrotate(&rock_m[i], rock_w[i]);
+            if (model_place(&pl, rocks[i].c, &rock_m[i], rocks[i].r, 0, mdl_rock.radius))
+                model_draw(&mdl_rock, &pl);
+            continue;
+        }
+#endif
+        /* a rock out of sight keeps still till it is seen, as a far one does (whether it is in sight goes by where it is
+           and how big, not how it is turned): its spin, two square roots and two divides, is for the ones drawn */
+        if (!model_place(&pl, rocks[i].c, &rock_m[i], rocks[i].r, 0, mdl_rock.radius))
+            continue;
         mrotate(&rock_m[i], rock_w[i]);
-        if (model_place(&pl, rocks[i].c, &rock_m[i], rocks[i].r, 0, mdl_rock.radius))
-            model_draw(&mdl_rock, &pl);
+        model_place(&pl, rocks[i].c, &rock_m[i], rocks[i].r, 0, mdl_rock.radius);
+        model_draw(&mdl_rock, &pl);
     }
 }

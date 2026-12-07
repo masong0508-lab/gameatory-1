@@ -6,6 +6,16 @@
 V3 station_pos;
 Rock rocks[NROCK];
 int nrocks;
+/* the rocks space_hit might meet near where it last looked, in order: any other is more than its radius and ROCK_REACH
+   from that point along some axis, so it misses every point within ROCK_REACH of that one along every axis. A hull's
+   points all lie that near each other, so a tick asks of a rock or two, not all twelve. (Made again when nrocks or the
+   station has moved: space.c lays the rocks out round the station, and nothing else moves them. of: nrocks + 1 when
+   made, 0 before.) */
+#define ROCK_REACH 1024
+static struct { V3 at; s32 x, y, z; u8 n, of, k[NROCK]; } reach EWRAM_BSS;
+#ifdef SPD_AB
+extern u32 spd_off;
+#endif
 u8 water_floats, ramp_grip, ramp_pass, ship_hull;
 
 #define STEP (192 << FX)              /* a deck's side taller than this is a wall */
@@ -324,7 +334,26 @@ static COLD int space_hit(V3 p, Hit *h)
 #endif
     if ((dx > 29000 || dx < -29000 || dz > 29000 || dz < -29000 || dy > 12000 || dy < -12000))
         goto moon;                                          /* (the rocks all lie within that of the station) */
-    for (int i = 0; i < nrocks; i++) {
+#ifdef SPD_AB
+    if (spd_off & 128) {                                    /* (every rock, as before) */
+        reach.of = 0, reach.n = nrocks;
+        for (int i = 0; i < nrocks; i++)
+            reach.k[i] = i;
+    } else
+#endif
+    if (reach.of != nrocks + 1 || reach.at.x != station_pos.x || reach.at.y != station_pos.y || reach.at.z != station_pos.z ||
+        (u32)(px - reach.x + ROCK_REACH) > 2 * ROCK_REACH || (u32)(py - reach.y + ROCK_REACH) > 2 * ROCK_REACH ||
+        (u32)(pz - reach.z + ROCK_REACH) > 2 * ROCK_REACH) {
+        reach.x = px, reach.y = py, reach.z = pz, reach.n = 0, reach.of = nrocks + 1, reach.at = station_pos;
+        for (int i = 0; i < nrocks; i++) {
+            V3 d = vsub(v3(px, py, pz), rocks[i].c);
+            s32 r = rocks[i].r + ROCK_REACH;
+            if (d.x <= r && d.x >= -r && d.y <= r && d.y >= -r && d.z <= r && d.z >= -r)
+                reach.k[reach.n++] = i;
+        }
+    }
+    for (int j = 0; j < reach.n; j++) {
+        int i = reach.k[j];
         V3 d = vsub(v3(px, py, pz), rocks[i].c);
         s32 r = rocks[i].r;
         if (d.x > r || d.x < -r || d.y > r || d.y < -r || d.z > r || d.z < -r)

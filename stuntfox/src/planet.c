@@ -712,6 +712,9 @@ void pl_draw(const u16 *cols, const s32 *bounds)
     if (f->full == 1)
         r_poly2d(rect, 4, sc[6], 0, 1);                  /* (the screen is inside the disc: all of it) */
     else {
+#ifndef PS1
+        int first = r_bg_count();
+#endif
         if (f->kind == K_HEMI)
             r_sky(sc, sb, 6, 6);                          /* (the atmosphere below the horizon) */
         else if (f->full == 2)
@@ -719,11 +722,17 @@ void pl_draw(const u16 *cols, const s32 *bounds)
         else {
             /* the last band of the sky runs on under the whole planet, the rings over it: stopped at the atmosphere's rim, its
                straight edge left the corners between it and the round limb unpainted, and whatever had been drawn there (our
-               HUD's letters) stayed on screen */
+               HUD's letters) stayed on screen. (What of it a ring fills from side to side is left out: r_bg_cut.) */
             r_sky(sc, sb, 5, 5);
             ring(&f->lay[0]);
+#ifndef PS1
+            r_bg_cut(first);
+#endif
         }
         ring(&f->lay[1]);
+#ifndef PS1
+        r_bg_cut(first);
+#endif
     }
     if (!pl.cover)
         return;
