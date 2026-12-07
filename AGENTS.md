@@ -37,6 +37,7 @@ previous mainline and its tested campaign into this branch.
 | `wip/ps1-stock4` | Round 4: flight and space helpers native, the parameter-list check in `natbuild.py`, map pages in the space and flight blocks, by Claude (2026-12-07) |
 | `wip/ps1-stock5` | Round 5: the IWRAM block runs the register copies the guest writes into it, and sits after the runtime's other code, by Claude (2026-12-07) |
 | `wip/gba-speed` | GBA views at stock speed, by Claude (2026-12-07): `raster.s` and `glyph.s` (the same pixels as the C they replace; an A/B build, `STUNTFOX_CFLAGS=-DSPD_AB`, checks them) |
+| `wip/gba-speed2` | Round 2 of that: outside Fox Station (planet tiles, horizon clip, square roots, stars, sky under the planet, rocks), by Claude (2026-12-07); the `spd_off` bits in `render.c` turn each speedup off in an A/B build |
 | `wip/*-unsaved` | Automatic snapshots of edits not yet committed, refreshed every few minutes; may not build |
 
 ## Claude has the PS1 stock-speed work (2026-12-07)
