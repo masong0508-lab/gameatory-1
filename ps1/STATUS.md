@@ -1140,6 +1140,78 @@ Still open: nothing reaches 24 pictures a second except the station hub. Driving
 self-modifying IWRAM triangle rasteriser (about 16,000 interpreted steps a second); flying and space miss the disc one to
 two times a second; Beetle runs flying and space at about 60 % of SwanStation.
 
+### B3 at stock speed, round 3: driving, walking, space and flight blocks (2026-12-07)
+
+Test disc 4 is build 35e from `wip/ps1-stock3`. Pictures per second in emulated time at stock settings, emulator only (no
+phone or hardware run). Each disc records its own scenes, so compare the replays (the same recorded input from each disc's
+own state) where it matters.
+
+| Where | SwanStation, test 3 | SwanStation, test 4 | Beetle, test 3 | Beetle, test 4 |
+| --- | --- | --- | --- | --- |
+| Standing in the city | 18.1 | 18.4 | 12.9 | 13.5 |
+| Walking | 13.8 | 16.3 | 11.7 | 11.8 |
+| Driving | 12.8 | 14.0 | 4.5 | 7.1 |
+| Flying over the city | 14.7 | 15.6 | 8.5 | 11.5 |
+| Space | 13.5 | 16.1 | 8.3 | 12.1 |
+| Hangar | 13.3 | 14.5 | 10.4 | 11.7 |
+| Fox Station hub, walking | 26.6 | 26.4 | 22.9 | 24.6 |
+| Ten minutes of random play | 15.2 | 15.8 | 11.7 | 12.5 |
+
+Beetle's driving row starts both discs from the same place (`drivescene`'s fixed start; test 3's own driving scene gave 7.2).
+The replays on SwanStation, test 3 then test 4: walking 13.0 and 14.7, driving 8.9 and 10.3, flying 7.7 and 15.3 (disc reads
+3.1 and 0.3 a second), space 11.4 and 15.8 (1.6 and 0.2 a second).
+
+What changed:
+
+- Guest reads from native Stunt Fox (`sfmem.c`, `sfglue.h` `sf_rd8/16/32`): one assembly entry per size, 16 instructions for a
+  word in a mapped ROM page where the C `sf_rd` took about 33 with empty delay slots. A walking picture makes about 3,000 such
+  reads, a driving one 4,000 to 5,000 (5 to 6 % of a walking picture). The `sf_pgm` diagnostic table is gone.
+- Models (`stuntfox/src/model.c`, PS1 merged build only; `sfglue.h` `sf_copy_in`): a model's points, faces and normals are
+  copied into a host buffer in one go instead of about 600 single reads for a car (3 % of a walking picture).
+- Flat fill (`sfspan.c` `sf_fast_fill_trap`): the screen-edge check runs once per trapezoid when both edges' steps and starts are
+  small enough for the end rows to bound every row (|step| below 64 pixels a row, |start| below 8,192 pixels), else per row as
+  before; whole words in runs of 16 bytes. The fill was about 6 % of a driving picture. `tests/test_b3_fastspan.py` compares
+  4,000 random trapezoids (steep ones, ones leaving the screen, wild ones) with the per-row rule and the old fill.
+- The level block holds up to 320 pages (`rt.c` `LV_MAX`, was 256), so the level list can carry the pages two walks and two
+  drives read several times a second (the store holds 316 pages in all).
+- The space block `SPACE.BIN` and the flight block `FLIGHT.BIN` (`build.sh` `SPLIST`/`FLLIST`, `build_b3.py`
+  `--space-pages`/`--flight-pages`, `sfglue.h` `sf_mode_blocks`, `natbuild.py` `OV_SPACE`, `place.py` `SF_OV_SPACE_HOST`):
+  the pages space and flying read, coldest first, in the level block's form, read through `lv_block` when the ship reaches
+  space (mode FLY outside the station's rooms with `merge.c`'s `in_space` set) and when a flight over a city starts (mode FLY,
+  not in space, not in the rooms), each from any other state. Space read about 30 pages the city never reads, each a seek of
+  about 126 ms the first time; flying reads about 260 pages in its first twenty seconds, about a hundred from the disc. Pages
+  in RAM or the store already cost nothing. Boarding the Arwing now stops the game's clock for about 2 s (SwanStation) while
+  the missing pages load.
+- `build_b3.py` builds what the test discs are: native code sets on (`SFNAT_OV=1`; since round 2 this script had left them out,
+  so its discs flew interpreted at about 1 picture a second) and `--ext-pages 8` by default (was `auto`).
+
+Checked on test disc 4 (SwanStation unless named): the station test on both cores (talks, terminals, the nine rooms, back
+to the hangar, launch to space: all good); the canal spot on both cores; a flash scan of standing, walking, driving,
+boarding, flying, space, launch, the station and its hub (no flashes, no black frames); ten minutes of random play on
+SwanStation (nine of nine checks); disc sectors, files and audio tracks (`verify_disc.py`, `qa/verify_coast_disc.py`; the
+four audio tracks are byte for byte test disc 3's); all port tests and `tools/check.py`. Beetle's ten minutes (seed 5) failed
+one check: "3D city missing" for 3 s, a dark picture under a bridge on the sunk road (lit fraction too low for the rig's
+city rule; the clock, the presents and the pictures went on). A second Beetle run (seed 7) passed all nine checks at 13.0 pictures a second. Delivered as `builds/ps1/Star-FlyBack-PS1-stock-test4-US.chd` in
+the project files (not in the repository).
+
+Traps found on the way:
+
+- A flash scan's "torn" count (a picture change with no `g_pres` step) rose from about 1 to 8 to 16 per 30 s while flying on
+  test 4, with no new fault: on merged builds native Stunt Fox flips its own pictures, so a faster renderer moves its flips
+  against the guest's presents. Counted against display flips (`g_flips`), test 3 and test 4 show the same few (3 to 12 per
+  30 s) changes without a flip; what draws them is not traced yet.
+- A dock test that teleports next to the station must wait for the level clock to move again before pressing anything:
+  the disc reads after a teleport stall the game, and a held button was then read as "get out".
+- In a profile, interpreted time listed under a native function's name (`MOD sf_draw`) is helpers and dispatch running
+  while that native function is on the stack, not the function interpreted.
+- The interpreted IWRAM routine at `0x03002e14` that rounds 1 and 2 called a triangle rasteriser is the self-modifying
+  scaled blitter that draws the minimap (native `sf_native_banner` calls it through `SF_PB_BANNER_DRAW`): about 6 % of a
+  driving picture on SwanStation, about 10 % on Beetle.
+
+Still open: nothing but the station hub reaches 24 pictures a second. Next levers by measured cost while driving: the
+minimap blitter above (native or a cheaper path), the wall routine (`sf_fast_wall`, 9 %), the sprite layer (`pp_obj_spr`,
+5 %), and Beetle, which shows 70 to 80 % of SwanStation's pictures everywhere.
+
 ## What the existing stages actually contain
 
 | Area | Current source state | Remaining acceptance |
