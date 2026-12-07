@@ -189,6 +189,11 @@ static int b3_l2_only(u32 s){
   u32 o=s<B3_BACK_N?b3_spu_owner[s]:0;
   return o && !B3_L2_RESIDENT(o-1);
 }
+/* The copy of page pg, if there is one, counts as used now: it is wanted soon (rt.c lv_block). */
+static void b3_l2_touch(u32 pg){
+  u32 s=b3_pg_slot[pg];
+  if(s) b3_l2_used[s-1]=++b3_l2_now;
+}
 /* Page pg leaves its RAM frame (data d); `wanted` comes into that frame next. */
 static void b3_spu_store(u32 pg,u8 *d,u32 wanted){
   if(pg==wanted) return;

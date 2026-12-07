@@ -88,7 +88,8 @@ def gba_ram_objects(elf, log, path):
 # a second.  The large flight, space and station bodies of the same files (sg_tick, pl_draw, st_tick, ...) stay interpreted.
 STOCK_FUNCTIONS = {
     'spacegame': ('sg_fx_tick', 'booms_tick', 'draw_marks', 'draw_shots', 'draw_booms',
-                  'sg_save', 'sg_sane', 'sg_draw', 'banner_draw', 'sg_banner', 'sg_job_active'),
+                  'sg_save', 'sg_sane', 'sg_draw', 'banner_draw', 'sg_banner', 'sg_job_active',
+                  'medals_init'),      # (once per level start, but a search over every pair of buildings: 13 s interpreted)
     'spacewalk': ('sw_kind', 'sw_cam_clear', 'sw_hud',
                   'sw_on', 'sw_draw3d', 'sw_rings_draw', 'sw_rocks_draw'),
     'save': ('sv_mode',),
@@ -135,6 +136,11 @@ def extract_stock_functions(ir_path, requested, guest, counts, log):
     # here, and two files' string constants (.str) or equally named statics would meet at link time: the definitions get their linkage back.
     local = {m[2]: m[1] for m in re.finditer(r'^define (internal|private) [^@\n]*@([\w.$]+)\(', text, re.M)}
     local.update({m[1]: m[2] for m in re.finditer(r'^@([\w.$]+) = (internal|private) ', text, re.M)})
+    # A requested function stays external (hidden): llvm-link moves a local definition only when something in the module refers to it,
+    # and a static whose callers all stay interpreted (medals_init under sg_init) has no such reference.  Its name is unique in the game.
+    for f in requested:
+        if counts.get(f) == 1:
+            local.pop(f, None)
     with open(dest) as f:
         sub = f.read()
     sub = re.sub(r'^define hidden ([^@\n]*@([\w.$]+)\()', lambda m: 'define %s %s' % (local[m[2]], m[1]) if m[2] in local else m[0], sub, flags=re.M)
@@ -325,6 +331,9 @@ def main():
                 p = line.split()
                 if len(p) == 3 and re.match(r'^[A-Za-z_]\w*$', p[2]):
                     want.add(p[2])
+    # ... and the stock functions asked for by name: a static one whose callers all stay interpreted (medals_init under sg_init) has no
+    # caller in this module and the optimiser would drop it; the interpreter finds it through the entry table like any other
+    want |= {f for fs in STOCK_FUNCTIONS.values() for f in fs}
     txt = run(['llvm-dis', linked, '-o', '-'], log)
     have = set(re.findall(r'^define [^@]*@([\w.$]+)\(', txt, re.M))
     keep = sorted(want & have)

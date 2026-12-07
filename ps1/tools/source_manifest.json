@@ -147,7 +147,7 @@
     {
       "source": "stage19/ps1rt/build.sh",
       "target": "ps1rt/build.sh",
-      "sha256": "71028647a740866b786f3035e805fee4a7d62cef55fbb5adcdab9f98426cdd21"
+      "sha256": "552bb48a2a5c2f70ed1f4b26d3c8441a3d84641e349c6bf4ca9b21d07e87f120"
     },
     {
       "source": "stage19/ps1rt/clk.h",
@@ -222,7 +222,7 @@
     {
       "source": "stage19/ps1rt/rt.c",
       "target": "ps1rt/rt.c",
-      "sha256": "23315c76b6b69dc50ba54004a40bc121e271554cdfd0d5432ca1d074fa7069f2"
+      "sha256": "3066ca8b6642cca954cbd3c4a07a7731aa8659d384cda1911bb7f2a2ea38672b"
     },
     {
       "source": "stage19/rd/doll.c",
@@ -802,7 +802,7 @@
     {
       "source": "stage19/tools12/translate_msb.sh",
       "target": "tools12/translate_msb.sh",
-      "sha256": "0474eab163c1d3606531002586ba620e958fbf99fa082680e7f623ebba8f3d4b"
+      "sha256": "88dddb40462924cd32551d112752a3d8d9741bd4dc9a9be0360e43bcbe5330bf"
     },
     {
       "source": "stage19/t/resident_msb.txt",
@@ -827,7 +827,7 @@
     {
       "source": "merged/natbuild.py",
       "target": "merged/natbuild.py",
-      "sha256": "b7d2476a383a918ff24095767725cabac0019467c8d1c21ac618ff557c147450"
+      "sha256": "9427d0e47aac84eedcac3e63432de758322fffac8b9cc1aa3a4bb57f1aafca13"
     },
     {
       "source": "merged/pin.py",
@@ -952,7 +952,7 @@
     {
       "source": "stage19/ps1rt/b3_spu_cache.h",
       "target": "ps1rt/b3_spu_cache.h",
-      "sha256": "b1f4f8ad00215fa380670e9fa7f367067fbc17cfa6aa5c632ff2aa9de9bfdd05"
+      "sha256": "57ea732e08254c0bbad7bb7e77f2a5306fcabbd3920ac425f0aa356e9a30d2d8"
     },
     {
       "source": "stage19/ps1rt/b3_key_edges.h",
@@ -1007,7 +1007,7 @@
     {
       "source": "merged/coldfit.py",
       "target": "merged/coldfit.py",
-      "sha256": "8d6480128e2ef3b634b90aae167fae1980891a7b6549482d75a33bb7d17a8fc0"
+      "sha256": "0b767463be62f84a9a8793b4016af75a9c47ce988eab472076bce4538c028f9e"
     }
   ],
   "patches": [

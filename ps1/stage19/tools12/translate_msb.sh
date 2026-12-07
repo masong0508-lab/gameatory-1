@@ -39,9 +39,11 @@ cp "$SEED/rank_S0.pkl" "$SEED/rank_B.pkl" "$SEED/rank_S.pkl" out/
 # Stock speed: PLAY_WEIGHTS (optional, private) is a play profile of the merged game, guest address -> executions in a level
 # (ps1/rebuild/merged/play_profile.py).  t2m then lays the cold groups a level really runs first on the disc's cold image (pr_lb), ahead of
 # the two tiers above.  The level tier pr_l below stays as it was: on this disc it only names the end of the old renderer window.
-# COLD_PIN: Payback's CUBE_BeginModify (rt.c b2_coldfix patches its translation) must be loadable whatever the profile saw.
+# COLD_PIN: Payback's CUBE_BeginModify (rt.c b2_coldfix patches its translation) must be loadable whatever the profile saw; so must the
+# word search in RAM at 0x03000d84 (a plain loop, no self-modification) that the level loader calls for every cell: left to the interpreter
+# with the other RAM code it was a quarter of the wait before a level.
 PW=""; PIN=""
-if [ -n "${PLAY_WEIGHTS:-}" ]; then cp "$PLAY_WEIGHTS" out/play_weights.pkl; PW=out/play_weights.pkl; PIN=0803c3bc; echo "    play profile: $(stat -c %s out/play_weights.pkl) bytes"; fi
+if [ -n "${PLAY_WEIGHTS:-}" ]; then cp "$PLAY_WEIGHTS" out/play_weights.pkl; PW=out/play_weights.pkl; PIN=0803c3bc,03000d84; echo "    play profile: $(stat -c %s out/play_weights.pkl) bytes"; fi
 step "b10 title-boot translation pr_lb"
 COLD_WEIGHTS=$PW COLD_PIN=$PIN COLD_RANK=out/rank_S0.pkl COLD_RANK2=out/rank_B.pkl COLD_GAP=$GAP python3 t2m.py "$ROM" out/iw.bin out/pr_f2b $T2M --cold out/cold_all.pkl > out/pr_f2b.log 2>&1
 COLD_WEIGHTS=$PW COLD_PIN=$PIN COLD_RANK=out/rank_S0.pkl COLD_RANK2=out/rank_B.pkl COLD_MAXRANK=1 COLD_ONLY=1 COLD_FULLTAB=out/pr_f2b/coldtab_P.bin python3 t2m.py "$ROM" out/iw.bin out/pr_lb $T2M --cold out/cold_all.pkl > out/pr_lb.log 2>&1

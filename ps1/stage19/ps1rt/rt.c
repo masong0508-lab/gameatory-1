@@ -773,32 +773,45 @@ static RTSPILL u8 *pool_take(u32 f,u32 pg,int b3_active){
    starts, the pages of the block that are neither in RAM nor in the second-level store are read in runs of up to eight.  Each goes
    through a RAM frame like a missed page and is left unmapped: the pages the load left behind move to the second-level store, the
    block's last pages are in RAM when play starts, and a page of the block that the level never reads is the first to go.
-   Guest time stands still meanwhile: the limiter would make up for those seconds with logic steps nobody sees. */
+   Guest time stands still meanwhile: the limiter would make up for those seconds with logic steps nobody sees.
+   The load block, LOAD.BIN (build.sh LDLIST; CD_LD_LBA), has the same form and holds what the level loader reads before the level
+   runs, in the order of its first reads: about 150 pages, a seek each, 19 of the 22 seconds of the wait before a level without it.
+   It is read when the load begins (ld_start): at the first call into the level loader's own code that reaches cold_find (Payback's
+   loader, LD_CODE; its call sites are linked after that, D2), else, in a later load of the same session, at the first disc read
+   after the game left its menus (the word at IW+0xc is below 0 in the menus).  ld_state: 0 at boot and in a level, 1 in the menus
+   (set by present()), 2 from the block until the level runs: the pool and the second-level store then work as in a level.
+   The copies that the store already holds of a block's pages count as used when the block is read: the pages that have to make
+   room are the menus' own. */
 #ifndef LV_MAX
 #define LV_MAX 256u
 #endif
-extern const u32 CD_LV_LBA;
-u32 lv_pages, lv_runs;      /* pages and read requests of the level blocks so far (rig) */
-static RTSPILL void lv_preload(void){
-  if(!CD_LV_LBA) return;
+extern const u32 CD_LV_LBA, CD_LD_LBA;
+u32 lv_pages, lv_runs;      /* pages and read requests of the level and load blocks so far (rig) */
+static u32 ld_state, ld_quiet;
+#define LD_CODE(g) ((g)-0x0803c4ccu<0xa64u)
+static RTSPILL void lv_block(u32 lba){
+  if(!lba) return;
   u16 lst[LV_MAX]; u32 n;
   u32 cl=clk_lines, ch=clk_hi, gl=gf_last, gr=gf_rem, gf=g_gframes;
-  { u8 *h=B3_L2_BOUNCE; cd_read(CD_LV_LBA,1,h); const u32 *w=(const u32*)h;
+  { u8 *h=B3_L2_BOUNCE; cd_read(lba,1,h); const u32 *w=(const u32*)h;
     n=w[0]==0x3150564cu?w[1]:0; if(n>LV_MAX) n=LV_MAX;
     memcpy(lst,h+8,2*n); }
+  for(u32 i=0;i<n;i++) if(lst[i]<ROM_NPG) b3_l2_touch(lst[i]);
   for(u32 i=0;i<n;){
     u8 *dst[8]; u32 k=0;
     while(k<8 && i+k<n){ u32 pg=lst[i+k];
       if(pg>=ROM_NPG || pg_fr[pg] || b3_pg_slot[pg]) break;
       u32 f=pool_victim(1); dst[k]=pool_take(f,pg,1); pool_set(f,pg); k++; }
     if(!k){ i++; continue; }
-    cd_scat=(u8*const*)dst; cd_read(CD_LV_LBA+1+2*i,2*k,0); cd_scat=0;
+    cd_scat=(u8*const*)dst; cd_read(lba+1+2*i,2*k,0); cd_scat=0;
     for(u32 j=0;j<k;j++) rom_pg[lst[i+j]]=0;
     i+=k; lv_pages+=k; lv_runs++;
   }
   clk_poll(); clk_lines=cl; clk_hi=ch; gf_last=gl; gf_rem=gr; g_gframes=gf; cd_rd_gf=gf; if(cdda_held) cdda_hgf=gf;
 }
-#define LV_PRELOAD() lv_preload()
+#define LV_PRELOAD() lv_block(CD_LV_LBA)
+#define LD_BLOCK 1
+static RTSPILL void ld_start(void){ ld_state=2; ld_quiet=0; rom_pool=1; lv_block(CD_LD_LBA); }
 #else
 #define LV_PRELOAD() ((void)0)
 #endif
@@ -817,6 +830,13 @@ static __attribute__((noinline)) const u8 *cd_fetch(u32 pg){
 #if defined(B3_CACHE) || SF_NAT_EXT_N || defined(B3_SPU_CACHE)
 #ifdef B3_BOOT_CACHE
   int b3_loading=*(volatile u32*)(EW+0x1e00)!=0 && *(volatile s16*)(IW+0xc)>=0 && !nat_lvl;
+#ifdef LD_BLOCK
+  if(!nat_lvl){
+    if(ld_state==1 && *(volatile s16*)(IW+0xc)>=0){ ld_start();
+      u32 f1=pg_fr[pg]; if(f1){ rom_pg[pg]=pool_frame(f1-1); rom_soft++; return rom_pg[pg]; } }
+    if(ld_state==2) b3_loading=1;
+  }
+#endif
   if(b3_loading) rom_pool=1;
   int b3_active=b3_cache_active() || !rom_pool || b3_loading;
 #else
@@ -1519,6 +1539,9 @@ static u32 cf_perm;      /* stage 20 D2: the host entry cold_find returned last 
 static u32 cold_find(u32 addr){
   u32 g=addr&~1u; const u32*ct=(const u32*)coldtab; u32 n=ct[0]; const u32*r=ct+1; u32 lo=0,hi=n; cold_calls++;
   CD_PADPOLL(526u);      /* P6: a long load runs here for seconds without a disc read or a KEYINPUT read */
+#ifdef LD_BLOCK
+  if(ld_state==1 && LD_CODE(g) && !nat_lvl) ld_start();     /* the level load begins: its pages in one read (LOAD.BIN) */
+#endif
   while(lo<hi){ u32 m=(lo+hi)>>1; u32 v=r[m*4]; if(v==g){ lo=m; goto found; } if(v<g) lo=m+1; else hi=m; }
   return 0;
 found:;
@@ -1615,10 +1638,13 @@ static int d2_site_ok(u32 addr,u32 ra){
 /* 1 = the site is linked or queued (do not cache: the next calls from it must reach h_miss until the queue is written).  A full queue
    returns 0, so h_miss caches the target in D1 instead: else every call from a site that did not fit went through h_miss and cold_find
    until the next present drained the queue, about once a second in a level (review of wave 1: 204 full in a 10 min soak). */
+static void d2_apply(void);
 static int d2_link(u32 addr,u32 ra,u32 host){
   if(!cf_perm||!d2_site_ok(addr,ra)) return 0;
   u32 s=ra-8;
-  for(u32 q=0;q<lq_n;q++) if(LQ[4*q]==s) return 1;
+  /* A queued site that calls again before a present wrote the queue: write the queue now.  The level loader runs for seconds
+     without a picture, and its 22 queued sites made 97,000 calls through h_miss and cold_find meanwhile, 4 s of the wait at stock. */
+  for(u32 q=0;q<lq_n;q++) if(LQ[4*q]==s){ d2_apply(); return 1; }
   if(lq_n>=LQ_N){ d2_full++; return 0; }
   LQ[4*lq_n]=s; LQ[4*lq_n+1]=addr; LQ[4*lq_n+2]=host; lq_n++; d2_queued++; return 1;
 }
@@ -2285,9 +2311,16 @@ static void present(void){
 #ifdef MERGED_NATIVE
   nat_flips_shown=nat_flips;   /* a page flipped from here on is the next picture */
   { static u32 lc, nl; u32 c=*(volatile u32*)(EW+0x1e00); s32 ne=*(volatile s16*)(IW+0xc);
+#ifdef LD_BLOCK
+    /* in the menus: armed for the next level load.  A load that never reached a level (30 menu pictures after its block) arms again */
+    if(ne<0){ if(!ld_state) ld_state=1; else if(ld_state==2 && ++ld_quiet>=30u) ld_state=1; }
+#endif
     if(!nat_lvl){ if(c && ne>=0 && lc && c!=lc){ nat_lvl=1; nl=0; dbg("B2 level running, level clock "); dec(c); dbg("\n");
 #ifdef PCACHE1
       rom_pool=1; LV_PRELOAD();          /* stock speed: the level's pages come in now, in one go, not one seek each in play */
+#endif
+#ifdef LD_BLOCK
+      ld_state=0;
 #endif
     } }
     else if(ne==-1 && c==lc){ if(++nl>=3){ nl=0; nat_lvl=0; dbg("B2 level left, level clock "); dec(c); dbg("\n"); } }
