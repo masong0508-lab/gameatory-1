@@ -6,13 +6,12 @@ Per map four levels, x-major like the world's cells, one byte a cell:
 (21760 bytes a map, levels one after the other). A cell's colour is the average colour of the tile on its top (the top
 of a deck over it if it has one, else the cell's own; Payback's water image for water), a coarser cell's the average of
 the cells it holds, hazed toward the air's colour (more for the coarser levels, which are drawn further off) and
-matched to the nearest of Payback's colours 1..255 (as tools/mkfar.py and tools/mkplanet.py match theirs).
-Corona (map 2) also by night: its tiles under Payback's night palette, and the night's water image.
+matched to the nearest of Payback's colours 1..255 (as tools/mkfar.py and tools/mkplanet.py match theirs). By night
+(Corona) the same indices are drawn: Payback's night palette darkens them as it darkens the tiles' own colours and
+their averages (tools/mkmip.py), so the far ground meets the tiles as it does by day.
 
-Output: C source with
-    far_map[NWORLD][21760]   by day
-    far_night[21760]         Corona's by night
-Like every table made from the ROM, the output is the player's own and is never committed (build/gen)."""
+Output: C source with far_map[NWORLD][21760]. Like every table made from the ROM, the output is the player's own and
+is never committed (build/gen)."""
 import struct
 import sys
 
@@ -26,28 +25,6 @@ SHAPE_WATER = 6
 LEVELS = 4
 SIZE = sum((N >> lv) ** 2 for lv in range(LEVELS))
 HAZE = (0.15, 0.25, 0.35, 0.45)     # the share of the air's colour in a cell's, by level
-NIGHT_PALETTE = 0x636ba8            # Payback's palette for Corona by night (red and blue swapped, as mkpal.PALETTE)
-NIGHT_MAP = 2
-WATER_IMAGE = 240 * 162             # the night's water image follows the day's (src/tex.c water_frame)
-
-
-def palette_at(rom, at):
-    out = []
-    for i in range(256):
-        c = struct.unpack_from('<H', rom, at + 2 * i)[0]
-        out.append((c >> 10 & 31, c >> 5 & 31, c & 31))
-    return out
-
-
-def tile_pixels(rom, tid, night):
-    """the tile's 32 x 32 palette indices; water from the image Payback shows for it (by night the next one)"""
-    if tid != mkpal.TEX_WATER or not night:
-        return mkpal.tile_pixels(rom, tid)
-    wave_at = mkpal.TILE_BANK + mkpal.WATER_ID * 1024
-    wave = rom[wave_at:wave_at + 1024]
-    base = mkpal.WATER + WATER_IMAGE
-    return bytes(rom[base + ((2 * v + 1) * 160 // 64) * 240 + (2 * u + 1) * 240 // 64 + wave[v * 32 + u]]
-                 for v in range(32) for u in range(32))
 
 
 def section(world, k, fmt, count):
@@ -77,17 +54,15 @@ def cell_tiles(world):
     return out
 
 
-def far_map(rom, pal, world, night, cache):
+def far_map(rom, pal, world, cache):
     """the four levels of one map, as bytes"""
     p = np.array(pal, float)
     fog = np.array(mkpal.FOG, float)
-    if night:
-        fog = p[nearest(np.array(mkpal.palette(rom), float), fog[None])[0]]   # (what the day's air colour shows by night)
 
     def tile(t):
-        if (t, night) not in cache:
-            cache[t, night] = p[np.frombuffer(tile_pixels(rom, t, night), np.uint8)].mean(0)
-        return cache[t, night]
+        if t not in cache:
+            cache[t] = p[np.frombuffer(mkpal.tile_pixels(rom, t), np.uint8)].mean(0)
+        return cache[t]
     tiles = cell_tiles(world)
     water = tile(mkpal.TEX_WATER)
     img = np.array([tile(t) if t >= 0 else water * 0.4 for t in tiles]).reshape(N, N, 3)   # (no top: dark, as mkplanet)
@@ -113,10 +88,8 @@ def nearest(p, c):
 
 def main(rom_path, worlds, out):
     rom = open(rom_path, 'rb').read() if isinstance(rom_path, str) else rom_path
-    day, dark = mkpal.palette(rom), palette_at(rom, NIGHT_PALETTE)
-    cache = {}
-    maps = [far_map(rom, day, w, False, cache) for w in worlds]
-    night = far_map(rom, dark, worlds[NIGHT_MAP], True, cache)
+    pal, cache = mkpal.palette(rom), {}
+    maps = [far_map(rom, pal, w, cache) for w in worlds]
 
     def arr(v):
         return ',\n    '.join(', '.join('%d' % x for x in v[i:i + 32]) for i in range(0, len(v), 32))
@@ -127,7 +100,6 @@ def main(rom_path, worlds, out):
         for m in maps:
             f.write('  {%s},\n' % arr(m))
         f.write('};\n')
-        f.write('const u8 far_night[%d] = {\n    %s};\n' % (SIZE, arr(night)))
     return len(maps)
 
 
