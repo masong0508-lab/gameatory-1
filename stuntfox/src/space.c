@@ -30,7 +30,7 @@ HOST_VISIBLE V3 rock_w[NROCK] EWRAM_BSS;
 HOST_VISIBLE u16 rock_yaw[NROCK];
 #endif
 static M3 rock_m[NROCK] EWRAM_BSS;
-static u16 ring_a;                 /* the ring's turn (its frame is physics.h's station_ring: what is solid of it turns with what is drawn) */
+/* (the ring's turn and its frame are physics.h's station_ring_a and station_ring: what is solid of it turns with what is drawn) */
 static int sky_step = -1, sky_pending = -1;
 
 #ifndef CONST_TABLES
@@ -98,14 +98,19 @@ void space_init(void)
         rock_w[i] = v3(rnd(-60, 60), rnd(-60, 60), rnd(-60, 60));
 #endif
     }
-    myaw(&station_ring, 0);
+    myaw(&station_ring, station_ring_a = 0);
+    station_ring_step = 0;
 }
 
 void space_tick(int ticks)
 {
     if (!ticks) return;
-    ring_a += 24 * ticks;
-    myaw(&station_ring, ring_a);
+    /* (what is solid of it meets a point on its way through a tick, in the ring's own frame: so where the point was
+       is taken in the frame the ring had before this turn, spacegame.c's ring_meet. A frame of more ticks than the
+       step's byte holds is not one anything is flown in: then no step, and the point is taken where the ring is now) */
+    station_ring_step = ticks <= 10 ? 24 * ticks : 0;
+    station_ring_a += 24 * ticks;
+    myaw(&station_ring, station_ring_a);
 }
 
 static u8 lerp8(int a, int b, int t) { return a + (b - a) * t / 16; }

@@ -5,6 +5,8 @@
 
 V3 station_pos;
 M3 station_ring;
+u16 station_ring_a;
+u8 station_ring_step;
 Rock rocks[NROCK];
 int nrocks;
 /* the rocks space_hit might meet near where it last looked, in order: any other is more than its radius and ROCK_REACH

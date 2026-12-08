@@ -1,6 +1,7 @@
 /* Fox Station's ring and spokes are solid: fly the production Arwing at them from every side at a boosted tick's pace,
-   ask the space walker's point test all round them, let the ring turn into a hull, and fly through the medal over the
-   beacon. The shapes here are worked out again in floating point from physics.h's sizes, not taken from the game's code. */
+   ask the space walker's point test all round them, let the ring turn into a hull and into a space walker (who also
+   drifts onto them, slides down a spoke's roof and off its edge), and fly through the medal over the beacon. The shapes
+   here are worked out again in floating point from physics.h's sizes, not taken from the game's code. */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -27,7 +28,16 @@ static void fail(const char *what, double a, double b)
 static void turn_ring(int a)
 {
     ring_angle = a & 0xffff;
-    myaw(&station_ring, ring_angle);
+    myaw(&station_ring, station_ring_a = ring_angle);
+    station_ring_step = 0;
+}
+
+/* the ring's turn at the end of a frame of `ticks` ticks, as space.c's space_tick makes it */
+static void frame_turn(int ticks)
+{
+    station_ring_step = 24 * ticks;
+    ring_angle = (ring_angle + 24 * ticks) & 0xffff;
+    myaw(&station_ring, station_ring_a = ring_angle);
 }
 
 /* ---- the shapes again, in the ring's own frame (turned as the game's table of sines has it: a 4096th of a turn at a time,
@@ -40,11 +50,9 @@ static void to_ring(double wx, double wy, double wz, double *x, double *y, doubl
     *x = c * dx - s * dz, *y = wy - station_pos.y, *z = s * dx + c * dz;
 }
 
-/* how deep a point (the world's, units) is in the ring or a spoke: over 0 inside (to the nearest face), under 0 outside */
-static double depth(double wx, double wy, double wz)
+/* how deep a point (in the ring's frame, units) is in the ring or a spoke: over 0 inside (to the nearest face), under 0 outside */
+static double depth_in_ring(double x, double y, double z)
 {
-    double x, y, z;
-    to_ring(wx, wy, wz, &x, &y, &z);
     double q = fmax(fmax(fabs(x), fabs(z)), (fabs(x) + fabs(z)) * SQRT_HALF);
     double best = fmin(fmin(ST_RING_RO * COS22 - q, q - ST_RING_RI * COS22), fmin(ST_RING_Y1 - y, y - ST_RING_Y0));
     for (int axis = 0; axis < 2; axis++) {
@@ -54,6 +62,13 @@ static double depth(double wx, double wy, double wz)
         best = fmax(best, fmin(fmin(v, roof), fmin(r - ST_SPOKE_R0, ST_RING_RI - r)));
     }
     return best;
+}
+
+static double depth(double wx, double wy, double wz)      /* ... a point of the world's */
+{
+    double x, y, z;
+    to_ring(wx, wy, wz, &x, &y, &z);
+    return depth_in_ring(x, y, z);
 }
 
 static V3 from_ring(double x, double y, double z)         /* a place given in the ring's frame, in the world's (units) */
@@ -311,15 +326,15 @@ static void carried(void)
         aim(&s, at, dir, 0);
         double deepest = 0, turned = 0;
         for (int frame = 0; frame < 140; frame++) {
-            turn_ring(ring_angle + 24 * 3);
-            for (int t = 0; t < 3; t++) {
+            frame_turn(2 + frame % 2);            /* (a frame is two or three ticks) */
+            for (int t = 0; t < 2 + frame % 2; t++) {
                 s.b.vel = s.b.w = v3(0, 0, 0);
                 station_parts(&s, s.b.pos, &s.b.m);
-                for (int i = 0; i < 10; i++) {
+                for (int i = 0; i < 10; i++) {    /* (after every tick: the first since the turn has put it back already) */
                     double p[3];
                     hull_point(&s, i, p);
                     double d = depth(p[0], p[1], p[2]);
-                    if (t == 2 && d > deepest)
+                    if (d > deepest)
                         deepest = d;
                 }
             }
@@ -332,6 +347,134 @@ static void carried(void)
             fail(part ? "the ring's wall turned into the hull and stayed in it" : "a spoke turned into the hull and stayed in it", deepest, turned);
         if (turned < 300)
             fail(part ? "the ring's wall did not move the hull" : "a spoke did not carry the hull along", turned, deepest);
+    }
+}
+
+/* ---- the space walker: his three points (feet, middle, head) and the line of his body, as spacewalk.c's sw_tick moves
+   and tests them, the ring turning under him once a frame. Whatever he drifts onto, no point of his may be in it after a
+   tick, and none may have gone through it on the way (its way through the tick, in the ring's own frame, is walked in
+   small steps) ---- */
+static double walker_deepest;
+static int walk_from;                        /* the ring's turn at the start of each of his drifts */
+/* rests: 1 he must touch something, 0 he must not, -1 either (a roof can turn away from under a slow drift) */
+static void walk_at(const char *what, double x, double y, double z, double vx, double vy, double vz, int rests)
+{
+    double dir[3], speed = sqrt(vx * vx + vy * vy + vz * vz);
+    turn_ring(walk_from);
+    V3 at = from_ring(x, y, z), p = v3(at.x << FX, at.y << FX, at.z << FX);
+    dir_from_ring(vx, vy, vz, dir);
+    V3 v = speed > 0 ? v3((s32)lround(dir[0] * speed * 256), (s32)lround(dir[1] * speed * 256), (s32)lround(dir[2] * speed * 256)) : v3(0, 0, 0);
+    int bad = 0, touched = 0;
+    double deepest = 0;
+    for (int i = 0; i < 3; i++)
+        if (depth(p.x / 256.0, p.y / 256.0 + (i - 1) * 100, p.z / 256.0) > -1) {
+            printf("(from %d: %g %g %g) the test puts the walker into something at its start\n", walk_from, x, y, z);
+            failures++;
+            return;
+        }
+    for (int frame = 0; frame < 400 && !bad; frame++) {
+        int ticks = 2 + frame % 2;
+        double before[3][3];
+        for (int i = 0; i < 3; i++)                /* (where his points are in the ring's frame before it turns) */
+            to_ring(p.x / 256.0, p.y / 256.0 + (i - 1) * 100, p.z / 256.0, &before[i][0], &before[i][1], &before[i][2]);
+        frame_turn(ticks);
+        for (int t = 0; t < ticks && !bad; t++) {
+            if (t)
+                for (int i = 0; i < 3; i++)
+                    to_ring(p.x / 256.0, p.y / 256.0 + (i - 1) * 100, p.z / 256.0, &before[i][0], &before[i][1], &before[i][2]);
+            p = vadd(p, v);
+            V3 was_p = vsub(p, v);
+            int back = station_ring_step;
+            station_ring_step = 0;
+            for (int i = -1; i < 3; i++) {         /* (sw_tick's own loop, with sg_station_hit for all that penetrate asks) */
+                V3 off = v3(0, (i - 1) * (100 << FX), 0), q = vadd(p, off);
+                Hit h;
+                int came = i < 0 ? sg_spoke_side(was_p, p, back, 100, &h) : sg_ring_came(vadd(was_p, off), q, back, &h);
+                if (i < 0 && !came)
+                    continue;
+                if (!came && !sg_station_hit(q, &h))
+                    continue;
+                touched = 1;
+                s32 d = h.dist > 8192 && !came ? 8192 : h.dist;
+                p = vadd(p, vscale(h.n, d));
+                s32 vn = vdot(v, h.n);
+                if (vn < 0)
+                    v = vsub(v, vscale(h.n, vn));
+            }
+            v = v3(v.x - (v.x >> 8), v.y - (v.y >> 8), v.z - (v.z >> 8));        /* (he drifts, slowing a little) */
+            for (int i = 0; i < 3 && !bad; i++) {
+                double now[3];
+                to_ring(p.x / 256.0, p.y / 256.0 + (i - 1) * 100, p.z / 256.0, &now[0], &now[1], &now[2]);
+                for (int k = 1; k <= 16; k++) {
+                    double s = k / 16.0;
+                    double d = depth_in_ring(before[i][0] + (now[0] - before[i][0]) * s, before[i][1] + (now[1] - before[i][1]) * s,
+                                             before[i][2] + (now[2] - before[i][2]) * s);
+                    if (d > deepest)
+                        deepest = d;
+                    /* (on the way a point may dip in as far as it is put back, a tick's drift and turn; after the tick it is out) */
+                    if (d > (k == 16 ? 8 : 60)) {
+                        printf("(from %d: %g %g %g, drifting %g %g %g) ", walk_from, x, y, z, vx, vy, vz);
+                        fail(what, i + frame * 10, d);
+                        bad = 1;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    if (deepest > walker_deepest)
+        walker_deepest = deepest;
+    if (rests >= 0 && rests != touched) {
+        printf("(from %d: %g %g %g, drifting %g %g %g) ", walk_from, x, y, z, vx, vy, vz);
+        fail(rests ? "the walker never touched what he drifted at" : "the walker touched something where nothing is", x, z);
+    }
+}
+
+/* a spoke's roof at `across` from its ridge, `along` out from the middle: the height (in the ring's frame) of a walker's
+   middle whose feet are `over` above it */
+static double over_roof(double along, double across, double over)
+{
+    return ST_SPOKE_Y0 - (along - ST_SPOKE_R0) * (ST_SPOKE_Y0 - ST_SPOKE_Y1) / (double)(ST_RING_RI - ST_SPOKE_R0)
+           + ST_SPOKE_H * (fabs(across) < ST_SPOKE_W ? 1 - fabs(across) / ST_SPOKE_W : 0) + 100 + over;
+}
+
+static void walker(void)
+{
+    static const int angles[] = {5000, 21000, 40000, 61234};
+    for (unsigned k = 0; k < sizeof angles / sizeof angles[0]; k++) {
+        walk_from = angles[k];
+        /* down onto a spoke's roof from 30 over it: all across it, fast and slow. (In the ring's frame a point at rest
+           goes round the middle, from the frame's x toward its z, 8 units a tick 3500 out: a roof that turns away
+           falls faster than a slow drift follows, one that turns toward him comes up to meet him) */
+        for (int across = -105; across <= 105; across += 15)
+            for (int speed = 4; speed <= 40; speed += 12) {
+                walk_at("the walker went into a spoke's roof (the x spoke)", 3500, over_roof(3500, across, 30), across, 0, -speed, 0, across < -15 || (speed > 30 && across < 60) ? 1 : -1);
+                walk_at("the walker went into a spoke's roof (the -z spoke)", across, over_roof(4300, across, 30), -4300, 0, -speed, 0, across < -15 || (speed > 30 && across < 60) ? 1 : -1);
+            }
+        walk_at("the walker went into a spoke's roof, slanting", 3000, over_roof(3000, 0, 60), 20, 0, -12, -9, -1);
+        walk_at("the walker went into a spoke's roof, along it", 2400, over_roof(2400, -70, 40), -70, 9, -12, 0, 1);
+        /* up under a spoke */
+        for (int speed = 8; speed <= 40; speed += 16)
+            walk_at("the walker went into a spoke's underside", 3500, over_roof(3500, 200, -230), -40 - 8.05 * (30.0 / speed + 1), 0, speed, 0, 1);
+        /* a spoke that turns into a walker who hangs still beside it: at every height by it, his body reaching over it,
+           under it, both, or neither (then it goes by under or over him) */
+        for (int high = -330; high <= 260; high += 20) {
+            double over = over_roof(3600, 200, high);
+            walk_at("a spoke turned into the walker and went through him", 3600, over, -260, 0, 0, 0, high > -200 && high < 130 ? 1 : high < -200 || high > 130 ? 0 : -1);
+            walk_at("a spoke turned into the walker and went through him (far out)", -280, over_roof(5200, 200, high), -5200, 0, 0, 0, -1);
+        }
+        /* the ring: down onto its roof, up under its floor, out at its inner wall and in at its outer, and a corner of
+           its inner wall that turns into him; and out along its inner wall into where a spoke joins it */
+        walk_at("the walker went into the ring's roof", 4080, 1500, 4080, 0, -12, 0, 1);
+        walk_at("the walker went into the ring's roof (fast)", -4080, 1500, 4080, 0, -40, 0, 1);
+        walk_at("the walker went into the ring's floor", 4080, 300, -4080, 0, 25, 0, 1);
+        walk_at("the walker went into the ring's outer wall", 4800, 850, 4800, -9, 0, -9, 1);
+        walk_at("the walker went into the ring's inner wall", 3500, 850, 3500, 9, 0, 9, 1);
+        walk_at("the walker went into the ring's inner wall by a spoke", 3500, 1000, 3500, 9, 0, 9, 1);
+        walk_at("the ring's inner corner turned into the walker and went through him", 2150, 850, 5300, 0, 0, 0, 1);
+        /* and where there is nothing: down between two spokes inside the ring, and past the ring outside it */
+        walk_at("the walker", 2600, 1500, 2600, 0, -12, 0, 0);
+        walk_at("the walker", 5200, 1500, 5200, 0, -12, 0, 0);
     }
 }
 
@@ -377,9 +520,10 @@ int main(void)
         points();
     }
     carried();
+    walker();
     turn_ring(777);
     medal();
-    printf("deepest any hull point got on the way: %.1f\n", worst_depth);
+    printf("deepest any hull point got on the way: %.1f; any of the walker's: %.1f\n", worst_depth, walker_deepest);
     if (failures)
         printf("%d failures\n", failures);
     return failures != 0;

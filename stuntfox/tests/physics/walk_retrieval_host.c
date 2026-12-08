@@ -58,6 +58,9 @@ int sg_credit(int amount) { return amount; }
 void s2_ev(int event, int a, int b) { (void)event; (void)a; (void)b; }
 int s2_put_player(V3 p, int heading, int mode) { (void)p; (void)heading; (void)mode; return 0; }
 int penetrate(V3 p, Hit *h) { (void)p; (void)h; return 0; }
+u8 station_ring_step;
+int sg_ring_came(V3 from, V3 to, int first, Hit *h) { (void)from; (void)to; (void)first; (void)h; return 0; }
+int sg_spoke_side(V3 from, V3 to, int first, int reach, Hit *h) { (void)from; (void)to; (void)first; (void)reach; (void)h; return 0; }
 s32 space_factor(s32 height) { (void)height; return ONE; }
 void ship_settle(Ship *s) { (void)s; }
 void rag_pose(Rag *r, const M3 *m, V3 at, int s)

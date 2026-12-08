@@ -1165,10 +1165,14 @@ static int walls_meet(const Wall *w, int n, const s32 *a, const s32 *b, s32 *dee
     return met;
 }
 
-static V3 ring_frame(V3 d)                       /* d, from the station's middle, in the ring's own frame as it has turned */
+/* d, from the station's middle, in the ring's own frame as it has turned (back: as it stood that much of a turn ago;
+   fx.c's myaw makes the frame r = (cos, 0, -sin), f = (sin, 0, cos)) */
+static V3 ring_frame(V3 d, int back)
 {
-    const M3 *m = &station_ring;
-    return v3((m->r.x * d.x + m->r.z * d.z) >> 14, d.y, (m->f.x * d.x + m->f.z * d.z) >> 14);
+    s32 s = station_ring.f.x, c = station_ring.f.z;
+    if (back)
+        s = fsin(station_ring_a - back), c = fcos(station_ring_a - back);
+    return v3((c * d.x - s * d.z) >> 14, d.y, (s * d.x + c * d.z) >> 14);
 }
 
 /* how far out l (in the ring's frame) lies by the ring's flats: its walls' corners stand at 22.5 degrees and every 45 from
@@ -1188,12 +1192,16 @@ static s32 ring_out(V3 l, V3 *n)
 /* a point's way through a tick, from a to b (units from the station's middle; a is b to ask where it is now), against the
    ring and the spoke on b's side: 0 if clear. Else h->n, the way out, and h->dist, how far (fine); 2 if it came in from
    outside on the way (to be put back all of that: it may be through the part already), 1 if it was inside before.
-   Where a spoke runs into the ring a point can be in both: the one it is deeper in answers (the other the tick after) */
-static int ring_meet(V3 a, V3 b, Hit *h)
+   Where a spoke runs into the ring a point can be in both: the one it is deeper in answers (the other the tick after).
+   The way is taken in the ring's own frame, and the ring turns (once a frame, 14 units a tick at its rim): back says a
+   stood in the frame from that much of a turn ago (station_ring_step in the first tick after a turn). So a wall that
+   turned into a point that hung still is met as any other: the point is put back on it, pushed along, however thin
+   the part is there (a spoke's roof runs out to an edge) */
+static int ring_meet(V3 a, V3 b, int back, Hit *h)
 {
     if ((a.y >= SPOKE_TOP && b.y >= SPOKE_TOP) || (a.y <= ST_RING_Y0 && b.y <= ST_RING_Y0))
         return 0;
-    V3 la = ring_frame(a), lb = ring_frame(b), n, ns;
+    V3 la = ring_frame(a, back), lb = ring_frame(b, 0), n, ns;
     s32 A[3], B[3], deep = -1, ds;
     int came = 0, cs, k;
     A[0] = ring_out(la, &n), A[1] = a.y, A[2] = 0;
@@ -1279,9 +1287,49 @@ static int hub_parts_hit(s32 dx, s32 dy, s32 dz, Hit *h)
 int sg_station_hit(V3 p, Hit *h)
 {
     V3 d = vsub(vshr(p, FX), station_pos);
-    if (d.y > ST_RING_Y0 && d.y < SPOKE_TOP && iabs(d.x) < ST_RING_RO && iabs(d.z) < ST_RING_RO && ring_meet(d, d, h))
+    if (d.y > ST_RING_Y0 && d.y < SPOKE_TOP && iabs(d.x) < ST_RING_RO && iabs(d.z) < ST_RING_RO && ring_meet(d, d, 0, h))
         return 1;
     return hub_parts_hit(d.x, d.y, d.z, h);
+}
+
+/* ... and one of his points on its way through a tick, from one place to the other (fine units): 1 if it came into the
+   ring or a spoke on the way, with h->n and h->dist the way back onto the wall it came in by. He is slow, but a spoke's
+   roof thins out to an edge and the ring turns into him 14 units a tick: where a point is now does not say which wall
+   it came in by there (sg_station_hit's nearest would let him sink through the roof's lower half). back: how far the
+   ring has turned since `from` (station_ring_step, read and cleared once a tick by who asks) */
+int sg_ring_came(V3 from, V3 to, int back, Hit *h)
+{
+    V3 a = vsub(vshr(from, FX), station_pos), b = vsub(vshr(to, FX), station_pos);
+    if (b.y <= ST_RING_Y0 - 200 || b.y >= SPOKE_TOP + 200 || iabs(b.x) >= ST_RING_RO + 200 || iabs(b.z) >= ST_RING_RO + 200)
+        return 0;
+    return ring_meet(a, b, back, h) == 2;
+}
+
+/* ... and the line of his body, `reach` either way of his middle (which went from one place to the other this tick), up
+   and down. His points are 100 apart and a spoke's roof thins out to nothing at its edge: the edge would slip in between
+   two of them, and the roof then lift the upper against the underside holding the lower. So while his body reaches from
+   under a spoke's underside to over it, the spoke's side is a wall to its line: 1 if it came in over the edge this tick,
+   with h the way back out beside the spoke */
+int sg_spoke_side(V3 from, V3 to, int back, int reach, Hit *h)
+{
+    V3 a = vsub(vshr(from, FX), station_pos), b = vsub(vshr(to, FX), station_pos);
+    if (b.y <= ST_SPOKE_Y1 - reach || b.y >= SPOKE_TOP + reach || iabs(b.x) >= ST_RING_RI || iabs(b.z) >= ST_RING_RI)
+        return 0;
+    V3 la = ring_frame(a, back), lb = ring_frame(b, 0);
+    int zs = iabs(lb.x) < iabs(lb.z);                     /* (the spoke on his side, as in ring_meet) */
+    s32 sg = (zs ? lb.z : lb.x) < 0 ? -1 : 1, w = (zs ? lb.z : lb.x) * sg;
+    s32 ua = zs ? la.x : la.z, ub = zs ? lb.x : lb.z, side = ua < 0 ? -1 : 1, over = b.y - SPOKE_FLOOR(w);
+    /* (his feet under the underside, or so little over it that their own way in would be taken for one through the
+       underside, walls_meet's skin; and his head over it) */
+    if (w <= ST_SPOKE_R0 || w >= ST_RING_RI || over <= -reach || over >= reach + 2 * WALL_SKIN)
+        return 0;
+    if (iabs(ub) >= ST_SPOKE_W || iabs(ua) < ST_SPOKE_W - WALL_SKIN)
+        return 0;                                         /* (beside it still; or he was over or under it before: its roof and underside have him) */
+    const M3 *m = &station_ring;
+    h->kind = SURF_DECK;
+    h->n = zs ? v3(m->r.x * side, 0, m->r.z * side) : v3(m->f.x * side, 0, m->f.z * side);
+    h->dist = (ST_SPOKE_W - ub * side) << FX;
+    return 1;
 }
 
 /* the Arwing's hull (ship.c's corners) against those parts, after ship_update has held it against everything else:
@@ -1354,10 +1402,12 @@ static void ring_parts(Ship *s, V3 start, const M3 *start_m)
 {
     Body *b = &s->b;
     V3 d = vsub(ship_at(s), station_pos), n;
+    int back = station_ring_step;                /* (the first tick since the ring turned: where the hull was is taken in the frame from before) */
+    station_ring_step = 0;
     /* only by the ring or a spoke: within the hull's reach and a tick's flight (430 and 300) of the ring's wall or a spoke's line */
     if (d.y <= ST_RING_Y0 - 800 || d.y >= SPOKE_TOP + 800 || iabs(d.x) >= ST_RING_RO + 800 || iabs(d.z) >= ST_RING_RO + 800)
         return;
-    V3 l = ring_frame(d);
+    V3 l = ring_frame(d, 0);
     s32 q = ring_out(l, &n);
     if (q >= RING_AO + 800 || (q <= RING_AI - 800 && iabs(l.x) >= ST_SPOKE_W + 800 && iabs(l.z) >= ST_SPOKE_W + 800))
         return;
@@ -1368,7 +1418,7 @@ static void ring_parts(Ship *s, V3 start, const M3 *start_m)
         for (int i = 0; i < 10; i++) {
             V3 r = mlocal(&b->m, hull_at[i]), r0 = mlocal(start_m, hull_at[i]);
             Hit h;
-            int k = ring_meet(vsub(vadd(vshr(start, FX), r0), station_pos), vsub(vadd(vshr(b->pos, FX), r), station_pos), &h);
+            int k = ring_meet(vsub(vadd(vshr(start, FX), r0), station_pos), vsub(vadd(vshr(b->pos, FX), r), station_pos), back, &h);
             if (!k)
                 continue;
             met = 1;
