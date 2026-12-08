@@ -322,6 +322,7 @@ static void horizon_v(const Ctx *c, const Lat *L, V3 *o, Ground2 p)
 
 #ifdef SPD_AB
 extern u32 spd_off;                 /* (render.c: an A/B build's bits that turn speedups off, to check them by) */
+extern u32 spd_off2;                /* (2048: the patch's 8-cell blocks only from PL_CITY_OFF up, as before) */
 #endif
 
 static Ground2 ground_cut(Ground2 a, Ground2 b, s32 da, s32 db)
@@ -788,8 +789,15 @@ static void patch(const Ctx *c)
     L->line = hi ? L->grid.high.line : L->grid.low;
     if (hi)
         L->grid.high.ready = 0;
-    /* (while the city is still drawn, over the patch, its fine blocks near us are not seen: 16 cells blocks only) */
-    const int fine = c->alt >= PL_CITY_OFF;
+    /* The 8-cell blocks near us at every height the patch is drawn from, under the city's own buildings as they come in
+       (world_draw). They were 16-cell blocks only from PL_CITY_OFF down, as if the city hid them, but its streets are the
+       patch there: diving past 12000 the ground under us went from 8-cell blocks (a river's blue) to 16-cell ones (the
+       land's grey) in one picture, the whole screen from over it */
+    int fine = 1;
+#ifdef SPD_AB
+    if (spd_off2 & 2048)
+        fine = c->alt >= PL_CITY_OFF;
+#endif
     lat(L, c, hi ? 2 : !fine);
     L->h.radius = pl_radius(c->qmax);
     surround(L);

@@ -118,10 +118,12 @@ extern u32 spd_off, spd_off2;          /* (render.c: an A/B build's bits that tu
 #define CAM_RULES (!(spd_off2 & 2))    /* (the camera's swing, the station and the slow-picture cut, below) */
 #define CAM_ROOMY (!(spd_off2 & 128))  /* (the Arwing's camera kept clear of the buildings and the ground, cam_room) */
 #define CAM_HIDE (!(spd_off2 & 256))   /* (the Arwing left out with the camera in it, draw_ship) */
+#define DEAD_CAM (!(spd_off2 & 4096))  /* (the shot-down Arwing's camera eased and turned to the bay, camera_update) */
 #else
 #define CAM_RULES 1
 #define CAM_ROOMY 1
 #define CAM_HIDE 1
+#define DEAD_CAM 1
 #endif
 #define CANARY 0x4b454550          /* "KEEP" */
 
@@ -1195,8 +1197,11 @@ static V3 cam_room(V3 c)
 }
 
 static V3 cam_focus;                               /* what the camera looks at (the man, the car, the Arwing) */
+/* free: 1 the player swings it round and zooms (cam_yaw, cam_zoom); 2 that, and it eases an eighth of the way a picture,
+   not a quarter, and its aim with it (the shot-down Arwing's, camera_update) */
 static void camera_look(V3 pos, V3 fwd, V3 up, s32 dist, s32 height, s32 aim_up, s32 aim_fwd, int free)
 {
+    int slow = free == 2;
     if (free) {
         /* the player's orbit and zoom (see cam_yaw): swing the whole rig round the up axis */
         if (cam_yaw)
@@ -1214,13 +1219,14 @@ static void camera_look(V3 pos, V3 fwd, V3 up, s32 dist, s32 height, s32 aim_up,
         cam_off = want;
     else {
         V3 was = cam_off;
-        cam_off = vadd(cam_off, vshr(vsub(want, cam_off), 2));
+        int sh = slow ? 3 : 2;
+        cam_off = vadd(cam_off, vshr(vsub(want, cam_off), sh));
         if (mode == FLY && CAM_RULES) {
             /* Thrown round (off a wall in a crash, or far on after a slow picture), the Arwing's camera eased straight
                across to its new place, under the Arwing: its fins and its underside over the picture for a picture or
                two. It swings round at its distance instead, and from nearly the far side it goes there at once. (Only a
                swing of 68 degrees or more: in a turn it lags far less, and that picture is as it was.) */
-            s32 lo = vlen(was), lw = vlen(want), l = vlen(cam_off), lm = lo + ((lw - lo) >> 2);
+            s32 lo = vlen(was), lw = vlen(want), l = vlen(cam_off), lm = lo + ((lw - lo) >> sh);
             if (l < lm - (lm >> 3)) {
                 if ((was.x * want.x + was.y * want.y + was.z * want.z) / 16 * 10 < -(lo * lw / 16) * 9 || !l)
                     cam_off = want;
@@ -1238,7 +1244,7 @@ static void camera_look(V3 pos, V3 fwd, V3 up, s32 dist, s32 height, s32 aim_up,
         cam_off.x = fsin(yaw) * r >> 14;
         cam_off.z = fcos(yaw) * r >> 14;
     }
-    cam_up = cam_cut ? up : vnorm(vadd(cam_up, vshr(vsub(up, cam_up), 2)));
+    cam_up = cam_cut ? up : vnorm(vadd(cam_up, vshr(vsub(up, cam_up), slow ? 3 : 2)));
     int cut = cam_cut;
     cam_cut = 0;
     cw = vadd(pos, cam_off);
@@ -1300,6 +1306,8 @@ static void camera_look(V3 pos, V3 fwd, V3 up, s32 dist, s32 height, s32 aim_up,
         cw = cam_room(cw);
     sw_cam_clear(&cw);                            /* (out of the moon and the rocks on a space walk) */
     V3 target = vadd(pos, vadd(vscale(up, aim_up), vscale(fwd, aim_fwd)));
+    if (slow && !cut)                             /* (on from the eased camera, and from its eased up: no jump) */
+        target = vadd(pos, vadd(vscale(cam_up, aim_up), vscale(vnorm(vsub(vscale(cam_up, 250), cam_off)), aim_fwd)));
     cam.pos = cw;
     cam.m.f = vsub(target, cw);
     cam.m.u = cam_up;
@@ -1413,16 +1421,35 @@ static void camera_update(const u8 *me)
         camera_look(vadd(sg_pad(), vadd(vscale(m.r, 467), vscale(m.f, 903))), m.f, level, 2018, 360, -70, 0, 0);
     } else if (mode == FLY) {
         V3 up = ship.b.m.u, fwd = ship.b.m.f;
-        if (sg_state == SG_DEAD) {
-            up = level;                                /* (a wreck rolling over: the camera does not; */
-            if (iabs(cam.m.f.x) + iabs(cam.m.f.z) > ONE / 8)   /* nor round with its tumbling nose, */
-                fwd = vnorm(v3(cam.m.f.x, 0, cam.m.f.z));      /* 40-60 degrees a frame: its own heading) */
-        } else if ((ship.b.pos.y >> FX) < SPACE_HI)    /* half the bank, like Star Fox; over on its side */
-            up = vnorm(vadd(up, v3(0, up.y >= ONE / 2 ? ONE : up.y > 0 ? 2 * up.y : 0, 0)));
-                                                       /* and on over a loop, all of it (no flip at the top) */
         /* (docking, lower: 250 over the Arwing it went through the station's ring, the screen
            grey, then orange, for half a second) */
-        camera_look(vshr(ship.b.pos, FX), fwd, up, 950, sg_state == SG_DOCKING ? 100 : 250, 110, 250, 1);
+        s32 height = sg_state == SG_DOCKING ? 100 : 250, turn = DEAD_CAM ? sg_tow_turn() : -1;
+        if (turn >= 0) {
+            /* Shot down, and on to the bay's mouth after the tow. The wreck rolls over, the camera does not, nor round
+               with its tumbling nose. It went at once from behind a diving Arwing to level, 250 over the wreck, and down
+               with it: in two pictures the street came up at the lens, darker, then lighter (and at the bay's mouth the
+               docking swung it right round over the wreck in a third of a second, looking straight down at the city on
+               the way). Now its place and its aim go an eighth of the way a picture (camera_look); its height over the
+               wreck and its way are kept while the wreck falls; on the tow it comes down to 250 and swings slowly round
+               to look the docking's way in, at the bay (sg_tow_turn: no more than 45 degrees ahead of where it is) */
+            s32 yaw = iabs(cam_off.x) + iabs(cam_off.z) > 64 ? fatan2(-cam_off.x, -cam_off.z) : fatan2(fwd.x, fwd.z);
+            yaw += clamp((s16)(32768 - yaw) * turn >> 14, -8192, 8192);
+            up = level;
+            fwd = v3(fsin(yaw), 0, fcos(yaw));
+            if (sg_state == SG_DEAD) {
+                height = clamp(cam_off.y, 250, 950);
+                height += (250 - height) * turn >> 14;
+            }
+        } else {
+            if (sg_state == SG_DEAD) {
+                up = level;                            /* (a wreck rolling over: the camera does not; */
+                if (iabs(cam.m.f.x) + iabs(cam.m.f.z) > ONE / 8)   /* nor round with its tumbling nose, */
+                    fwd = vnorm(v3(cam.m.f.x, 0, cam.m.f.z));      /* 40-60 degrees a frame: its own heading) */
+            } else if ((ship.b.pos.y >> FX) < SPACE_HI)    /* half the bank, like Star Fox; over on its side */
+                up = vnorm(vadd(up, v3(0, up.y >= ONE / 2 ? ONE : up.y > 0 ? 2 * up.y : 0, 0)));
+                                                       /* and on over a loop, all of it (no flip at the top) */
+        }
+        camera_look(vshr(ship.b.pos, FX), fwd, up, 950, height, 110, 250, turn >= 0 ? 2 : 1);
     } else if (me) {
         M3 m;
         myaw(&m, entity_heading(me));

@@ -677,7 +677,8 @@ static void docking(Ship *s)
    the hangar */
 #define TUMBLE 45                                /* ticks before the beam has it */
 static V3 tow_from;
-static s32 tow_len;                              /* ticks of the tow */
+static u8 tow_len;                               /* ticks of the tow (90 to 240); 1 while the docking takes the
+                                                    wreck on from it, to the mouth (sg_tow_turn) */
 
 static void tow(Ship *s)
 {
@@ -704,6 +705,7 @@ static void tow(Ship *s)
         b->pos = v3(to.x << FX, to.y << FX, to.z << FX);
         sg_state = SG_DOCKING;                   /* (on in, past the mouth, to the pad) */
         dock_stage = 1;
+        tow_len = 1;
         st_t = 0;
         return;
     }
@@ -2883,4 +2885,21 @@ int sg_launch(void)
     st_t = 0;
     note(job ? "LAUNCH! Good hunting." : "LAUNCH! Jobs on the board pay credits.");
     return 1;
+}
+
+/* For the camera (merge.c camera_update): -1 but while the wreck tumbles (0), is towed, and is taken on to the bay's
+   mouth after the tow (ONE). On the tow, from a fifth of the way to four fifths, 0 up to ONE smoothly: the camera swings
+   round to look the docking's way in, at the bay (it looked the way the Arwing had flown, often away from the
+   station, and the docking swung it right round when it took over) */
+s32 sg_tow_turn(void)
+{
+    if (sg_state == SG_DEAD) {
+        s32 k = st_t <= TUMBLE || tow_len < 90 ? 0 : (st_t - TUMBLE) * ONE / tow_len;
+        k = imax(0, imin(ONE, (k - ONE / 5) * 5 / 3));
+        return (k * k >> 14) * (3 * ONE - 2 * k) >> 14;
+    }
+    if (sg_state == SG_DOCKING && dock_stage == 1 && tow_len == 1)
+        return ONE;
+    tow_len = 0;                                 /* (past the mouth: a docking of the player's is not the tow's) */
+    return -1;
 }

@@ -910,7 +910,8 @@ u32 spd_off2;                      /* A/B: more of them (1 a column's piece of t
                                       128 the Arwing's camera kept clear of buildings, merge.c CAM_ROOMY; 256 the Arwing left out with
                                       the camera in it, merge.c CAM_HIDE; 512 smoke turning slowly and smoke and the wreck's pieces kept
                                       small up close, spacegame.c NEAR_SMOKE; 1024 the reach by building under the planet's patch,
-                                      citydraw.c PATCH_CUT) */
+                                      citydraw.c PATCH_CUT; 2048 the patch's 8-cell blocks only from PL_CITY_OFF up, planet.c;
+                                      4096 the shot-down Arwing's camera eased and turned to the bay, merge.c DEAD_CAM) */
 u16 spd_cnt[8] SCRATCH2;           /* A/B: counts for the checks (planet.c; in scratch RAM, out of the memory guard's keep: read them within a frame) */
 static void raster_ab(const Poly *p)
 {
