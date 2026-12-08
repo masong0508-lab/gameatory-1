@@ -31,6 +31,12 @@ void tex_vrun4(u8 *dst, int n, u32 uv, u32 duv, const u8 *tile, const u8 *lut);
    2^30 / the step per texel (two pixels), and how far the rows reach (units, 0: no ground) */
 #if defined(__arm__) && !defined(PS1)
 #define ROWS_MEMO                           /* (the GBA game: a frame may keep the last one's, see tex_frame) */
+#ifdef MERGE
+/* (there gix and giz live in gt, kept with their rows; these two stay, unused, with their names and sizes: the PS1
+   build, which has no ROWS_MEMO, pins its own gix and giz to the GBA game's by name (ps1/merged/pin.py), and
+   without twins here they would go into its native code's region instead) */
+static u32 gix[80] SCRATCH2 __attribute__((used, retain)), giz[80] SCRATCH2 __attribute__((used, retain));
+#endif
 #else
 static u32 gix[80] SCRATCH2, giz[80] SCRATCH2;
 #endif
