@@ -499,12 +499,9 @@ __asm__(".section " ROWS_SECTION ",\"ax\",%progbits\n"
 "    .text\n");
 
 /* rows_frame's set-up (a copy of the one below, which the PS1 runs and an A/B build checks this by: keep them alike),
-   its rows by tex_rows_asm */
-#ifdef SPD_AB
-static void rows_new(void)                      /* (in ROM in an A/B build: hot4 holds rows_frame there) */
-#else
-HOT4 static void rows_new(void)
-#endif
+   its rows by tex_rows_asm. (In ROM: once a frame, a few hundred cycles more than from fast RAM; hot4 holds rows_frame
+   in an A/B build and tex_vcol in a release one) */
+static void rows_new(void)
 {
     V3 r = cam.m.r, u = cam.m.u, f = cam.m.f;
     int on = tex_on && camy <= TEX_TOP;
@@ -1314,6 +1311,96 @@ HOT static const TexWall *wall_copy(TexWall *d, const TexWall *s)
         ((u32a *)d)[i] = ((const u32a *)s)[i];
     return d;
 }
+
+/* A piece of a column with tiles, its rows in one call: the pairs (tex_vrun's run, row2 240) and an odd last row (its
+   second call, row2 0), two texels a turn. The same texels to the same pixels (the odd row's once, not twice to one
+   place), 2 cycles a texel less and no second call (a wall seen banking: 5 600 texels a frame in 450 calls, 160 of
+   them a lone row). n rows; lut, if not 0, darkens them. (Release: in hot4, rows_new being in ROM; A/B build: in hot6b,
+   its loop without a lut in hot4, and spd_off2's bit 1 turns it off) */
+void tex_vcol(u8 *dst, int n, u32 uv, u32 duv, const u8 *tile, const u8 *lut);
+#ifdef SPD_AB
+extern u32 spd_off2;
+#define VCOL_SECTION ".iwram6b"
+#define VCOL_SECTION2 ".iwram4"
+#else
+#define VCOL_SECTION ".iwram4"
+#define VCOL_SECTION2 ".iwram4"
+#endif
+__asm__(".section " VCOL_SECTION ",\"ax\",%progbits\n"
+"    .arm\n"
+"    .balign 4\n"
+"    .global tex_vcol\n"
+"    .type tex_vcol, %function\n"
+"tex_vcol:\n"
+"    push    {r4-r9, lr}\n"
+"    ldr     r4, [sp, #28]\n"               /* tile */
+"    ldr     r7, [sp, #32]\n"               /* lut */
+"    mov     r5, #0x3e0\n"
+"    mov     r9, #480\n"
+"    subs    r1, r1, #4\n"                  /* four rows (two texels) a turn */
+"    blt     .Lvc_tail\n"
+"    cmp     r7, #0\n"
+"    beq     .Lvc_plain\n"
+".Lvc_lut:\n"
+"    and     r6, r5, r2, lsr #6\n"
+"    orr     r6, r6, r2, lsr #27\n"
+"    ldrb    r6, [r4, r6]\n"
+"    add     r2, r2, r3\n"
+"    and     r8, r5, r2, lsr #6\n"
+"    orr     r8, r8, r2, lsr #27\n"
+"    ldrb    r8, [r4, r8]\n"
+"    add     r2, r2, r3\n"
+"    ldrb    r6, [r7, r6]\n"
+"    ldrb    r8, [r7, r8]\n"
+"    orr     r6, r6, r6, lsl #8\n"
+"    orr     r8, r8, r8, lsl #8\n"
+"    strh    r6, [r0, #240]\n"
+"    strh    r6, [r0], r9\n"
+"    strh    r8, [r0, #240]\n"
+"    strh    r8, [r0], r9\n"
+"    subs    r1, r1, #4\n"
+"    bge     .Lvc_lut\n"
+".Lvc_tail:\n"
+"    adds    r1, r1, #4\n"                  /* 0 to 3 rows left */
+"    beq     .Lvc_done\n"
+"1:  and     r6, r5, r2, lsr #6\n"
+"    orr     r6, r6, r2, lsr #27\n"
+"    ldrb    r6, [r4, r6]\n"
+"    add     r2, r2, r3\n"
+"    cmp     r7, #0\n"
+"    ldrbne  r6, [r7, r6]\n"
+"    orr     r6, r6, r6, lsl #8\n"
+"    cmp     r1, #1\n"
+"    strhne  r6, [r0, #240]\n"              /* (the texel's second row, if it has one) */
+"    strh    r6, [r0], r9\n"
+"    subs    r1, r1, #2\n"
+"    bgt     1b\n"
+".Lvc_done:\n"
+"    pop     {r4-r9, lr}\n"
+"    bx      lr\n"
+"    .size tex_vcol, .-tex_vcol\n"
+"    .section " VCOL_SECTION2 ",\"ax\",%progbits\n"
+"    .arm\n"
+"    .balign 4\n"
+".Lvc_plain:\n"                             /* (no lut) */
+"    and     r6, r5, r2, lsr #6\n"
+"    orr     r6, r6, r2, lsr #27\n"
+"    ldrb    r6, [r4, r6]\n"
+"    add     r2, r2, r3\n"
+"    and     r8, r5, r2, lsr #6\n"
+"    orr     r8, r8, r2, lsr #27\n"
+"    ldrb    r8, [r4, r8]\n"
+"    add     r2, r2, r3\n"
+"    orr     r6, r6, r6, lsl #8\n"
+"    orr     r8, r8, r8, lsl #8\n"
+"    strh    r6, [r0, #240]\n"
+"    strh    r6, [r0], r9\n"
+"    strh    r8, [r0, #240]\n"
+"    strh    r8, [r0], r9\n"
+"    subs    r1, r1, #4\n"
+"    bge     .Lvc_plain\n"
+"    b       .Lvc_tail\n"
+"    .text\n");
 #endif
 HOT void tex_wall(u8 *back, const s16 *xy, int n, const TexWall *t, int color)
 {
@@ -1423,6 +1510,16 @@ HOT void tex_wall(u8 *back, const s16 *xy, int n, const TexWall *t, int color)
                 tex_vrun4(dd, L >> 2, uv, duv << 1, tile, t->lut);
                 dd += 960 * (L >> 2), uv += (duv << 1) * (L >> 2), left = L & 3;
             }
+#if defined(__arm__) && !defined(PS1)
+#ifdef SPD_AB
+            if (!(spd_off2 & 1))
+#endif
+            {
+                if (left)
+                    tex_vcol(dd, left, uv, duv, tile, t->lut);
+                left = 0;
+            }
+#endif
             if (left >> 1) {
                 tex_vrun(dd, left >> 1, uv, duv, tile, t->lut, 240);
                 dd += 480 * (left >> 1), uv += duv * (left >> 1);
