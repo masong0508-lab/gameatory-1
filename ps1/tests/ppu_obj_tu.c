@@ -43,6 +43,7 @@ u32 CAT(TU,run)(const u8 *o,const u8 *tiles,u16 dispcnt,u16 bg2cnt,u16 bldcnt,u1
   memcpy(oam_mem,o,1024); memcpy(vram+0x14000,tiles,0x4000);
   io[0]=dispcnt; io[6]=bg2cnt; io[0x28]=bldcnt; io[0x29]=blda; now=t;
   rec=out; nrec=0; maxrec=max;
+  pp_nobj=0;                     /* (pp_obj leaves it as it was when it draws no sprites) */
   pp_obj();
   *nobj=pp_nobj;
   return nrec;
