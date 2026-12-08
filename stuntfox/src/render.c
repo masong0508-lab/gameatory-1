@@ -854,7 +854,8 @@ HOT static void raster(const Poly *p)
 #endif
 #if defined(RASTER_ASM) && defined(SPD_AB)
 u32 spd_off;                       /* A/B: bits turn speedups off (1 raster.s, 2 glyph.s, 4 planet clip, 8 tile cull, 16 star skip, 32 table roots, 64 sky cut, 128 rock list, 256 rocks out of sight spin);
-                                      the city's look (render.h LOOK_*): 0x10000 the island by r_ground, 0x20000 a building's corners exact, 1 << 28 a wall's far end grown, 1 << 29 a deck's underside in its tiles' shade;
+                                      the city's look (render.h LOOK_*): 0x10000 the island by r_ground, 0x20000 a building's corners exact, 1 << 28 a wall's far end grown, 1 << 29 a deck's underside in its tiles' shade,
+                                      1 << 30 what is in the way left out by the box alone (citydraw.c in_the_way);
                                       the city's speed: 0x800 flat ground runs by fill_trap, 0x1000 the sky's bands end at the ground, 0x2000 the rows' tables kept,
                                       0x4000 wall_split in fast RAM, 0x8000 lots that paint nothing left out, 0x80000 the far sectors' loop, 0x100000 ramps out of view,
                                       0x200000 corners an axis at a time, 0x400000 a wall's record copied to the stack (and, only with -DSPD_COVER, bits 23..25: a proposal, see occlude) */
