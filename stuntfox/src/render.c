@@ -913,7 +913,7 @@ u32 spd_off2;                      /* A/B: more of them (1 a column's piece of t
                                       citydraw.c PATCH_CUT; 2048 the patch's 8-cell blocks only from PL_CITY_OFF up, planet.c;
                                       4096 the shot-down Arwing's camera eased and turned to the bay, merge.c DEAD_CAM; 8192 the tow
                                       along from the start, not first up over the roofs, spacegame.c TOW_CLEAR; 16384 the
-                                      camera held over the roofs while the tow lifts a wreck it was pulled in to, merge.c TOW_HOLD) */
+                                      camera held over the roofs while the tow lifts a wreck up out of a street, merge.c TOW_HOLD) */
 u16 spd_cnt[8] SCRATCH2;           /* A/B: counts for the checks (planet.c; in scratch RAM, out of the memory guard's keep: read them within a frame) */
 static void raster_ab(const Poly *p)
 {

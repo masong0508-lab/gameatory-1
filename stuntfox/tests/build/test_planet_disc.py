@@ -168,7 +168,7 @@ HARNESS = r'''
 #include <sys/mman.h>
 #define MERGE
 #include "gba.h"
-u32 spd_off;                        /* an A/B build's switches and counts (render.c has them on the GBA alone) */
+u32 spd_off, spd_off2;              /* an A/B build's switches and counts (render.c has them on the GBA alone) */
 u16 spd_cnt[8];
 #include "render.c"
 #include "planet.c"

@@ -499,9 +499,11 @@ static int consecutive_footprints(void)
 static int exact_geometry(void)
 {
     if (budget(2)) return 1;
-    /* Ordered colours, vertex counts and all projected coordinates below
-       the threshold for subdividing map rectangles. */
-    if (geometry_hash != UINT64_C(0xa0f2046d7775c59b)) {
+    /* Ordered colours, vertex counts and all projected coordinates of the
+       low views, the map rectangles near us subdivided at every height
+       (8-cell blocks: diving past PL_CITY_OFF the ground no longer changes
+       from 8-cell to 16-cell blocks in one picture). */
+    if (geometry_hash != UINT64_C(0xa13e0148d2cd41af)) {
         fprintf(stderr, "150-view low-altitude horizon geometry changed: %016llx\n",
                 (unsigned long long)geometry_hash);
         return 1;

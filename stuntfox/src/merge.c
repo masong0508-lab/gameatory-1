@@ -1475,8 +1475,11 @@ static void camera_update(const u8 *me)
             c = vadd(v3(from.x, hy, from.z), rel);
         }
         int hold = hy - from.y >= 1000;
-        if (hold && at.y >= hy && cam.pos.x == c.x && cam.pos.y == c.y && cam.pos.z == c.z)
-            cam_off = vsub(c, at);                     /* (up: on from where it waited) */
+        if (hold && at.y >= hy && cam.pos.x == c.x && cam.pos.y == c.y && cam.pos.z == c.z) {
+            cam_off = vsub(c, at);                     /* (up: on from where it waited, */
+            if (cam_off.y < rel.y)                     /* or as high over it, the way it looked: the wreck goes up a */
+                cam_off.y = rel.y;                     /* thousand a picture by then, past the camera, which looked up) */
+        }
         camera_look(at, fwd, up, 950, height, 110, 250, turn >= 0 ? 2 : 1);
         if (hold && at.y < hy) {
             cam_off = vsub(c, at);
