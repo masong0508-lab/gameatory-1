@@ -35,10 +35,13 @@ typedef struct {
     s32 dmax;                      /* ... and not squared (units) */
 } Fr;
 static Fr *fr;
+/* (Fields only the GBA game uses go last: the compiler splits this struct into one variable per field it uses (pl.0, pl.1, ...),
+   and the PS1 disc keeps its native code's pieces at the GBA build's addresses by those names, so the fields both use must come
+   first, in the same order, or the PS1 build stops: ps1/merged/place.py "bigger than its GBA twin".) */
 static struct {
     u8 cover;                      /* the patch stands in for the island (with a hair of hysteresis) */
-    u8 skip;                       /* pl_draw to patch, for the one patch that follows: Lat's skip */
     u32 t;                         /* frames, for the clouds' drift */
+    u8 skip;                       /* pl_draw to patch, for the one patch that follows: Lat's skip (GBA only) */
 } pl;
 
 static u8 map_now;
