@@ -562,15 +562,64 @@ static int fly_to(Ship *s, V3 to, s32 top)
     return 0;
 }
 
+/* The beam's way round to the side of the mouth (from the station's middle, units). It flies straight, through
+   nothing: from behind or over the station that straight line went through the spokes, a solar wing and the hub, and
+   the camera behind the ship through a spoke (two or three frames of its gray over the whole screen). So the straight
+   way is taken only when it keeps out of the station's parts with 400 to spare for the hull and the camera: the ring
+   and the spokes' band (round the middle to 7000 out by the octagon measure, heights 300 to 1650: the spokes turn, so
+   all of it), the hub, the solar wings, the keel, the tower and the mast. Else the next corner of a way round that does:
+   up over the band (or down under it, where no part is under him), down under the hub and the keel (from under them),
+   straight out past the ring at that height (out from the middle, it stays clear of all that it is clear of now), down
+   to the side waypoint's height, round to the side, and in */
+#define DOCK_OUT 7600
+static int dock_under(V3 p)                      /* over or under the hub or a solar wing (with that room) */
+{
+    s32 ax = iabs(p.x), az = iabs(p.z);
+    return (ax < HUB_HX + 400 && az < HUB_HZ + 400) || (ax < ST_WING_X + 400 && az < ST_WING_Z + 400);
+}
+
+static int dock_blocked(V3 p)
+{
+    s32 ax = iabs(p.x), az = iabs(p.z), q = imax(imax(ax, az), (ax + az) * 11585 >> 14);
+    return (q < 7000 && p.y > 300 && p.y < 1650)                                              /* the ring, the spokes */
+        || (ax < HUB_HX + 400 && az < HUB_HZ + 400 && p.y > -HUB_HY - 400 && p.y < HUB_HY + 400)  /* the hub */
+        || (ax < ST_WING_X + 400 && az < ST_WING_Z + 400 && p.y > ST_WING_Y0 - 400 && p.y < HUB_HY + 400)
+        || (ax < ST_KEEL_X + 400 && p.z > ST_KEEL_Z0 - 400 && p.z < ST_KEEL_Z1 + 400 && p.y > ST_KEEL_Y - 400 && p.y < 0)
+        || (q < ST_TOWER_R + 400 && p.y > 0 && p.y < ST_TOWER_Y + 400) || (q < 480 && p.y > 0 && p.y < ST_MAST_Y + 400);
+}
+
+static V3 dock_way(V3 p, V3 w)
+{
+    int clear = 1;
+    for (int i = 0; i <= 32 && clear; i++)
+        clear = !dock_blocked(v3(p.x + (w.x - p.x) * i / 32, p.y + (w.y - p.y) * i / 32, p.z + (w.z - p.z) * i / 32));
+    if (clear)
+        return w;
+    s32 ax = iabs(p.x), az = iabs(p.z), q = imax(imax(ax, az), (ax + az) * 11585 >> 14);
+    if (q >= DOCK_OUT - 200)                     /* out past the ring: to the waypoint's height, then round to the side */
+        return iabs(p.y - w.y) > 40 ? v3(p.x, w.y, p.z) : v3(w.x > 0 ? DOCK_OUT : -DOCK_OUT, w.y, 0);
+    if (p.y > 300 && p.y < 1650 && q < 6650)     /* among the ring and the spokes: over them; under them where nothing is under him */
+        return v3(p.x, p.y >= 975 || dock_under(p) ? 1900 : 250, p.z);
+    if (p.y <= 300 && p.y > ST_KEEL_Y - 400 && dock_under(p))   /* under the hub or a wing: under the keel first */
+        return v3(p.x, ST_KEEL_Y - 500, p.z);
+    if (q < 16)
+        return v3(DOCK_OUT, p.y, 0);
+    s32 k = (DOCK_OUT << 12) / q;                /* (|x| and |z| are no more than q: no overflow) */
+    return v3(p.x * k >> 12, p.y, p.z * k >> 12);   /* out past the ring at this height */
+}
+
 static void docking(Ship *s)
 {
     st_t++;
     V3 rel = vsub(ship_at(s), station_pos);
     V3 mouth = vadd(station_pos, v3(0, (BAY_Y0 + BAY_Y1) / 2, HUB_HZ + 3000));
-    if (dock_stage == 0) {                       /* round the side, clear of the hub */
-        V3 w = vadd(station_pos, v3(rel.x >= 0 ? 4600 : -4600, -150, HUB_HZ + 3000));
-        face(s, dir_of(vsub(w, ship_at(s))), 3);
-        if (fly_to(s, w, 90))
+    if (dock_stage == 0) {                       /* round the side, clear of the hub (and the ring, its spokes, the wings) */
+        V3 side = v3(rel.x >= 0 ? 4600 : -4600, -150, HUB_HZ + 3000), t = dock_way(rel, side), d = vsub(t, rel);
+        if (iabs(d.y) > iabs(d.x) + iabs(d.z))  /* lifted or lowered: the nose stays level, toward the side (never straight up) */
+            d = v3(side.x - rel.x, 0, side.z - rel.z);
+        if (d.x | d.y | d.z)
+            face(s, dir_of(d), 3);
+        if (fly_to(s, vadd(station_pos, t), 90) && t.x == side.x && t.y == side.y && t.z == side.z)
             dock_stage = 1;
     } else if (dock_stage == 1) {                /* in front of the mouth */
         face(s, dir_of(vsub(mouth, ship_at(s))), 3);
