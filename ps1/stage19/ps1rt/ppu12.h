@@ -24,9 +24,31 @@
 #define PP_ROW       ((u8*)(PP_MEM+0x800))         /* 512 B row buffer */
 #define PP_STG       ((u32*)(PP_MEM+0x800))        /* 2 KiB staging buffer for DMA uploads (the row buffer's space; never used at the same time) */
 /* stage 19 picture area: the GBA's 160 lines go to PS1 lines 8..231 of the 240-line buffer, the 224-line area every TV and DuckStation's default
-   crop ("Only Overscan Area") show; lines 0..7 and 232..239 are black.  Horizontally unchanged: 240 GBA pixels over 320. */
+   crop ("Only Overscan Area") show; lines 0..7 and 232..239 are black. */
 #define PP_Y0 8
 #define PP_H  224
+/* Columns (the look of the city, test disc 7): pp_wide says how the picture's 240 columns go on the screen.
+   0 (the default): the PS1's 256-pixel mode, one PS1 column for each GBA column, at columns 8..247 with 8 black columns either side.
+   1: as up to test disc 6, the 320-pixel mode with the 240 columns stretched over 320 by nearest neighbour: every third column comes out
+   twice as wide, so text is ragged and an edge changes its width as it moves; the picture is 6 % wider on the screen.
+   One column each also puts the whole picture inside every crop an emulator or a TV makes, and the page quad and the sprite quads cover
+   a quarter less of the frame buffer (GPU time).  rt.c owns pp_wide; PP_VMODE notes a change before a picture is drawn, and the video
+   mode changes in the vertical blank that shows that picture.  It is a variable only on the Star-FlyBack disc, and the constant 1 for
+   every other build of this file: nothing changes there.
+   PP_SX: GBA column -> PS1 column of a sprite's edge; PP_AX: the same from 1/16 pixels (rotated sprites). */
+#ifndef PP_VMODE              /* (compiled without rt.c, the native tests: PP_TEST_WIDE says which mapping they try, the narrow one unless given) */
+#ifdef PP_TEST_WIDE
+#define pp_wide 1u
+#else
+#define pp_wide 0u
+#endif
+#define PP_VMODE() ((void)0)
+#endif
+#define PP_FBW (pp_wide?320:256)
+#define PP_X0  (pp_wide?0:8)
+#define PP_X1  (pp_wide?320:248)
+#define PP_SX(x) (pp_wide?(x)*4/3:8+(x))
+#define PP_AX(v) (pp_wide?PP_FDIV((v)*4,48):8+PP_FDIV((v),16))
 /* floor division by a positive constant for values > -2^20 */
 #define PP_FDIV(v,d) ((((v)+(d)*65536)/(d))-65536)
 /* GBA line -> PS1 line of a sprite tile's top edge: 160 -> 224, rounded: round(7y/5) = floor((14y+5)/10).  The GPU samples a textured polygon
@@ -51,6 +73,21 @@ static PpL0 pp_l0[2][20]; static u8 pp_nl0[2];
 static u32 pp_from, pp_disp, pp_lost, pp_n2, pp_n4, pp_nup, pp_nreset, pp_nfade, pp_ndisp, pp_bright=32, pp_nobj, pp_nl0max, pp_n6, pp_nfb;
 static u32 pp_nrb;
 static u32 pp_fade_w;                 /* last gfx_fade_flip whiten amount */
+#ifdef MERGED_NATIVE
+/* the sky by the GPU (below, before pp_draw): what each of the two pages' pictures has for a sky */
+#define PP_SKY 1
+#define PP_SKY_MARK 224u
+typedef struct { u8 on, n, soft, pad; u8 col[12]; s16 bnd[8]; s16 wr, wu, wf, f; } PpSky;
+static PpSky pp_sky[2];
+static u8 pp_sky_pg, pp_sky_cl;   /* the page sf_sky_band describes; 1 = the marker entry of the opaque CLUT in VRAM is transparent now */
+u32 pp_sky_sw=1, pp_nsky;         /* the switch; strips drawn (a counter for the rig) */
+#ifdef PP_AB
+u32 pp_ab;
+#endif
+#ifndef RTSPILL
+#define RTSPILL __attribute__((noinline))
+#endif
+#endif
 #define PPR(k) (DL[8+((k)&255)*8+(k)])
 #ifdef PPSTAMP
 u32 pp_tl[8];   /* TEST-ONLY (rc10 profile): RC1 lines in blit2, blit4, fade_flip, cluts, page upload+quad, obj */
@@ -152,6 +189,9 @@ static void pp_blit4(u32 img,int x,int y,u32 disp){
   (void)px; (void)py;
   if(x+w>240||y+h>160) return;
   u32 p=(disp&0x10)?0:1;
+#ifdef PP_SKY
+  if(w==240&&h==160) pp_sky[p].on=0;     /* the whole page covered: its picture, and with it its sky (below), is gone */
+#endif
   if(stride!=240){ static u32 once; if(!once){ once=1; dbg("PPU stride "); dec(stride); dbg("\n"); } }
   u8*pg=VRAM+(p?0xa000:0);
 #ifdef PP_ROMDIRECT
@@ -239,7 +279,11 @@ static PP_SECT void ppu_flush(void){
     else if(id==4){ PT0(t_); pp_blit4(e[1],(s32)e[2],(s32)e[3],pp_disp); pp_n4++; PTA(1,t_); }
     else if(id==1){ PT0(t_); pp_fade_flip(e[1]); PTA(2,t_); }
     else if(id==3){ for(int i=0;i<256;i++) *(volatile u16*)(PAL+2*i)=0; pp_nfb++; }   /* gfx_effect: 32 vblank steps scaling the BG palette to zero (the guest is not slowed down here: the BG palette is black from the call on) */
-    else if(id==6){ u32 p=(pp_disp&0x10)?0:1; u32*d=(u32*)(VRAM+(p?0xa000:0)); for(u32 i=0;i<9600;i++) d[i]=0; pp_nl0[p]=0; pp_n6++; }
+    else if(id==6){ u32 p=(pp_disp&0x10)?0:1; u32*d=(u32*)(VRAM+(p?0xa000:0)); for(u32 i=0;i<9600;i++) d[i]=0; pp_nl0[p]=0; pp_n6++;
+#ifdef PP_SKY
+      pp_sky[p].on=0;
+#endif
+    }
   }
   /* fade ramp: gfx_effect fades the screen to black over 32 steps, the next gfx_fade_flip brings it back (one step = one guest frame here) */
   if(pp_bright<32){ pp_bright+=4; if(pp_bright>32) pp_bright=32; }
@@ -269,7 +313,95 @@ static void pp_cluts(void){
   for(int b=0;b<16;b++) for(int k=0;k<16;k++){ u32 v=pp_col(*(volatile u16*)(PAL+0x200+2*(b*16+k)),pp_bright); PP_CLUT[512+b*16+k]=k?((v&0x7fff)|0x8000):0; }
   for(int i=0;i<256;i++){ u32 v=pp_col(*(volatile u16*)(PAL+0x200+2*i),pp_bright); PP_CLUT[768+i]=i?((v&0x7fff)|0x8000):0; }
   pp_vload(PS1_VRAM_PPU_CLUT_X,CLUT_Y,PS1_VRAM_PPU_CLUT_W,PS1_VRAM_PPU_CLUT_H,(const u32*)PP_CLUT,PS1_VRAM_PPU_CLUT_W*PS1_VRAM_PPU_CLUT_H/2);
+#ifdef PP_SKY
+  pp_sky_cl=0;                           /* (the opaque CLUT's marker entry holds its colour again: pp_draw) */
+#endif
 }
+#ifdef PP_SKY
+/* ---- the sky by the GPU (the look of the city, test disc 7).
+   Stunt Fox's renderer filled the background of a city picture with bands of four or five of Payback's blues, parallel to the horizon (stuntfox
+   src/render.c r_sky): flat stripes with hard edges, tilted stripes in a banked turn.  On the PS1 its r_sky hands the bands over instead
+   (sf_sky_open, sf_sky_band: the page they belong to, the horizon as the camera's up vector, each band's palette index and bound) and fills the
+   background with ONE index, PP_SKY_MARK.  pp_draw then draws the bands behind the page as Gouraud strips (15-bit colour, dithered: the colour
+   runs smoothly from band middle to band middle) and the page over them with a CLUT whose marker entry is transparent.
+   The marker is palette index 224: a colour the game's palette also holds under another index, that no texture of the city uses, and that
+   was never seen in a page of the city on foot, in a car or in the air (the rig's count over 1,370 pages before the change).
+   Stunt Fox draws nothing else with that index (render.h SF_SKY_KEEP).
+   A page keeps its sky as long as its picture stays: sf_sky_page (the renderer begins a new picture in that page) and a page cleared or
+   covered whole by Payback's 2D code (ppu_flush: draw ring ids 6 and 4) end it, nothing else does: a picture that stays on screen for
+   long (a slow frame while the disc is read, Pause) keeps its sky.  Every state is per page, so a picture shown again (the 100 ms
+   fallback present) is drawn exactly as before: no flicker.
+   pp_sky_sw: 1 = on (the rig's switch; 0 makes r_sky draw its own bands again, as up to test disc 6). */
+RTSPILL void sf_sky_page(int pg){ pp_sky[pg&1].on=0; }
+RTSPILL int sf_sky_open(u32 a,int wr,int wu,u32 wff){
+  u32 n=(a>>8)&15, m=(a>>16)&15; PpSky*s=&pp_sky[a&1];
+  if(!pp_sky_sw||n<2||n>9||m<1||m>n){ s->on=0; return 0; }
+  s->n=(u8)n; s->soft=(u8)m; s->wr=(s16)wr; s->wu=(s16)wu; s->wf=(s16)(wff&0xffff); s->f=(s16)(wff>>16); s->on=1; pp_sky_pg=(u8)(a&1);
+  return 1; }
+RTSPILL void sf_sky_band(int k,int col,int bnd){ PpSky*s=&pp_sky[pp_sky_pg]; if((u32)k<9){ s->col[k]=(u8)col; if(k<8) s->bnd[k]=(s16)(bnd>32767?32767:bnd<-32767?-32767:bnd); } }
+/* a palette entry as a GP0 colour word: each 5-bit channel at the middle of its 8 steps, so that the GPU's dither leaves a flat band flat */
+static RTSPILL u32 pp_sky_rgb(u32 i){ u32 c=pp_col(*(volatile u16*)(PAL+2*i),pp_bright); return (((c&31)<<3)|4)|((((c>>5)&31)<<3|4)<<8)|((((c>>10)&31)<<3|4)<<16); }
+static RTSPILL u32 pp_sky_mix(u32 a,u32 b,s32 num,s32 den){      /* a + (b - a) * num / den per channel, 0 <= num <= den */
+  if(a==b||num<=0) return a; if(num>=den) return b;
+  s32 f=(num>>8)*256/((den>>8)?(den>>8):1); if(f>256) f=256; u32 r=0;
+  for(int k=0;k<24;k+=8){ s32 x=(a>>k)&255, y=(b>>k)&255; r|=(u32)(x+(y-x)*f/256)<<k; }
+  return r; }
+static RTSPILL s32 pp_sky_fdiv(s32 n,s32 d){ s32 q=n/d; if((n%d)&&((n<0)!=(d<0))) q--; return q; }
+/* The elevation test of r_sky, on PS1 pixels: T(X,Y) = A*(X-CX) + B*(Y-CY) + K with A = 7*wr (the page's columns are PS1 columns; 21/4*wr
+   when they are stretched 4:3), B = -5*wu (224 lines for 160: 7/5), K = 7*f*wf; the line of elevation sine S is T = 7*f*S.  All in 32 bits:
+   |T| < 2^26.  One strip lies between two such lines, cut where they leave the picture: its corners are the lines' crossings of the
+   picture's left and right edge (a horizon nearer level than upright: |A| <= |B|) or of its top and bottom edge.  The values of T are held
+   inside the range the picture's corners span, so a corner is never more than the picture's width beside it or its height above or below
+   it.  The GPU draws no primitive taller than 511 lines: a strip that tall (one colour stop's run across a picture seen at 45 degrees
+   of roll) is halved along a line between its two, and its halves once more if need be (`split`: how often yet; the wide picture needs
+   both, tests/ppu_sky_native.c). */
+static RTSPILL void pp_sky_strip(s32 th,u32 ch,s32 tl,u32 cl,s32 A,s32 B,s32 K,int split){
+  const s32 CX=(PP_X0+PP_X1)/2, CY=PP_Y0+PP_H/2, HX=(PP_X1-PP_X0)/2, HY=PP_H/2;
+  s32 x[4], y[4];
+  if(th<=tl) return;
+  if((A<0?-A:A)<=(B<0?-B:B)){
+    x[0]=x[2]=CX-HX; x[1]=x[3]=CX+HX;
+    y[0]=CY+pp_sky_fdiv(th-K+A*HX,B); y[1]=CY+pp_sky_fdiv(th-K-A*HX,B); y[2]=CY+pp_sky_fdiv(tl-K+A*HX,B); y[3]=CY+pp_sky_fdiv(tl-K-A*HX,B);
+    s32 lo=y[0], hi=y[0]; for(int k=1;k<4;k++){ if(y[k]<lo) lo=y[k]; if(y[k]>hi) hi=y[k]; }
+    if(hi-lo>480&&split){ s32 tm=tl+(th-tl)/2; u32 cm=pp_sky_mix(ch,cl,th-tm,th-tl); pp_sky_strip(th,ch,tm,cm,A,B,K,split-1); pp_sky_strip(tm,cm,tl,cl,A,B,K,split-1); return; }
+    gp0c(0x38000000|ch); gp0p(XY(x[0],y[0])); gp0p(ch); gp0p(XY(x[1],y[1])); gp0p(cl); gp0p(XY(x[2],y[2])); gp0p(cl); gp0p(XY(x[3],y[3]));
+  } else {
+    y[0]=y[1]=CY-HY; y[2]=y[3]=CY+HY;
+    x[0]=CX+pp_sky_fdiv(th-K+B*HY,A); x[1]=CX+pp_sky_fdiv(tl-K+B*HY,A); x[2]=CX+pp_sky_fdiv(th-K-B*HY,A); x[3]=CX+pp_sky_fdiv(tl-K-B*HY,A);
+    gp0c(0x38000000|ch); gp0p(XY(x[0],y[0])); gp0p(cl); gp0p(XY(x[1],y[1])); gp0p(ch); gp0p(XY(x[2],y[2])); gp0p(cl); gp0p(XY(x[3],y[3]));
+  }
+  pp_nsky++;
+}
+/* The bands as colour stops, from the zenith down.  The first `soft` bands blend: band k has its own colour at its middle and runs to its
+   neighbours' from there (the top band from as far above its bound as the second band's middle lies below it, the last one likewise), so the
+   colour at a bound is about the mean of the two bands it parted.  The bands after them (planet.c: the planet's rim and ground under the
+   sky) keep their hard edges. */
+static RTSPILL void pp_sky_draw(const PpSky*s){
+  s32 st[20]; u32 sc[20]; int ns=0;
+  int n=s->n, m=s->soft; s32 f7=7*(s32)s->f;
+  s32 A=pp_wide?21*(s32)s->wr/4:7*(s32)s->wr, B=-5*(s32)s->wu, K=f7*s->wf;
+  s32 ext=(A<0?-A:A)*((PP_X1-PP_X0)/2)+(B<0?-B:B)*(PP_H/2), tmax=K+ext, tmin=K-ext;
+#define PP_SKY_MID(k) (((s32)s->bnd[(k)-1]+(s32)s->bnd[k])/2)
+  u32 c=pp_sky_rgb(s->col[0]);
+  st[ns]=0x7fffffff; sc[ns++]=c;
+  if(m>=2){ s32 s1=(n>=3)?PP_SKY_MID(1):(s32)s->bnd[0]-1024; st[ns]=2*(s32)s->bnd[0]-s1; sc[ns++]=c; }
+  for(int k=1;k<m;k++){
+    s32 v=(k<n-1)?PP_SKY_MID(k):(k>=2?2*(s32)s->bnd[k-1]-PP_SKY_MID(k-1):(s32)s->bnd[k-1]-1024);
+    st[ns]=v; sc[ns++]=pp_sky_rgb(s->col[k]); }
+  for(int k=m;k<n;k++){ c=sc[ns-1]; st[ns]=s->bnd[k-1]; sc[ns++]=c; st[ns]=s->bnd[k-1]; sc[ns++]=pp_sky_rgb(s->col[k]); }
+  c=sc[ns-1]; st[ns]=-0x7fffffff; sc[ns++]=c;
+#undef PP_SKY_MID
+  for(int i=0;i<ns;i++){ s32 v=st[i]; st[i]=v>=32768?tmax+1:v<=-32768?tmin-1:f7*v; }      /* sines -> T (the ends: beyond the picture) */
+  gp0c(0xE1000000|(1<<7)|(1<<9)|(1<<10));                                                 /* dither on for the strips */
+  if(!ext){ u32 cc=sc[0]; for(int i=0;i+1<ns;i++) if(K<=st[i]) cc=pp_sky_mix(sc[i],sc[i+1],st[i]-K,st[i]-st[i+1]>0?st[i]-st[i+1]:1);
+    gp0_2(0x60000000|cc,XY(PP_X0,PP_Y0),XY(PP_X1-PP_X0,PP_H)); pp_nsky++; }                /* looking straight up or down: one colour */
+  else for(int i=0;i+1<ns;i++){
+    s32 hi=st[i], lo=st[i+1]; if(hi<=lo||lo>=tmax||hi<=tmin) continue;
+    s32 th=hi>tmax?tmax:hi, tl=lo<tmin?tmin:lo;
+    pp_sky_strip(th,pp_sky_mix(sc[i],sc[i+1],hi-th,hi-lo),tl,pp_sky_mix(sc[i],sc[i+1],hi-tl,hi-lo),A,B,K,2); }
+  gp0c(0xE1000000|(1<<7)|(1<<10));
+}
+#endif
 static const u8 PP_SZ[3][4][2]={{{8,8},{16,16},{32,32},{64,64}},{{16,8},{32,8},{32,16},{64,32}},{{8,16},{8,32},{16,32},{32,64}}};
 /* general textured quad: 4 vertex positions (x,y pairs in PS1 pixels) in Z order (top-left, top-right, bottom-left, bottom-right of the texture rectangle) */
 static __attribute__((noinline)) void pp_q4(const int*vx,const int*vy,int u0,int v0,int u1,int v1,u32 clut,u32 tp,u32 cmd){
@@ -456,14 +588,14 @@ static __attribute__((noinline)) int pp_obj_spr(const volatile u16*oam,u32 i,int
         s32 nx=pd*du-pb*dv, ny=-pc*du+pa*dv;
         s32 sx16=(s32)((nx*2048)/det), sy16=(s32)((ny*2048)/det);
         int Vx=cx16+sx16, Vy=cy16+sy16;
-        vx[k]=PP_FDIV(Vx*4,48); vy[k]=PP_Y0+PP_FDIV(Vy*7-16,80); }
+        vx[k]=PP_AX(Vx); vy[k]=PP_Y0+PP_FDIV(Vy*7-16,80); }
       pp_q4(vx,vy,u,v,ue,ve,cl,tpb,cmd);
       nq++; }
     return nq;
   }
   int hf=(a1>>12)&1, vf=(a1>>13)&1;
   int ex[9], ey[9];                                  /* the PS1 edges of the sprite's 8-pixel columns and rows (as pp_q got them) */
-  for(int k=0;k<=tw;k++) ex[k]=(x+8*k)*4/3;
+  for(int k=0;k<=tw;k++) ex[k]=PP_SX(x+8*k);
   for(int k=0;k<=th;k++) ey[k]=PP_SY(y+8*k);
   u32 cw=cl<<16, tpw=tpb<<16;
   for(int ty=0;ty<th;ty++){
@@ -567,7 +699,7 @@ static void pp_obj(void){
       int ue=u+8>255?255:u+8, ve=v+8>255?255:v+8;     /* exclusive edge: a tile of 8 texels spans 8 texel units */
       if(!aff){
         int dx=x+(hf?(tw-1-tx):tx)*8, dy=y+(vf?(th-1-ty):ty)*8; if(dx<=-8||dx>=240||dy<=-8||dy>=160) continue;
-        int X0=dx*4/3, X1=(dx+8)*4/3, Y0=PP_SY(dy), Y1=PP_SY(dy+8);
+        int X0=PP_SX(dx), X1=PP_SX(dx+8), Y0=PP_SY(dy), Y1=PP_SY(dy+8);
         int u0=hf?ue:u, u1=hf?u:ue, v0=vf?ve:v, v1=vf?v:ve;
         pp_q(X0,Y0,X1,Y1,u0,v0,u1,v1,cl,tpb,cmd);
       } else {
@@ -580,7 +712,7 @@ static void pp_obj(void){
           s32 nx=pd*du-pb*dv, ny=-pc*du+pa*dv;       /* adj(P) * (du,dv), in half texels */
           s32 sx16=(s32)((nx*2048)/det), sy16=(s32)((ny*2048)/det);   /* (256*nx/det) px = nx*4096/det in 1/16 px; half texels: 2048 */
           int Vx=cx16+sx16, Vy=cy16+sy16;
-          vx[k]=PP_FDIV(Vx*4,48); vy[k]=PP_Y0+PP_FDIV(Vy*7-16,80); }   /* 1/16 px -> PS1: x 4/3; y 7/5 rounded like PP_SY (identity: PP_SY(y)) */
+          vx[k]=PP_AX(Vx); vy[k]=PP_Y0+PP_FDIV(Vy*7-16,80); }   /* 1/16 px -> PS1: x as PP_SX; y 7/5 rounded like PP_SY (identity: PP_SY(y)) */
         pp_q4(vx,vy,u,v,ue,ve,cl,tpb,cmd);
       }
       nq++; }
@@ -588,11 +720,10 @@ static void pp_obj(void){
 #endif
   pp_nobj=nq;
 }
-static void pp_rect(int x,int y,int w,int h,u32 rgb){ gp0_2(0x60000000|rgb,XY(x,y),XY(w,h)); }
 #ifdef MERGED
 /* Milestone B: GBA mode 3 (240x160, 15-bit colour, BG2), which Star-FlyBack's title card (stuntfox src/title.c sf_intro_film) uses with the BLDY
    darkening fade (BLDCNT effect 3 on BG2).  The picture goes as a 15-bit texture into the two backdrop cache pages (576..832, 256..416; the cache
-   is emptied, the backdrops come back from the ROM when the menus blit them again) and is drawn over 320 x 224 like the mode-4 page, modulated by
+   is emptied, the backdrops come back from the ROM when the menus blit them again) and is drawn over the picture area like the mode-4 page, modulated by
    (16 - EVY) / 16.  GBA and PS1 colours are both BGR555; bit 15 is unused on the GBA and inert in an opaque PS1 draw. */
 u32 pp_nm3;
 static void pp_mode3(void){
@@ -601,34 +732,78 @@ static void pp_mode3(void){
   u32 bc=io16(0x50), m=128;
   if(((bc>>6)&3)==3&&(bc&4)){ u32 evy=io16(0x54)&31; if(evy>16) evy=16; m=(16-evy)*8; }
   else if(((bc>>6)&3)==2&&(bc&4)){ u32 evy=io16(0x54)&31; if(evy>16) evy=16; m=128+evy*8; if(m>255) m=255; }   /* (brighten: approximated by modulation) */
-  if(m) pp_q(0,PP_Y0,320,PP_Y0+PP_H,0,0,240,160,0,((AT_X0)>>6)|((PS1_VRAM_PPU_ATLAS_Y>>8)<<4)|(2<<7),0x2c000000u|m|(m<<8)|(m<<16));
+  if(m) pp_q(PP_X0,PP_Y0,PP_X1,PP_Y0+PP_H,0,0,240,160,0,((AT_X0)>>6)|((PS1_VRAM_PPU_ATLAS_Y>>8)<<4)|(2<<7),0x2c000000u|m|(m<<8)|(m<<16));
   pp_nm3++;
 }
+#endif
+/* Test disc 7, the Star-FlyBack disc only (PP_ONEFILL): a level-0 picture begins with ONE fill of the whole buffer, and the backdrop colour
+   comes with the page (its quad drawn with the CLUT whose index 0 is the backdrop colour, row 496, as the GBA shows index 0).  Before, and
+   still in every other build: two fills for the lines outside the picture and a backdrop rectangle over the picture area (GP0 60h, as many
+   pixels as the picture: the GPU drew every picture twice over, and the page upload that followed stood waiting for it), the page over it
+   with the transparent-0 CLUT (row 497).  The same picture either way. */
+#ifdef MERGED_NATIVE
+#define PP_ONEFILL 1
+#define PP_BACK(rgb) ((void)0)
+#else
+static void pp_rect(int x,int y,int w,int h,u32 rgb){ gp0_2(0x60000000|rgb,XY(x,y),XY(w,h)); }
+#define PP_BACK(rgb) pp_rect(PP_X0,PP_Y0,PP_X1-PP_X0,PP_H,(rgb))
 #endif
 static void pp_draw(int oy,int level){
 #ifdef B3_GPU_FRAME
   sfn_sf_gpu_before_ppu();
 #endif
   u32 d=io16(0);
-  /* drawing environment of this frame buffer: area 320 x PP_H at (0,oy+PP_Y0), drawing offset (0,oy), texture window off.  GP0 E3/E4: x | y<<10, E5: x | y<<11 (NOT the vertex packing) */
-  gp0c(0xE1000000|(1<<7)|(1<<10)); gp0c(0xE2000000); gp0e(0xE3000000|((u32)(oy+PP_Y0)<<10)); gp0e(0xE4000000|319u|((u32)(oy+PP_Y0+PP_H-1)<<10)); gp0e(0xE5000000|((u32)oy<<11)); gp0c(0xE6000000);
-  /* the lines outside the picture area: black (fills are absolute VRAM rectangles, not clipped by the drawing area) */
-  gp0_2(0x02000000,XY(0,oy),XY(320,PP_Y0)); gp0_2(0x02000000,XY(0,oy+PP_Y0+PP_H),XY(320,240-PP_Y0-PP_H));
-#ifdef MERGED
-  if(!level&&!(d&0x80)&&(d&7)==3&&(d&0x400)){ pp_rect(0,PP_Y0,320,PP_H,0); pp_mode3(); if(d&0x1000){ pp_cluts(); pp_obj(); } return; }
+  PP_VMODE();
+  /* drawing environment of this frame buffer: the picture area (PP_X0..PP_X1-1, PP_H lines from oy+PP_Y0), drawing offset (0,oy), texture window
+     off.  GP0 E3/E4: x | y<<10, E5: x | y<<11 (NOT the vertex packing) */
+  gp0c(0xE1000000|(1<<7)|(1<<10)); gp0c(0xE2000000); gp0e(0xE3000000|(u32)PP_X0|((u32)(oy+PP_Y0)<<10)); gp0e(0xE4000000|(u32)(PP_X1-1)|((u32)(oy+PP_Y0+PP_H-1)<<10)); gp0e(0xE5000000|((u32)oy<<11)); gp0c(0xE6000000);
+  /* black outside the picture (fills are absolute VRAM rectangles, not clipped by the drawing area): the whole buffer at once where the
+     page brings its own backdrop (and for the cases below that draw nothing into the picture area), else the lines above and below it */
+#ifdef PP_ONEFILL
+  if(!level) gp0_2(0x02000000,XY(0,oy),XY(PP_FBW,240));
+  else
 #endif
-  if((d&0x80)||(d&7)!=4||!(d&0x400)){ if(!level) pp_rect(0,PP_Y0,320,PP_H,0); if(!level||!(d&0x1000)) return; pp_cluts(); pp_obj(); return; }
+  { gp0_2(0x02000000,XY(0,oy),XY(PP_FBW,PP_Y0)); gp0_2(0x02000000,XY(0,oy+PP_Y0+PP_H),XY(PP_FBW,240-PP_Y0-PP_H)); }
+#ifdef MERGED
+  if(!level&&!(d&0x80)&&(d&7)==3&&(d&0x400)){ PP_BACK(0); pp_mode3(); if(d&0x1000){ pp_cluts(); pp_obj(); } return; }
+#endif
+  if((d&0x80)||(d&7)!=4||!(d&0x400)){ if(!level) PP_BACK(0); if(!level||!(d&0x1000)) return; pp_cluts(); pp_obj(); return; }
   { PT0(t_); pp_cluts(); PTA(3,t_); }
   u32 lp=(d&0x10)?1:0;                   /* displayed page: bit 4 set shows the page at VRAM+0xa000 (the game then draws into base 0) */
   u32 base=lp?0xa000:0;
 #ifdef B3_GPU_FRAME
   if(!level && sfn_sf_gpu_present(lp,oy)) level=1;
 #endif
-  if(!level){ u32 c=pp_col(*(volatile u16*)(PAL),pp_bright); pp_rect(0,PP_Y0,320,PP_H,((c&31)<<3)|(((c>>5)&31)<<11)|(((c>>10)&31)<<19)); }
-  /* the page (backdrops from blit 4 + transparent blits + guest writes): upload as 8 bpp (120 hw per row), draw with the transparent-0 CLUT (row 497) */
+#ifndef PP_ONEFILL
+  if(!level){ u32 c=pp_col(*(volatile u16*)(PAL),pp_bright); PP_BACK(((c&31)<<3)|(((c>>5)&31)<<11)|(((c>>10)&31)<<19)); }
+#endif
+  /* the page (backdrops from blit 4 + transparent blits + guest writes): upload as 8 bpp (120 hw per row), draw with the transparent-0 CLUT
+     (row 497) over the backdrop or over a picture drawn before it (level != 0); PP_ONEFILL: a level-0 page with the opaque CLUT (row 496) */
+#ifdef PP_AB
+  /* TEST-ONLY (the rig's A/B of GPU time, pp_ab poked; not in any disc's flags): bit 0 the backdrop rectangle of test disc 6 where it was
+     drawn, before the page upload; bit 1 (below) the page quad twice */
+  if(pp_ab&1) gp0_2(0x60000000,XY(PP_X0,PP_Y0),XY(PP_X1-PP_X0,PP_H));
+#endif
   PT0(t_);
   pp_vload(L1_X,L1_Y,PS1_VRAM_PPU_L1_W,PS1_VRAM_PPU_L1_H,(const u32*)(VRAM+base),PS1_VRAM_PPU_L1_W*PS1_VRAM_PPU_L1_H/2);
-  pp_q(0,PP_Y0,320,PP_Y0+PP_H,0,0,240,160,PP_CL(PS1_VRAM_PPU_CLUT_X,CLUT_Y+1),PP_TP8(L1_X,L1_Y),0x2d000000);   /* u 0..240 over 320 px, v 0..160 over 224 lines (4:3, 7:5) */
+#ifdef PP_SKY
+  /* the sky of this page's picture, if it has one: the strips, then the page over them with the marker index transparent.  The opaque
+     CLUT's marker entry in VRAM (row 496) is rewritten only when it has to change (one pixel): pp_sky_cl says what it holds. */
+  { PpSky*sk=&pp_sky[lp]; u32 on=0;
+    if(!level) on=sk->on;
+    if(on!=pp_sky_cl){ pp_sky_cl=(u8)on; gp0c(0x01000000); gp0_2(0xA0000000,XY(PS1_VRAM_PPU_CLUT_X+PP_SKY_MARK,CLUT_Y),XY(1,1)); gp0p(on?0:PP_CLUT[PP_SKY_MARK]); }
+    if(on) pp_sky_draw(sk); }
+#endif
+#ifdef PP_AB
+  if(pp_ab&2) pp_q(PP_X0,PP_Y0,PP_X1,PP_Y0+PP_H,0,0,240,160,PP_CL(PS1_VRAM_PPU_CLUT_X,CLUT_Y),PP_TP8(L1_X,L1_Y),0x2d000000);
+#endif
+  pp_q(PP_X0,PP_Y0,PP_X1,PP_Y0+PP_H,0,0,240,160,PP_CL(PS1_VRAM_PPU_CLUT_X,
+#ifdef PP_ONEFILL
+       level?CLUT_Y+1:CLUT_Y
+#else
+       CLUT_Y+1
+#endif
+       ),PP_TP8(L1_X,L1_Y),0x2d000000);   /* u 0..240 over PP_X0..PP_X1, v 0..160 over 224 lines (7:5) */
   PTA(4,t_);
   if(d&0x1000){ PT0(t2_); pp_obj(); PTA(5,t2_); }
 }
