@@ -122,6 +122,8 @@ extern u32 spd_off, spd_off2;          /* (render.c: an A/B build's bits that tu
 #define TOW_HOLD (!(spd_off2 & 16384)) /* (the camera held over the roofs while the tow lifts a wreck up out of a street) */
 #define DEAD_UP (!(spd_off2 & 32768))  /* (the shot-down Arwing's camera turned back up round by its side, camera_look) */
 #define CAR_AHEAD (!(spd_off2 & 131072)) /* (a car in the air: its camera turned the way it flies only if that is ahead) */
+#define CAR_PITCH (!(spd_off2 & 524288)) /* (a car's camera no more than 30 degrees down or up, off a loop) */
+#define CAR_EASE (!(spd_off2 & 1048576)) /* (a car's camera out again from the walls over half a second, camera_look) */
 #else
 #define CAM_RULES 1
 #define CAM_ROOMY 1
@@ -130,6 +132,8 @@ extern u32 spd_off, spd_off2;          /* (render.c: an A/B build's bits that tu
 #define TOW_HOLD 1
 #define DEAD_UP 1
 #define CAR_AHEAD 1
+#define CAR_PITCH 1
+#define CAR_EASE 1
 #endif
 #define CANARY 0x4b454550          /* "KEEP" */
 
@@ -1321,9 +1325,11 @@ static void camera_look(V3 pos, V3 fwd, V3 up, s32 dist, s32 height, s32 aim_up,
     }
     if (cam_keep && !cut)
         cam_sm = tk < cam_sm ? tk : cam_sm + clamp(tk - cam_sm, 0, 512);
-    else if (mode == FLY && !cut && CAM_RULES)
+    else if (!cut && ((mode == FLY && CAM_RULES) || (mode == DRIVE && CAR_EASE)))
         /* the Arwing's: in at once, out again over half a second. Low past walls (and by the station's spokes) it came in
-           and went out again picture by picture, the Arwing's fins over the picture and gone */
+           and went out again picture by picture, the Arwing's fins over the picture and gone. A car's too: down a quay's
+           wall the walls had it in close, over the dark wall under the street, and out at once over the water when the car
+           went into it (a PS1 test disc's random play) */
         cam_sm = tk < cam_sm ? tk : cam_sm + clamp(tk - cam_sm, 0, 1024);
     else
         cam_sm = tk;
@@ -1467,6 +1473,16 @@ static void camera_update(const u8 *me)
             if (v > 4000 && (!CAR_AHEAD || vdot(car.b.vel, fwd) * 2 > v))
                 fwd = vnorm(v3(car.b.vel.x, car.b.vel.y >> 1, car.b.vel.z));
             up = level;                                /* airborne: keep the horizon level */
+        }
+        /* Down a quay's wall to the water, 60 degrees, the camera looked as far down it behind the car, then over the water
+           it went into: the dark wall, the water's light, the wall, in a third of a second (a PS1 test disc's random play).
+           Off a loop, no more than 30 degrees down or up, level then */
+        if (CAR_PITCH && !car.on_loop && iabs(fwd.y) > ONE / 2) {
+            s32 h = vlen(v3(fwd.x, 0, fwd.z));
+            if (h > ONE / 8) {
+                fwd = v3(fwd.x * 14189 / h, fwd.y > 0 ? ONE / 2 : -ONE / 2, fwd.z * 14189 / h);
+                up = level;
+            }
         }
         int tall = car_tall();
         if (car.on_loop)

@@ -17,12 +17,14 @@
 #include "spacewalk.h"
 #if defined(SPD_AB) && defined(MERGE)
 extern u32 spd_off2;               /* (render.c: an A/B build's switches; 512 draws the smoke and the wreck's pieces as before,
-                                      8192 tows the wreck along from the start) */
+                                      8192 tows the wreck along from the start, 262144 tows it up to the bay's height first) */
 #define NEAR_SMOKE (!(spd_off2 & 512))
 #define TOW_CLEAR (!(spd_off2 & 8192))
+#define TOW_UNDER (!(spd_off2 & 262144))
 #else
 #define NEAR_SMOKE 1
 #define TOW_CLEAR 1
+#define TOW_UNDER 1
 #endif
 
 int sg_state;
@@ -688,6 +690,48 @@ static V3 tow_from;
    along it goes from there. It went along from the start, up a little ahead of along: by a tower four times the street's
    width high it went in through its wall and on up inside it, the camera on its roof looking straight down, and out again
    at the top, in half a second */
+/* From behind the station, or less than 1400 out in front of the hub's face, the tow takes the wreck to TOW_DROP under the
+   bay's way in, and the rest of the way up only on its last TOW_RISE along, in front of the station. Up to the bay's height
+   first, from behind the station it went in through the hub's back wall, through the hangar and out of its mouth, with the
+   camera: the dark sky, the hangar's light, the sky again, in half a second (a PS1 test disc's random play). Under the
+   hub's keel (780) and the camera 250 over the wreck under it too; the rise starts at least 1500 out from the hub's face
+   (the way in is 4500 out), and never at the start (from nearer the way in than TOW_RISE it would be up at once) */
+#define TOW_DROP 1400
+#define TOW_RISE 3000
+#define TOW_OUT 16000
+static s32 tow_drop(void)
+{
+    return TOW_UNDER && tow_from.z - station_pos.z < HUB_HZ + 4500 - TOW_RISE - 100 ? TOW_DROP : 0;
+}
+
+static s32 smooth(s32 k)                         /* 0 to ONE, slow away and slow in */
+{
+    return (k * k >> 14) * (3 * ONE - 2 * k) >> 14;
+}
+
+/* Shot down at the bay's height or over it (in space), the way under the station is down first: along only as far as
+   TOW_OUT short of the way in before it is down (at two thirds of the tow, as the rise is). From there in it would meet the
+   station's parts at their height, its ring 6600 out from the middle (and the way in is 6100 out). Right by the station, in
+   the ring's round, it still goes down where it is: over the hub, through it */
+static s32 tow_down(V3 d)
+{
+    V3 h = v3(d.x, 0, d.z);                      /* (the tow's own way: not dist's, round the world's wrap) */
+    int s = 0;
+    while (iabs(h.x) > 30000 || iabs(h.z) > 30000)
+        h = vshr(h, 1), s++;
+    s32 dh = vlen(h) << s, f = dh > TOW_OUT ? ((dh - TOW_OUT) << 6) / (dh >> 8) : 0, lo = 0, hi = ONE * 2 / 3;
+    if (smooth(hi) <= f)
+        return 0;                                /* (along with the way down: far enough out by then) */
+    while (hi - lo > 64) {
+        s32 m = (lo + hi) >> 1;
+        if (smooth((ONE * 2 / 3 - m) * ONE / (ONE - m)) <= f)
+            hi = m;
+        else
+            lo = m;
+    }
+    return hi;
+}
+
 static s32 tow_clear(s32 dy)
 {
     s32 need = world.top + 600 - tow_from.y, lo = 0, hi = ONE * 2 / 3;    /* (the rise is done at two thirds) */
@@ -734,13 +778,20 @@ static void tow(Ship *s)
         st_t = 0;
         return;
     }
-    s32 kc = tow_clear(d.y), kh = k <= kc ? 0 : (k - kc) * ONE / (ONE - kc);
+    s32 drop = tow_drop(), dy = d.y - drop;
+    s32 kc = dy > 0 || !drop ? tow_clear(dy) : tow_down(d), kh = k <= kc ? 0 : (k - kc) * ONE / (ONE - kc);
     s32 e = (kh * kh >> 14) * (3 * ONE - 2 * kh) >> 14;      /* smooth away, smooth in */
     /* up before along (clear of the roofs), but from a standstill: a rush up through the
        street's walls and roofs changed the whole picture every frame */
     s32 ku = k + (k >> 1) > ONE ? ONE : k + (k >> 1);
     s32 up = (ku * ku >> 14) * (3 * ONE - 2 * ku) >> 14;
-    V3 p = v3(tow_from.x + ((d.x >> 2) * e >> 12), tow_from.y + ((d.y >> 2) * up >> 12), tow_from.z + ((d.z >> 2) * e >> 12));
+    V3 p = v3(tow_from.x + ((d.x >> 2) * e >> 12), tow_from.y + ((dy >> 2) * up >> 12), tow_from.z + ((d.z >> 2) * e >> 12));
+    if (drop) {                                  /* (the rest of the way up, on the last of the way along: tow_drop) */
+        V3 r = v3(to.x - p.x, 0, to.z - p.z);
+        s32 left = iabs(r.x) > TOW_RISE || iabs(r.z) > TOW_RISE ? TOW_RISE : vlen(r);
+        s32 kr = left >= TOW_RISE ? 0 : (TOW_RISE - left) * ONE / TOW_RISE;
+        p.y += drop * smooth(kr) >> 14;
+    }
     b->pos = v3(p.x << FX, p.y << FX, p.z << FX);
     b->vel = v3((p.x - was.x) << FX, (p.y - was.y) << FX, (p.z - was.z) << FX);
     V3 mv = vsub(p, was);
@@ -2940,7 +2991,8 @@ int sg_tow_lift(V3 *from)
     if (sg_state != SG_DEAD || st_t <= TUMBLE || tow_len < 90)
         return 0;
     V3 to = vadd(station_pos, v3(0, (BAY_Y0 + BAY_Y1) / 2, HUB_HZ + 4500));
-    if ((st_t - TUMBLE) * ONE / tow_len >= tow_clear(to.y - tow_from.y))
+    s32 dy = to.y - tow_from.y - tow_drop();
+    if (dy <= 0 || (st_t - TUMBLE) * ONE / tow_len >= tow_clear(dy))
         return 0;
     *from = tow_from;
     return 1;
