@@ -1275,7 +1275,11 @@ static u32 pad_gf=0xffffffffu, pad_latch, pad_lastp, pad_new_extra, pad_gpolls;
 #endif
 #define PAD_DUE() (g_gframes-pad_gf>=(u32)(B3_PAD_EVERY))
 static u32 assist_off;
-PCS_NOINLINE static void pad_frame_poll(void){ PCS_TAG(pt,5); pad_gba=runtime_pad_poll(); PCS_UNTAG(pt); pad_latch|=pad_raw; pad_gpolls++; if(g_gframes<300&&(pad_raw&0x1000)) assist_off=1; }
+extern u32 pp_wide;      /* (the picture's width: below, with the video mode) */
+PCS_NOINLINE static void pad_frame_poll(void){ PCS_TAG(pt,5); pad_gba=runtime_pad_poll(); PCS_UNTAG(pt); pad_latch|=pad_raw; pad_gpolls++; if(g_gframes<300&&(pad_raw&0x1000)) assist_off=1;
+  /* L2 and R2 pressed together (neither is a key of the game): the picture's other width, at the moment the second one goes down */
+  { static u8 both; u32 on=(pad_extra&6u)==6u; if(on&&!both) pp_wide^=1u; both=(u8)on; }
+}
 /* GBA time base (stage 4): io_cyc = GBA cycles (16.78 MHz) since boot, advanced by VCOUNT/DISPSTAT polls (1232 cycles per scanline), by SWI 5 (to the next vblank) and by
    96 cycles per timer/KEYINPUT poll.  Timers are derived from io_cyc (prescaler, cascade, reload) instead of the old +37-per-read counter, which made Payback's
    timed wait loops (title slide show: 0x7000 counts of TM3:TM2) expire after two polls so a key press was never sampled. */
@@ -2369,17 +2373,21 @@ static void gpu_dma_x(const void*src,u32 nw,u32 chcr){
   if(r){ D2_MADR=a+big*4; D2_BCR=(1u<<16)|r; D2_CHCR=chcr; while(D2_CHCR&0x01000000){} } }
 #define gpu_dma(src,nw) gpu_dma_x((src),(nw),0x01000201u)
 #define XY(x,y) (((u32)(y)<<16)|((x)&0xffff))
-/* the video mode's width (ppu12.h PP_W256: the picture's columns one to one in the 256-pixel mode, the default; 0: 320 pixels as up to test
-   disc 6).  GP1(08h) bits 0-1: 0 = 256, 1 = 320 pixels across the same display range. */
-#ifndef PP_W256
+/* The picture's width (ppu12.h, "Columns"): pp_wide 0 = the PS1's 256-pixel mode with the picture's columns one to one (the default), 1 = the
+   320-pixel mode with the 240 columns stretched over 320, as up to test disc 6.  GP1(08h) bits 0-1: 0 = 256, 1 = 320 pixels across the same
+   display range.  ONE variable, looked at before every picture (vm_check): L2 and R2 pressed together change it (pad_frame_poll), the rig
+   pokes it, and a row in Game Settings could be put on it. */
+#ifndef PP_WIDE_DEFAULT
 #ifdef B3_GPU_FRAME
-#define PP_W256 0     /* (ps1/merged/sfgpu.c, the indexed GPU experiment, places its picture for 320 pixels) */
+#define PP_WIDE_DEFAULT 1     /* (ps1/merged/sfgpu.c, the indexed GPU experiment, places its picture for 320 pixels) */
 #else
-#define PP_W256 1
+#define PP_WIDE_DEFAULT 0
 #endif
 #endif
-#define PP_SCRW (PP_W256?256:320)
-#define PP_HRES (PP_W256?0u:1u)
+u32 pp_wide=PP_WIDE_DEFAULT;
+static u32 vm_wide=PP_WIDE_DEFAULT;     /* the width the video mode is set for */
+#define PP_SCRW (pp_wide?320:256)
+#define PP_HRES (pp_wide?1u:0u)
 static int cur_oy, disp_on;
 static int buf;           /* present() draws into the buffer at y = buf?240:0 and toggles buf after flipping it in */
 static void rect(int x,int y,int w,int h,u32 rgb){ if(w<=0||h<=0) return; gp0_2(0x60000000|rgb,XY(x,y+cur_oy),XY(w,h)); }
@@ -2394,7 +2402,7 @@ static void num(int x,int y,u32 v,int sc,u32 rgb){ char b[12]; int n=0; if(!v) b
 static RTCOLD void gpu_init(void){
   GP1=0x00000000;                                                 /* reset: display off, DMA off, drawing settings cleared */
   GP1=0x03000001;                                                 /* display off */
-  GP1=0x06000000|(0x260|((0x260+320*8)<<12)); GP1=0x07000000|(0x10|((0x10+240)<<10)); GP1=0x08000000|PP_HRES;   /* 256x240 (PP_W256; else 320x240) NTSC, 15 bit: the same 2560 clock ticks across */
+  GP1=0x06000000|(0x260|((0x260+320*8)<<12)); GP1=0x07000000|(0x10|((0x10+240)<<10)); GP1=0x08000000|PP_HRES; vm_wide=pp_wide;   /* 256x240 (pp_wide: 320x240) NTSC, 15 bit: the same 2560 clock ticks across */
   GP1=0x04000002; DPCR|=0x00000800;                               /* DMA direction CPU -> GP0, DMA2 on */
   GP1=0x05000000;
   gp0_2(0x02000000,XY(0,0),XY(320,480));                          /* fill both buffers black */
@@ -2413,6 +2421,21 @@ static RTCOLD void gpu_region(void){
   dbg("disc region E: PAL display\n");
 }
 #endif
+/* pp_wide changed: the video mode follows before the next picture is drawn.  The columns right of a 256-pixel picture are made black in
+   both buffers first (the narrow mode's fills leave them as the last wide picture had them).  The picture on screen is shown in the new
+   mode until the next one is flipped in, a moment later: once, at the player's own press. */
+#ifdef CDSIM
+#define VM_PAL 0u
+#else
+#define VM_PAL (pal_disp?8u:0u)
+#endif
+static RTCOLD void vm_set(void){
+  vm_wide=pp_wide;
+  gp0_2(0x02000000,XY(256,0),XY(64,480));
+  gpu_idle();
+  GP1=0x08000000|VM_PAL|PP_HRES;
+}
+#define PP_VMODE() do{ if(pp_wide!=vm_wide) vm_set(); }while(0)
 #ifdef FL_IRQ
 static RTSPILL void pcs_keep(void);
 #endif

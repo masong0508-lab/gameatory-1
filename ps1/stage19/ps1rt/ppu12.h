@@ -27,27 +27,25 @@
    crop ("Only Overscan Area") show; lines 0..7 and 232..239 are black. */
 #define PP_Y0 8
 #define PP_H  224
-/* Columns (the look of the city, test disc 7): PP_W256 (the default) shows the picture in the PS1's 256-pixel mode, one PS1 column for each
-   GBA column, at columns 8..247 with 8 black columns either side.  Up to test disc 6 (PP_W256=0) the 240 columns were stretched over the 320
-   of the 320-pixel mode by nearest neighbour: every third column came out twice as wide, so text was ragged and an edge changed its width
-   as it moved.  One column each also puts the whole picture inside every crop an emulator or a TV makes, and the page quad and the sprite
-   quads cover a quarter less of the frame buffer (GPU time).  The price: everything is 6 % narrower on the screen than before.
+/* Columns (the look of the city, test disc 7): pp_wide says how the picture's 240 columns go on the screen.
+   0 (the default): the PS1's 256-pixel mode, one PS1 column for each GBA column, at columns 8..247 with 8 black columns either side.
+   1: as up to test disc 6, the 320-pixel mode with the 240 columns stretched over 320 by nearest neighbour: every third column comes out
+   twice as wide, so text is ragged and an edge changes its width as it moves; the picture is 6 % wider on the screen.
+   One column each also puts the whole picture inside every crop an emulator or a TV makes, and the page quad and the sprite quads cover
+   a quarter less of the frame buffer (GPU time).  rt.c owns the variable and sets the video mode when it changes (PP_VMODE).
    PP_SX: GBA column -> PS1 column of a sprite's edge; PP_AX: the same from 1/16 pixels (rotated sprites). */
-#ifndef PP_W256
-#define PP_W256 1
+#ifndef PP_VMODE              /* (compiled without rt.c: the native tests) */
+#ifndef PP_WIDE_DEFAULT
+#define PP_WIDE_DEFAULT 0
 #endif
-#if PP_W256
-#define PP_FBW 256
-#define PP_X0  8
-#define PP_SX(x) (PP_X0+(x))
-#define PP_AX(v) (PP_X0+PP_FDIV((v),16))
-#else
-#define PP_FBW 320
-#define PP_X0  0
-#define PP_SX(x) ((x)*4/3)
-#define PP_AX(v) PP_FDIV((v)*4,48)
+static u32 pp_wide=PP_WIDE_DEFAULT;
+#define PP_VMODE() ((void)0)
 #endif
-#define PP_X1 PP_SX(240)
+#define PP_FBW (pp_wide?320:256)
+#define PP_X0  (pp_wide?0:8)
+#define PP_X1  (pp_wide?320:248)
+#define PP_SX(x) (pp_wide?(x)*4/3:8+(x))
+#define PP_AX(v) (pp_wide?PP_FDIV((v)*4,48):8+PP_FDIV((v),16))
 /* floor division by a positive constant for values > -2^20 */
 #define PP_FDIV(v,d) ((((v)+(d)*65536)/(d))-65536)
 /* GBA line -> PS1 line of a sprite tile's top edge: 160 -> 224, rounded: round(7y/5) = floor((14y+5)/10).  The GPU samples a textured polygon
@@ -76,8 +74,7 @@ static u32 pp_fade_w;                 /* last gfx_fade_flip whiten amount */
 /* the sky by the GPU (below, before pp_draw): what each of the two pages' pictures has for a sky */
 #define PP_SKY 1
 #define PP_SKY_MARK 224u
-#define PP_SKY_AGE 3
-typedef struct { u8 on, n, soft, age; u8 col[12]; s16 bnd[8]; s16 wr, wu, wf, f; } PpSky;
+typedef struct { u8 on, n, soft, pad; u8 col[12]; s16 bnd[8]; s16 wr, wu, wf, f; } PpSky;
 static PpSky pp_sky[2];
 static u8 pp_sky_pg, pp_sky_cl;   /* the page sf_sky_band describes; 1 = the marker entry of the opaque CLUT in VRAM is transparent now */
 u32 pp_sky_sw=1, pp_nsky;         /* the switch; strips drawn (a counter for the rig) */
@@ -326,15 +323,17 @@ static void pp_cluts(void){
    runs smoothly from band middle to band middle) and the page over them with a CLUT whose marker entry is transparent.
    The marker is palette index 224: a colour the game's palette also holds under another index, that no texture of the city uses, and that
    was never seen in a page of the city on foot, in a car or in the air (the rig's count over 1,370 pages before the change).
-   A page keeps its sky as long as its picture stays: sf_sky_page (the renderer begins a new picture in that page), a page cleared or covered
-   whole by Payback's 2D code (ppu_flush: draw ring ids 6 and 4), and, outside a level, three presents without a new picture end it.  Every
-   state is per page, so a picture shown again (the 100 ms fallback present, Pause) is drawn exactly as before: no flicker.
+   Stunt Fox draws nothing else with that index (render.h SF_SKY_KEEP).
+   A page keeps its sky as long as its picture stays: sf_sky_page (the renderer begins a new picture in that page) and a page cleared or
+   covered whole by Payback's 2D code (ppu_flush: draw ring ids 6 and 4) end it, nothing else does: a picture that stays on screen for
+   long (a slow frame while the disc is read, Pause) keeps its sky.  Every state is per page, so a picture shown again (the 100 ms
+   fallback present) is drawn exactly as before: no flicker.
    pp_sky_sw: 1 = on (the rig's switch; 0 makes r_sky draw its own bands again, as up to test disc 6). */
 RTSPILL void sf_sky_page(int pg){ pp_sky[pg&1].on=0; }
 RTSPILL int sf_sky_open(u32 a,int wr,int wu,u32 wff){
   u32 n=(a>>8)&15, m=(a>>16)&15; PpSky*s=&pp_sky[a&1];
   if(!pp_sky_sw||n<2||n>9||m<1||m>n){ s->on=0; return 0; }
-  s->n=(u8)n; s->soft=(u8)m; s->wr=(s16)wr; s->wu=(s16)wu; s->wf=(s16)(wff&0xffff); s->f=(s16)(wff>>16); s->age=0; s->on=1; pp_sky_pg=(u8)(a&1);
+  s->n=(u8)n; s->soft=(u8)m; s->wr=(s16)wr; s->wu=(s16)wu; s->wf=(s16)(wff&0xffff); s->f=(s16)(wff>>16); s->on=1; pp_sky_pg=(u8)(a&1);
   return 1; }
 RTSPILL void sf_sky_band(int k,int col,int bnd){ PpSky*s=&pp_sky[pp_sky_pg]; if((u32)k<9){ s->col[k]=(u8)col; if(k<8) s->bnd[k]=(s16)(bnd>32767?32767:bnd<-32767?-32767:bnd); } }
 /* a palette entry as a GP0 colour word: each 5-bit channel at the middle of its 8 steps, so that the GPU's dither leaves a flat band flat */
@@ -375,7 +374,7 @@ static RTSPILL void pp_sky_strip(s32 th,u32 ch,s32 tl,u32 cl,s32 A,s32 B,s32 K,i
 static RTSPILL void pp_sky_draw(const PpSky*s){
   s32 st[20]; u32 sc[20]; int ns=0;
   int n=s->n, m=s->soft; s32 f7=7*(s32)s->f;
-  s32 A=PP_W256?7*(s32)s->wr:21*(s32)s->wr/4, B=-5*(s32)s->wu, K=f7*s->wf;
+  s32 A=pp_wide?21*(s32)s->wr/4:7*(s32)s->wr, B=-5*(s32)s->wu, K=f7*s->wf;
   s32 ext=(A<0?-A:A)*((PP_X1-PP_X0)/2)+(B<0?-B:B)*(PP_H/2), tmax=K+ext, tmin=K-ext;
 #define PP_SKY_MID(k) (((s32)s->bnd[(k)-1]+(s32)s->bnd[k])/2)
   u32 c=pp_sky_rgb(s->col[0]);
@@ -737,6 +736,7 @@ static void pp_draw(int oy,int level){
   sfn_sf_gpu_before_ppu();
 #endif
   u32 d=io16(0);
+  PP_VMODE();
   /* drawing environment of this frame buffer: the picture area (PP_X0..PP_X1-1, PP_H lines from oy+PP_Y0), drawing offset (0,oy), texture window
      off.  GP0 E3/E4: x | y<<10, E5: x | y<<11 (NOT the vertex packing) */
   gp0c(0xE1000000|(1<<7)|(1<<10)); gp0c(0xE2000000); gp0e(0xE3000000|(u32)PP_X0|((u32)(oy+PP_Y0)<<10)); gp0e(0xE4000000|(u32)(PP_X1-1)|((u32)(oy+PP_Y0+PP_H-1)<<10)); gp0e(0xE5000000|((u32)oy<<11)); gp0c(0xE6000000);
@@ -763,11 +763,9 @@ static void pp_draw(int oy,int level){
   pp_vload(L1_X,L1_Y,PS1_VRAM_PPU_L1_W,PS1_VRAM_PPU_L1_H,(const u32*)(VRAM+base),PS1_VRAM_PPU_L1_W*PS1_VRAM_PPU_L1_H/2);
 #ifdef PP_SKY
   /* the sky of this page's picture, if it has one: the strips, then the page over them with the marker index transparent.  The opaque
-     CLUT's marker entry in VRAM (row 496) is rewritten only when it has to change (one pixel): pp_sky_cl says what it holds.  Outside a
-     level a sky that is not renewed ends after PP_SKY_AGE presents (the menus that follow a level; a level's first pictures are shown
-     before nat_lvl is set, with their sky). */
+     CLUT's marker entry in VRAM (row 496) is rewritten only when it has to change (one pixel): pp_sky_cl says what it holds. */
   { PpSky*sk=&pp_sky[lp]; u32 on=0;
-    if(!level&&sk->on){ if(nat_lvl) sk->age=0; else if(++sk->age>PP_SKY_AGE) sk->on=0; on=sk->on; }
+    if(!level) on=sk->on;
     if(on!=pp_sky_cl){ pp_sky_cl=(u8)on; gp0c(0x01000000); gp0_2(0xA0000000,XY(PS1_VRAM_PPU_CLUT_X+PP_SKY_MARK,CLUT_Y),XY(1,1)); gp0p(on?0:PP_CLUT[PP_SKY_MARK]); }
     if(on) pp_sky_draw(sk); }
 #endif

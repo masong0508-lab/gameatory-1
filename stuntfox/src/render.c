@@ -17,7 +17,6 @@
 void sf_sky_page(int page);
 int sf_sky_open(u32 a, int wr, int wu, u32 wff);
 void sf_sky_band(int k, int color, int bound);
-#define SF_SKY_MARK 224
 #define SF_SKY_PAGE() (back != (u8 *)0x06000000)
 #endif
 
@@ -44,7 +43,12 @@ void r_set_focal(s32 f)
 int r_polys;
 #ifdef MERGE
 const u8 *r_pmap;
+#ifdef PS1
+/* (the PS1's sky: no colour of ours comes out as the marker, render.h; 0x200 in a colour is r_sky's own "this index as it is") */
+#define MAPC(c) ({ int c_ = (c); int v_ = c_ >= 0x100 ? c_ & 0xff : r_pmap ? r_pmap[c_] : c_; (c_ & 0x200) ? v_ : SF_SKY_KEEP(v_); })
+#else
 #define MAPC(c) ((c) >= 0x100 ? (c) & 0xff : r_pmap ? r_pmap[c] : (c))
+#endif
 #else
 #define MAPC(c) (c)
 #endif
@@ -578,7 +582,7 @@ void r_sky(const u16 *colors, const s32 *bounds, int nbands, int ndraw)
                                        wr, wu, ((u32)wf & 0xffff) | (u32)FOCAL << 16)) {
         for (int k = 0; k < nbands; k++)
             sf_sky_band(k, MAPC(colors[k]), k < nbands - 1 ? bounds[k] : 0);
-        r_poly2d(rect, 4, 0x100 | SF_SKY_MARK, 0, 1);
+        r_poly2d(rect, 4, 0x300 | SF_SKY_MARK, 0, 1);
         return;
     }
 #endif
