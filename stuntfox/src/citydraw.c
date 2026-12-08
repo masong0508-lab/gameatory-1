@@ -391,6 +391,10 @@ static void draw_box(const Box *b)
 
 static void draw_lot(const Lot *l)
 {
+#ifdef LOOK_FAR
+    if (far_on)
+        return;                    /* (it paints only rows past the tiles, and the far ground paints those) */
+#endif
 
     s32 x0 = l->x0 * CELL, z0 = l->z0 * CELL, w = (l->x1 - l->x0) * CELL, d = (l->z1 - l->z0) * CELL;
     V3 p = r_cam(v3(x0, 0, z0));
@@ -1055,6 +1059,17 @@ void world_draw(void)
     ground.tab = world.ctex;
 #endif
 
+#ifdef LOOK_FAR
+    /* the far ground (tex.c) this frame: drawn over the island past the tiles, in place of lots and far patches */
+    far_on = tex_on && !pl_cover && tex_far_able()
+#ifdef SPD_AB
+             && !(spd_off & 1u << 31)
+#endif
+        ;
+#define FAR_GROUND far_on
+#else
+#define FAR_GROUND 0
+#endif
     /* the island the city stands on, as one big background polygon (from above it: under the
        street, down a road beneath a bridge, it would hang over the sky) */
     if (cam.pos.y > 0 && !pl_cover) {
@@ -1106,7 +1121,7 @@ void world_draw(void)
        view, and each building then goes by its own distance) */
     int slack = view_cut ? 4096 : -4096, fs = far_fs;
     /* flat patches for distant sectors: only worth it from the air */
-    if (vg_far && !pl_cover) {
+    if (vg_far && !pl_cover && !FAR_GROUND) {
         /* each sector's centre (and corner) in camera space, as r_cam_far gives them (>> 3 and
            >> 2), stepped by adds: (point - camera) >> shift moves 8192 >> shift a sector, and the
            dot products are summed before their >> 14 */
