@@ -1818,14 +1818,9 @@ void tex_far_ground(void)
     u16 T[120];
     if (k.pb && ns <= 136) {
         const int omin = up ? off0 : offn;    /* (offsets from the row's least: 238 + 480 ns at most) */
-        u32 t = up ? 0 : 480 * ns;            /* (2 c on, a stair at a time) */
-        u16 *tp = T;
-        for (int i = 0, c = 0; i <= ns; i++) {
-            const int e = i < ns ? sl[i] : 120;
-            for (u32 t2 = t + 2 * c; c < e; c++, t2 += 2)
-                *tp++ = t2;
-            t += up ? 480 : -480;
-        }
+        s32 acc = acc0;
+        for (int c = 0; c < 120; c++, acc += 2 * s)
+            T[c] = 2 * c + 480 * ((acc >> 17) - omin);
         k.T = T, k.o480 = 480 * omin;
         k.pb = 2;
     }
