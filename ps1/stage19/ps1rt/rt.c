@@ -1997,8 +1997,11 @@ extern void hk_thunks(void);
 /* Round 4: keyhook.s sf_hook_traffic (Payback's cap on the people and traffic it adds, moved by traffic_add) is Thumb assembly, so it
    has no native C twin and every call from translated Payback took RT_MISS -> h_miss -> interp_enter (0.4 to 2 % of a picture in every
    mode).  hk_traffic does the same on the live guest registers (t2m.py GM: r1 = $17, r3 = $19) and returns to the caller's $31:
-   r3 = min([0x02001dfc] + 8, 20) (signed), r1 = traffic_add, 8 when past 20 (unsigned), r3 += r1 - 8; r0 and r2 stay.  The flags are
-   not set: at each of the three call sites the next instruction that reads them is cmp r2, r3.  Temporaries $1 and $2 only. */
+   r3 = min([0x02001dfc] + 8, 20) (signed), r1 = traffic_add[0], 8 when past 20 (unsigned), r3 += r1 - 8; then (test disc 7)
+   r1 = traffic_add[1], and r3 = 0 while it is set (merge.c: the player is in space, so Payback adds nobody).
+   r0 and r2 stay.  The flags are not set: at each of the three call sites the next instruction that reads them is cmp r2, r3.
+   Temporaries $1 and $2 only; $2 holds traffic_add's whole host address, so the byte after it is at offset 1 (natbuild.py's signed
+   16-bit LO + 1 could overflow), and the hold is a mask, without a branch. */
 extern void hk_traffic(void);
 #define HK_S2(x) #x
 #define HK_X2(x) HK_S2(x)
@@ -2008,7 +2011,8 @@ __asm__(
   "  lui $1,0x801b\n"
   "  lw $19,0x1dfc($1)\n"                  /* r3 = [0x02001dfc] (EW + 0x1dfc) */
   "  lui $2," HK_X2(SF_HK_TRAFFIC_ADD_HI) "\n"
-  "  lbu $17," HK_X2(SF_HK_TRAFFIC_ADD_LO) "($2)\n"   /* r1 = traffic_add */
+  "  addiu $2,$2," HK_X2(SF_HK_TRAFFIC_ADD_LO) "\n"   /* $2 = &traffic_add */
+  "  lbu $17,0($2)\n"                      /* r1 = traffic_add[0] */
   "  addiu $19,$19,8\n"
   "  slti $1,$19,21\n"
   "  bnez $1,1f\n"
@@ -2019,8 +2023,12 @@ __asm__(
   "  nop\n"
   "  addiu $17,$0,8\n"                     /* (bls: r1 <= 20 stays) */
   "2:addu $19,$19,$17\n"
-  "  jr $31\n"
+  "  lbu $17,1($2)\n"                      /* r1 = traffic_add[1], the hold */
   "  addiu $19,$19,-8\n"
+  "  sltiu $1,$17,1\n"                     /* $1 = no hold */
+  "  subu $1,$0,$1\n"                      /* all ones, or 0 while held */
+  "  jr $31\n"
+  "  and $19,$19,$1\n"                     /* r3 = 0 while held (beq 3f / movs r3, #0) */
   ".set pop\n.popsection\n");
 #endif
 static u32 hk_host(u32 addr){
