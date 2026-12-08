@@ -115,6 +115,9 @@ extern u32 __keep_canary[];
 extern u8 traffic_add[2];              /* settings.c: [1] set, Payback adds nobody (keyhook.s sf_hook_traffic) */
 #ifdef SPD_AB
 extern u32 spd_off;                    /* (render.c: an A/B build's bits that turn changes off, to check them by) */
+#define CAM_RULES (!(spd_off & 0x40000))   /* (the camera's swing, the station and the slow-picture cut, below) */
+#else
+#define CAM_RULES 1
 #endif
 #define CANARY 0x4b454550          /* "KEEP" */
 
@@ -1161,7 +1164,25 @@ static void camera_look(V3 pos, V3 fwd, V3 up, s32 dist, s32 height, s32 aim_up,
     if (world_water(pos.x, pos.z, &w) && pos.y < w && !swimming)
         pos.y = w;                                     /* sunk in water: watch the surface (a swimmer rises to it) */
     cam_focus = pos;
-    cam_off = cam_cut ? want : vadd(cam_off, vshr(vsub(want, cam_off), 2));
+    if (cam_cut)
+        cam_off = want;
+    else {
+        V3 was = cam_off;
+        cam_off = vadd(cam_off, vshr(vsub(want, cam_off), 2));
+        if (mode == FLY && CAM_RULES) {
+            /* Thrown round (off a wall in a crash, or far on after a slow picture), the Arwing's camera eased straight
+               across to its new place, under the Arwing: its fins and its underside over the picture for a picture or
+               two. It swings round at its distance instead, and from nearly the far side it goes there at once. (Only a
+               swing of 68 degrees or more: in a turn it lags far less, and that picture is as it was.) */
+            s32 lo = vlen(was), lw = vlen(want), l = vlen(cam_off), lm = lo + ((lw - lo) >> 2);
+            if (l < lm - (lm >> 3)) {
+                if ((was.x * want.x + was.y * want.y + was.z * want.z) / 16 * 10 < -(lo * lw / 16) * 9 || !l)
+                    cam_off = want;
+                else
+                    cam_off = v3(cam_off.x * lm / l, cam_off.y * lm / l, cam_off.z * lm / l);
+            }
+        }
+    }
     if (cam_keep && !cam_cut) {
         /* on foot the swing is round you, at its distance: eased straight toward its new place
            it cut through you on every turn, your back across half the screen for a second */
@@ -1185,8 +1206,17 @@ static void camera_look(V3 pos, V3 fwd, V3 up, s32 dist, s32 height, s32 aim_up,
     }
     s32 tk = k <= 8 ? (k - 1) * 2048 : 16384;          /* (on foot the pull-in eases out, never in: at once) */
     tk = world_camera_reach(pivot, span, tk);
+    if (mode == FLY && CAM_RULES) {
+        s32 sr = sg_cam_reach(pivot, span);            /* (by Fox Station: short of the ring and the spokes) */
+        if (sr < tk)
+            tk = sr;
+    }
     if (cam_keep && !cut)
         cam_sm = tk < cam_sm ? tk : cam_sm + clamp(tk - cam_sm, 0, 512);
+    else if (mode == FLY && !cut && CAM_RULES)
+        /* the Arwing's: in at once, out again over half a second. Low past walls (and by the station's spokes) it came in
+           and went out again picture by picture, the Arwing's fins over the picture and gone */
+        cam_sm = tk < cam_sm ? tk : cam_sm + clamp(tk - cam_sm, 0, 1024);
     else
         cam_sm = tk;
     cw = vadd(pivot, vscale(span, cam_sm));
@@ -4125,6 +4155,11 @@ int sf_draw(int view)
         at_coast = inside;
     }
     s2_tick();                     /* (every frame: the mailbox and the clocks run through a pause too) */
+    /* A picture that took a fifth of a second or more (the PlayStation waiting on its disc): the Arwing or the car is far
+       on and may have turned right round, and eased from where it was the camera swung under it and through its fins.
+       It goes straight to its place. */
+    if (physics_ticks >= 12 && CAM_RULES)
+        cam_cut = 1;
     camera_move(physics_ticks);
     camera_update(me ? me : hero && is_person(hero) ? hero : 0);
 
