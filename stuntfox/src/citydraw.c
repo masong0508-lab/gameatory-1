@@ -488,6 +488,9 @@ static void draw_lot(const Lot *l)
 #define SUNK_ARGS , int tile, V3 o, V3 dir, int l
 #define SUNK_PASS(o) , tile, o, dir, l
 #define SUNK_SIDE_ARGS , int tile, V3 dir, int l
+#define SUNK_REACH 2                    /* (their tiles out to a fourth of a building's walls' reach, past it their colour:
+                                           down an underpass the walls fill the screen, and to half the reach cost a tenth
+                                           of a frame there, to a fourth 4 %) */
 #else
 #define SUNK_ARGS
 #define SUNK_PASS(o)
@@ -514,9 +517,20 @@ static void sunk_wall(V3 b0, V3 b1, V3 t1, V3 t0, s32 e, s32 f, s32 g, int outsi
             ) {
             color = tile_color(tile, l, color);
             s32 nz = q[0].z < q[1].z ? q[0].z : q[1].z, nb = q[2].z < q[3].z ? q[2].z : q[3].z;
-            if ((nz < nb ? nz : nb) < tex_wall_far) {
+            int k = SUNK_REACH;
+#ifdef SPD_AB
+            if (spd_off2 & 16)                  /* (checks: the walls' whole reach, half of it, the tiles' colour
+                                                   at every distance) */
+                k = 0;
+            if (spd_off2 & 32)
+                k = 1;
+            if (spd_off2 & 64)
+                k = 8;
+#endif
+            if (k < 8 && (nz < nb ? nz : nb) < tex_wall_far >> k) {
                 TexWall t;
                 tex_wall_setup(&t, o, dir, v3(-ay.x, -ay.y, -ay.z));
+                t.wlim <<= k;
                 const u8 *tx = pb_mesh[tile >> 5] >> (tile & 31) & 1 ? 0 : tex_tile(tile);   /* (a mesh: flat) */
                 t.tile[0] = t.tile[1] = t.tile[2] = t.tile[3] = tx;
                 t.lut = pb_shade[l];
