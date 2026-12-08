@@ -321,11 +321,23 @@ static void wall(V3 a, V3 dir, s32 len, s32 h, s32 cut, int m, int l, int f, con
     wquad(a, b, bt, at, wc, key);
 }
 
-/* is the side of a deck (a box over open air) at (x, z) (units, just outside it) hidden in the
-   ground there, up to its top? */
+/* is the side of a deck (a box over open air) hidden in the ground beside it, up to its top? (x, z): the
+   ground's edge there, just outside the side; within 4 of the top counts. A ramp up onto a deck meets its top
+   at the edge, and 1 unit out a ramp as steep as 4 in 1 is 4 under it. (It went by the ground 8 units out,
+   with nothing to spare: there the ramp up onto a bridge was under the bridge's top, so the bridge's side
+   beside it was drawn, under the ramp's top, and tied with that in the painter's order: a dark band over the
+   ramp in every other picture. On all 11 maps this leaves out 2 to 64 sides a map, each where a ramp meets
+   the deck's top, and draws none that were not) */
+#ifdef SPD_AB
+#define EDGE_OUT(n) (spd_off2 & (1u << 27) ? (n) : 0)  /* (A/B: 8 out with nothing to spare, as before) */
+#define RAMP_SLACK (spd_off2 & (1u << 27) ? 0 : 4)
+#else
+#define EDGE_OUT(n) 0
+#define RAMP_SLACK 4
+#endif
 static inline int buried(s32 x, s32 z, s32 top)
 {
-    return world_ground(x, z) >= top;
+    return world_ground(x, z) + RAMP_SLACK >= top;
 }
 
 /* how high a side of a building is hidden all along behind the cells beside it: n cells from
@@ -508,13 +520,13 @@ static void draw_box(const Box *b)
 #endif
     }
     int nx = b->x1 - b->x0, nz = b->z1 - b->z0;
-    if (cx > x0 + w && !(hid & 1) && !(deck && buried(x0 + w + 8, mz, yt)))
+    if (cx > x0 + w && !(hid & 1) && !(deck && buried(x0 + w + EDGE_OUT(8), mz, yt)))
         side(SIDE_C(c100, c101, c110, c111), az, d, y0, yt, side_cover(b->x1, b->z0, 0, 1, nz), m, 2, f, bt + 4);
-    if (cx < x0 && !(hid & 2) && !(deck && buried(x0 - 8, mz, yt)))
+    if (cx < x0 && !(hid & 2) && !(deck && buried(x0 - 1 - EDGE_OUT(7), mz, yt)))
         side(SIDE_C(c000, c001, c010, c011), az, d, y0, yt, side_cover(b->x0 - 1, b->z0, 0, 1, nz), m, 0, f, bt + 12);
-    if (cz > z0 + d && !(hid & 4) && !(deck && buried(mx, z0 + d + 8, yt)))
+    if (cz > z0 + d && !(hid & 4) && !(deck && buried(mx, z0 + d + EDGE_OUT(8), yt)))
         side(SIDE_C(c001, c101, c011, c111), ax, w, y0, yt, side_cover(b->x0, b->z1, 1, 0, nx), m, 1, f, bt + 8);
-    if (cz < z0 && !(hid & 8) && !(deck && buried(mx, z0 - 8, yt)))
+    if (cz < z0 && !(hid & 8) && !(deck && buried(mx, z0 - 1 - EDGE_OUT(7), yt)))
         side(SIDE_C(c000, c100, c010, c110), ax, w, y0, yt, side_cover(b->x0, b->z0 - 1, 1, 0, nx), m, 1, f, bt);
 }
 
@@ -1230,12 +1242,13 @@ static __attribute__((noinline)) void far_sector(int far, s32 k, const V3 *c0, c
    driving or parked the ground under you (merge.c sets it) */
 s32 view_alt, view_floor;
 u8 view_floored;
-static s32 vg, vg_x, vg_z, vg_view, vg_floor;
+static s32 vg, vg_x, vg_z, vg_floor;
+static s16 vg_view;                         /* (units: under 30000 at the farthest draw distance) */
 static u8 vg_dark, vg_dw, vg_tick, vg_far;
 
 /* how far round the camera the city's sectors are drawn (units; 0: none, from high up), as the
    last world_draw drew them (props.c's bolts meet only what is drawn) */
-static int vg_drawn;
+static s16 vg_drawn;
 int world_view(void)
 {
     return vg_drawn;
@@ -1281,6 +1294,31 @@ static inline void sector_range(s32 camera, int reach, int *first, int *last)
     *last = hi >= CITY / 8 ? CITY / 8 - 1 : hi;
 }
 
+/* The sectors drawn in full, from one picture to the next: a sector comes in when its middle is within the reach, and
+   goes only once that is SECTOR_HOLD past it. (By the reach alone, walking back and forth over the line where one comes
+   in, a whole sector of buildings two cells away came, went and came back from picture to picture) */
+#define SECTOR_HOLD 512
+#ifdef SPD_AB
+#define HOLD_ON (!(spd_off2 & (1u << 26)))
+#else
+#define HOLD_ON 1
+#endif
+static u8 held[4];                         /* (last picture's x range, then its z range: first, last + 1; 0 0 none) */
+static void sector_held(s32 camera, s32 reach, u8 *h, int *first, int *last)
+{
+    int f, l, fw, lw;
+    sector_range(camera, reach, &f, &l);
+    if (HOLD_ON && h[0] < h[1]) {
+        sector_range(camera, reach + SECTOR_HOLD, &fw, &lw);
+        if (h[0] < f && h[0] >= fw)
+            f = h[0];
+        if (h[1] - 1 > l && h[1] - 1 <= lw)
+            l = h[1] - 1;
+    }
+    h[0] = f, h[1] = l + 1;
+    *first = f, *last = l;
+}
+
 void world_draw(void)
 {
     ax = v3(cam.m.r.x, cam.m.u.x, cam.m.f.x);
@@ -1304,8 +1342,10 @@ void world_draw(void)
             if (h < lo) lo = h;
         }
     s32 dx = cam.pos.x - vg_x, dz = cam.pos.z - vg_z;
-    if (dx > 4 * CELL || dx < -4 * CELL || dz > 4 * CELL || dz < -4 * CELL)
+    if (dx > 4 * CELL || dx < -4 * CELL || dz > 4 * CELL || dz < -4 * CELL) {
         vg = lo;                                        /* (a cut: a new level, a teleport) */
+        held[0] = held[1] = held[2] = held[3] = 0;
+    }
     vg_x = cam.pos.x, vg_z = cam.pos.z;
     vg += (lo - vg) >> 3;
     int alt = cam.pos.y - vg;
@@ -1410,6 +1450,14 @@ void world_draw(void)
 #else
     const s32 near = 0, sizef = 0;
 #endif
+    /* the sectors drawn in full below (or, cut, gone through by building), kept by sector_held: the flat patches leave
+       them out. (By sector alone the loop below has gone at least 4096 round, the camera's own sector) */
+    s32 full = view + slack;
+    if (view && !near && !sizef && full < 4096)
+        full = 4096;
+    int fx0, fx1, fz0, fz1;
+    sector_held(cam.pos.x, full, held, &fx0, &fx1);
+    sector_held(cam.pos.z, full, held + 2, &fz0, &fz1);
     /* flat patches for distant sectors: only worth it from the air */
     if (vg_far && !pl_cover) {
         /* each sector's centre (and corner) in camera space, as r_cam_far gives them (>> 3 and
@@ -1427,14 +1475,11 @@ void world_draw(void)
             /* (the GBA: most sectors are road, or within the reach and drawn in full below. Those are passed over
                with as little as it takes: the reach test solved once for each axis, as sector_range does, and the
                steps along a row taken in far_sector, only for a sector that is a patch) */
-            const s32 lim = view + slack;
-            const int zn0 = (cam.pos.z - 4096 - lim + 8191) >> 13, zn1 = (cam.pos.z - 4096 + lim) >> 13;
             for (int sx = x0; sx <= x1; sx++, c0 = vadd(c0, v3(r.x << 10, u.x << 10, f.x << 10)),
                                               p0 = vadd(p0, v3(r.x << 11, u.x << 11, f.x << 11))) {
-                s32 ddx = sx * 8192 + 4096 - cam.pos.x;
-                int za = 16, zb = -1;                   /* (this row's sectors within the reach: none) */
-                if ((ddx < 0 ? -ddx : ddx) <= lim)
-                    za = zn0, zb = zn1;
+                int za = 16, zb = -1;                   /* (this row's sectors drawn in full: none) */
+                if (sx >= fx0 && sx <= fx1)
+                    za = fz0, zb = fz1;
                 const u16 *fp = &world.far[2 * (sx * 16 + z0)];
                 for (int sz = z0; sz <= z1; sz++, fp += 2) {
                     int far = *fp, m = far & 0xff;
@@ -1454,10 +1499,8 @@ void world_draw(void)
                 int m = far & 0xff;
                 if (!m || m == M_ROAD)
                     continue;                   /* the island polygon already looks like road */
-                s32 ddx = sx * 8192 + 4096 - cam.pos.x, ddz = sz * 8192 + 4096 - cam.pos.z;
-                s32 adx = ddx < 0 ? -ddx : ddx, adz = ddz < 0 ? -ddz : ddz;
-                if ((adx > adz ? adx : adz) <= view + slack)
-                    continue;
+                if (sx >= fx0 && sx <= fx1 && sz >= fz0 && sz <= fz1)
+                    continue;                   /* (drawn in full below) */
                 s32 cx = c.x >> 14, cy = c.y >> 14, cz = c.z >> 14;
                 const s32 rad = 750;                    /* sector half diagonal / 8 */
                 if (cz < -rad || FOCAL * cx - 121 * cz > rad * FRX || -FOCAL * cx - 121 * cz > rad * FRX ||
@@ -1480,6 +1523,10 @@ void world_draw(void)
         span = view + 4096;                             /* (the sectors whose near side is within the reach: world_size) */
     sector_range(cam.pos.x, span, &x0, &x1);
     sector_range(cam.pos.z, span, &z0, &z1);
+    if (fx0 < x0) x0 = fx0;                             /* (and the sectors kept, sector_held) */
+    if (fx1 > x1) x1 = fx1;
+    if (fz0 < z0) z0 = fz0;
+    if (fz1 > z1) z1 = fz1;
     for (unsigned i = 0; i < sizeof seen / sizeof seen[0]; i += 4)
         seen[i] = seen[i + 1] = seen[i + 2] = seen[i + 3] = 0;
     for (int sx = x0; sx <= x1; sx++)
@@ -1495,8 +1542,7 @@ void world_draw(void)
                 /* (a sector past the reach by sector: only what is near, world_near, and the big buildings and ramps, world_size;
                    not its road's centre lines, which without their road under them, textures off, would hang in the
                    air) */
-                s32 mx = sx * 8192 + 4096 - cam.pos.x, mz = sz * 8192 + 4096 - cam.pos.z;
-                if (mx > view + slack || -mx > view + slack || mz > view + slack || -mz > view + slack)
+                if (sx < fx0 || sx > fx1 || sz < fz0 || sz > fz1)
                     scut = spatch = past = 1, sreach = near, ring = sizef != 0;
             }
             int s = sx * 16 + sz;
