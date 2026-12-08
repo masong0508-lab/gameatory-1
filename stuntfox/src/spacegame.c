@@ -1461,6 +1461,26 @@ int sg_spoke_side(V3 from, V3 to, int back, int reach, Hit *h)
     return 1;
 }
 
+/* The chase camera by the station (merge.c camera_look): how much of its boom, from p over the Arwing out to the
+   camera's place (p + span, units), keeps CAM_ROOM clear of the ring and the spokes, of 16384. Beamed out of the
+   ring's band the Arwing dropped under a spoke and the camera, coming down after it, went through the spoke: its roof
+   over half the screen for a picture, white, then its dark underside. Stepped out from the Arwing (past its own nose's
+   reach, a quarter of the boom), the camera stops short of the first part in the way, as Payback's streets stop it
+   short of a wall. */
+#define CAM_ROOM 100
+s32 sg_cam_reach(V3 p, V3 span)
+{
+    V3 d = vsub(p, station_pos), e = vadd(d, span);
+    s32 r = ST_RING_RO + CAM_ROOM;
+    if ((d.y <= ST_RING_Y0 - CAM_ROOM && e.y <= ST_RING_Y0 - CAM_ROOM) || (d.y >= SPOKE_TOP + CAM_ROOM && e.y >= SPOKE_TOP + CAM_ROOM)
+        || (d.x >= r && e.x >= r) || (d.x <= -r && e.x <= -r) || (d.z >= r && e.z >= r) || (d.z <= -r && e.z <= -r))
+        return ONE;                                       /* (the boom keeps clear of the ring's whole box) */
+    for (int k = 5; k <= 16; k++)
+        if (ring_near(ring_frame(vadd(d, vscale(span, k << 10)), 0), CAM_ROOM, CAM_ROOM, CAM_ROOM))
+            return (k - 1) << 10;
+    return ONE;
+}
+
 /* the Arwing's hull (ship.c's corners) against those parts, after ship_update has held it against everything else:
    pushed out, bouncing and rubbing as off the hub, and a hard knock is a crash (crash() reads s->impact) */
 static const V3 hull_at[10] = {
