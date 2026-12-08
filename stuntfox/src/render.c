@@ -870,7 +870,7 @@ u32 spd_off;                       /* A/B: bits turn speedups off (1 raster.s, 2
                                       0x200000 corners an axis at a time, 0x400000 a wall's record copied to the stack (and, only with -DSPD_COVER, bits 23..25: a proposal, see occlude),
                                       0x40000 a flat wall column four rows a turn, 1 << 26 the ground rows' tables by hand (tex.c tex_rows_asm),
                                       1 << 27 a rolled span's pieces by hand (tex.c tex_hspan_rolled_asm) */
-u32 spd_off2;                      /* A/B: more of them (1 a column's piece of tiles in one call, tex.c tex_vcol) */
+u32 spd_off2;                      /* A/B: more of them (1 a column's piece of tiles in one call, tex.c tex_vcol; 2 the chase camera's rules, merge.c CAM_RULES) */
 u16 spd_cnt[8] SCRATCH2;           /* A/B: counts for the checks (planet.c; in scratch RAM, out of the memory guard's keep: read them within a frame) */
 static void raster_ab(const Poly *p)
 {

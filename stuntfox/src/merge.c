@@ -114,8 +114,8 @@ extern u8 __bss_start[], __bss_end[];
 extern u32 __keep_canary[];
 extern u8 traffic_add[2];              /* settings.c: [1] set, Payback adds nobody (keyhook.s sf_hook_traffic) */
 #ifdef SPD_AB
-extern u32 spd_off;                    /* (render.c: an A/B build's bits that turn changes off, to check them by) */
-#define CAM_RULES (!(spd_off & 0x40000))   /* (the camera's swing, the station and the slow-picture cut, below) */
+extern u32 spd_off, spd_off2;          /* (render.c: an A/B build's bits that turn changes off, to check them by) */
+#define CAM_RULES (!(spd_off2 & 2))    /* (the camera's swing, the station and the slow-picture cut, below) */
 #else
 #define CAM_RULES 1
 #endif
