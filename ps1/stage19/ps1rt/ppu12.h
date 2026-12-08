@@ -32,13 +32,15 @@
    1: as up to test disc 6, the 320-pixel mode with the 240 columns stretched over 320 by nearest neighbour: every third column comes out
    twice as wide, so text is ragged and an edge changes its width as it moves; the picture is 6 % wider on the screen.
    One column each also puts the whole picture inside every crop an emulator or a TV makes, and the page quad and the sprite quads cover
-   a quarter less of the frame buffer (GPU time).  rt.c owns the variable and sets the video mode when it changes (PP_VMODE).
+   a quarter less of the frame buffer (GPU time).  rt.c owns pp_wide and sets the video mode when it changes (PP_VMODE); it is a variable
+   only on the Star-FlyBack disc, and the constant 1 for every other build of this file: nothing changes there.
    PP_SX: GBA column -> PS1 column of a sprite's edge; PP_AX: the same from 1/16 pixels (rotated sprites). */
-#ifndef PP_VMODE              /* (compiled without rt.c: the native tests) */
-#ifndef PP_WIDE_DEFAULT
-#define PP_WIDE_DEFAULT 0
+#ifndef PP_VMODE              /* (compiled without rt.c, the native tests: PP_TEST_WIDE says which mapping they try, the narrow one unless given) */
+#ifdef PP_TEST_WIDE
+#define pp_wide 1u
+#else
+#define pp_wide 0u
 #endif
-static u32 pp_wide=PP_WIDE_DEFAULT;
 #define PP_VMODE() ((void)0)
 #endif
 #define PP_FBW (pp_wide?320:256)
@@ -349,7 +351,9 @@ static RTSPILL s32 pp_sky_fdiv(s32 n,s32 d){ s32 q=n/d; if((n%d)&&((n<0)!=(d<0))
    |T| < 2^26.  One strip lies between two such lines, cut where they leave the picture: its corners are the lines' crossings of the
    picture's left and right edge (a horizon nearer level than upright: |A| <= |B|) or of its top and bottom edge.  The values of T are held
    inside the range the picture's corners span, so a corner is never more than the picture's width beside it or its height above or below
-   it; a strip taller than the GPU's 511 lines for one primitive is drawn as two. */
+   it.  The GPU draws no primitive taller than 511 lines: a strip that tall (one colour stop's run across a picture seen at 45 degrees
+   of roll) is halved along a line between its two, and its halves once more if need be (`split`: how often yet; the wide picture needs
+   both, tests/ppu_sky_native.c). */
 static RTSPILL void pp_sky_strip(s32 th,u32 ch,s32 tl,u32 cl,s32 A,s32 B,s32 K,int split){
   const s32 CX=(PP_X0+PP_X1)/2, CY=PP_Y0+PP_H/2, HX=(PP_X1-PP_X0)/2, HY=PP_H/2;
   s32 x[4], y[4];
@@ -358,7 +362,7 @@ static RTSPILL void pp_sky_strip(s32 th,u32 ch,s32 tl,u32 cl,s32 A,s32 B,s32 K,i
     x[0]=x[2]=CX-HX; x[1]=x[3]=CX+HX;
     y[0]=CY+pp_sky_fdiv(th-K+A*HX,B); y[1]=CY+pp_sky_fdiv(th-K-A*HX,B); y[2]=CY+pp_sky_fdiv(tl-K+A*HX,B); y[3]=CY+pp_sky_fdiv(tl-K-A*HX,B);
     s32 lo=y[0], hi=y[0]; for(int k=1;k<4;k++){ if(y[k]<lo) lo=y[k]; if(y[k]>hi) hi=y[k]; }
-    if(hi-lo>480&&split){ s32 tm=tl+(th-tl)/2; u32 cm=pp_sky_mix(ch,cl,th-tm,th-tl); pp_sky_strip(th,ch,tm,cm,A,B,K,0); pp_sky_strip(tm,cm,tl,cl,A,B,K,0); return; }
+    if(hi-lo>480&&split){ s32 tm=tl+(th-tl)/2; u32 cm=pp_sky_mix(ch,cl,th-tm,th-tl); pp_sky_strip(th,ch,tm,cm,A,B,K,split-1); pp_sky_strip(tm,cm,tl,cl,A,B,K,split-1); return; }
     gp0c(0x38000000|ch); gp0p(XY(x[0],y[0])); gp0p(ch); gp0p(XY(x[1],y[1])); gp0p(cl); gp0p(XY(x[2],y[2])); gp0p(cl); gp0p(XY(x[3],y[3]));
   } else {
     y[0]=y[1]=CY-HY; y[2]=y[3]=CY+HY;
@@ -393,7 +397,7 @@ static RTSPILL void pp_sky_draw(const PpSky*s){
   else for(int i=0;i+1<ns;i++){
     s32 hi=st[i], lo=st[i+1]; if(hi<=lo||lo>=tmax||hi<=tmin) continue;
     s32 th=hi>tmax?tmax:hi, tl=lo<tmin?tmin:lo;
-    pp_sky_strip(th,pp_sky_mix(sc[i],sc[i+1],hi-th,hi-lo),tl,pp_sky_mix(sc[i],sc[i+1],hi-tl,hi-lo),A,B,K,1); }
+    pp_sky_strip(th,pp_sky_mix(sc[i],sc[i+1],hi-th,hi-lo),tl,pp_sky_mix(sc[i],sc[i+1],hi-tl,hi-lo),A,B,K,2); }
   gp0c(0xE1000000|(1<<7)|(1<<10));
 }
 #endif
@@ -731,6 +735,18 @@ static void pp_mode3(void){
   pp_nm3++;
 }
 #endif
+/* Test disc 7, the Star-FlyBack disc only (PP_ONEFILL): a level-0 picture begins with ONE fill of the whole buffer, and the backdrop colour
+   comes with the page (its quad drawn with the CLUT whose index 0 is the backdrop colour, row 496, as the GBA shows index 0).  Before, and
+   still in every other build: two fills for the lines outside the picture and a backdrop rectangle over the picture area (GP0 60h, as many
+   pixels as the picture: the GPU drew every picture twice over, and the page upload that followed stood waiting for it), the page over it
+   with the transparent-0 CLUT (row 497).  The same picture either way. */
+#ifdef MERGED_NATIVE
+#define PP_ONEFILL 1
+#define PP_BACK(rgb) ((void)0)
+#else
+static void pp_rect(int x,int y,int w,int h,u32 rgb){ gp0_2(0x60000000|rgb,XY(x,y),XY(w,h)); }
+#define PP_BACK(rgb) pp_rect(PP_X0,PP_Y0,PP_X1-PP_X0,PP_H,(rgb))
+#endif
 static void pp_draw(int oy,int level){
 #ifdef B3_GPU_FRAME
   sfn_sf_gpu_before_ppu();
@@ -740,25 +756,33 @@ static void pp_draw(int oy,int level){
   /* drawing environment of this frame buffer: the picture area (PP_X0..PP_X1-1, PP_H lines from oy+PP_Y0), drawing offset (0,oy), texture window
      off.  GP0 E3/E4: x | y<<10, E5: x | y<<11 (NOT the vertex packing) */
   gp0c(0xE1000000|(1<<7)|(1<<10)); gp0c(0xE2000000); gp0e(0xE3000000|(u32)PP_X0|((u32)(oy+PP_Y0)<<10)); gp0e(0xE4000000|(u32)(PP_X1-1)|((u32)(oy+PP_Y0+PP_H-1)<<10)); gp0e(0xE5000000|((u32)oy<<11)); gp0c(0xE6000000);
-  /* the whole buffer black in one fill (fills are absolute VRAM rectangles, not clipped by the drawing area): the lines above and below the
-     picture, the columns beside it, and the picture area for the cases below that draw nothing into it.  Test disc 7: this takes the place
-     of two fills and of a backdrop rectangle over the picture area (GP0 60h, as many pixels as the picture: the GPU drew every level
-     picture twice over, and the page upload that followed stood waiting for it).  The backdrop colour now comes with the page: its quad is
-     drawn with the CLUT whose index 0 is the backdrop colour (row 496), as the GBA shows index 0. */
+  /* black outside the picture (fills are absolute VRAM rectangles, not clipped by the drawing area): the whole buffer at once where the
+     page brings its own backdrop (and for the cases below that draw nothing into the picture area), else the lines above and below it */
+#ifdef PP_ONEFILL
   if(!level) gp0_2(0x02000000,XY(0,oy),XY(PP_FBW,240));
-  else { gp0_2(0x02000000,XY(0,oy),XY(PP_FBW,PP_Y0)); gp0_2(0x02000000,XY(0,oy+PP_Y0+PP_H),XY(PP_FBW,240-PP_Y0-PP_H)); }   /* (a picture is there already: only the lines outside it) */
-#ifdef MERGED
-  if(!level&&!(d&0x80)&&(d&7)==3&&(d&0x400)){ pp_mode3(); if(d&0x1000){ pp_cluts(); pp_obj(); } return; }
+  else
 #endif
-  if((d&0x80)||(d&7)!=4||!(d&0x400)){ if(!level||!(d&0x1000)) return; pp_cluts(); pp_obj(); return; }
+  { gp0_2(0x02000000,XY(0,oy),XY(PP_FBW,PP_Y0)); gp0_2(0x02000000,XY(0,oy+PP_Y0+PP_H),XY(PP_FBW,240-PP_Y0-PP_H)); }
+#ifdef MERGED
+  if(!level&&!(d&0x80)&&(d&7)==3&&(d&0x400)){ PP_BACK(0); pp_mode3(); if(d&0x1000){ pp_cluts(); pp_obj(); } return; }
+#endif
+  if((d&0x80)||(d&7)!=4||!(d&0x400)){ if(!level) PP_BACK(0); if(!level||!(d&0x1000)) return; pp_cluts(); pp_obj(); return; }
   { PT0(t_); pp_cluts(); PTA(3,t_); }
   u32 lp=(d&0x10)?1:0;                   /* displayed page: bit 4 set shows the page at VRAM+0xa000 (the game then draws into base 0) */
   u32 base=lp?0xa000:0;
 #ifdef B3_GPU_FRAME
   if(!level && sfn_sf_gpu_present(lp,oy)) level=1;
 #endif
-  /* the page (backdrops from blit 4 + transparent blits + guest writes): upload as 8 bpp (120 hw per row), draw with the opaque CLUT (row 496:
-     index 0 is the backdrop colour); over a picture drawn before it (level != 0) with the transparent-0 CLUT (row 497) */
+#ifndef PP_ONEFILL
+  if(!level){ u32 c=pp_col(*(volatile u16*)(PAL),pp_bright); PP_BACK(((c&31)<<3)|(((c>>5)&31)<<11)|(((c>>10)&31)<<19)); }
+#endif
+  /* the page (backdrops from blit 4 + transparent blits + guest writes): upload as 8 bpp (120 hw per row), draw with the transparent-0 CLUT
+     (row 497) over the backdrop or over a picture drawn before it (level != 0); PP_ONEFILL: a level-0 page with the opaque CLUT (row 496) */
+#ifdef PP_AB
+  /* TEST-ONLY (the rig's A/B of GPU time, pp_ab poked; not in any disc's flags): bit 0 the backdrop rectangle of test disc 6 where it was
+     drawn, before the page upload; bit 1 (below) the page quad twice */
+  if(pp_ab&1) gp0_2(0x60000000,XY(PP_X0,PP_Y0),XY(PP_X1-PP_X0,PP_H));
+#endif
   PT0(t_);
   pp_vload(L1_X,L1_Y,PS1_VRAM_PPU_L1_W,PS1_VRAM_PPU_L1_H,(const u32*)(VRAM+base),PS1_VRAM_PPU_L1_W*PS1_VRAM_PPU_L1_H/2);
 #ifdef PP_SKY
@@ -770,12 +794,15 @@ static void pp_draw(int oy,int level){
     if(on) pp_sky_draw(sk); }
 #endif
 #ifdef PP_AB
-  /* TEST-ONLY (the rig's A/B of GPU time, pp_ab poked): bit 0 a rectangle over the picture area first (the backdrop of test disc 6),
-     bit 1 the page quad twice */
-  if(pp_ab&1) gp0_2(0x60000000,XY(PP_X0,PP_Y0),XY(PP_X1-PP_X0,PP_H));
   if(pp_ab&2) pp_q(PP_X0,PP_Y0,PP_X1,PP_Y0+PP_H,0,0,240,160,PP_CL(PS1_VRAM_PPU_CLUT_X,CLUT_Y),PP_TP8(L1_X,L1_Y),0x2d000000);
 #endif
-  pp_q(PP_X0,PP_Y0,PP_X1,PP_Y0+PP_H,0,0,240,160,PP_CL(PS1_VRAM_PPU_CLUT_X,level?CLUT_Y+1:CLUT_Y),PP_TP8(L1_X,L1_Y),0x2d000000);   /* u 0..240 over PP_X0..PP_X1, v 0..160 over 224 lines (7:5) */
+  pp_q(PP_X0,PP_Y0,PP_X1,PP_Y0+PP_H,0,0,240,160,PP_CL(PS1_VRAM_PPU_CLUT_X,
+#ifdef PP_ONEFILL
+       level?CLUT_Y+1:CLUT_Y
+#else
+       CLUT_Y+1
+#endif
+       ),PP_TP8(L1_X,L1_Y),0x2d000000);   /* u 0..240 over PP_X0..PP_X1, v 0..160 over 224 lines (7:5) */
   PTA(4,t_);
   if(d&0x1000){ PT0(t2_); pp_obj(); PTA(5,t2_); }
 }
