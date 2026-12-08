@@ -1169,16 +1169,20 @@ static V3 cam_room(V3 c)
         return c;
     const V3 was = c;
     for (int pass = 0; pass < 2; pass++) {
+        const V3 at = c;
         int ci = c.x >> 10, cj = c.z >> 10;
         for (int i = ci - 1; i <= ci + 1; i++)
             for (int j = cj - 1; j <= cj + 1; j++) {
                 if ((unsigned)i >= CITY || (unsigned)j >= CITY)
                     continue;
                 s32 px = clamp(c.x, i * CELL, i * CELL + CELL - 1), pz = clamp(c.z, j * CELL, j * CELL + CELL - 1);
-                s32 dx = c.x - px, dz = c.z - pz, dy = c.y - world_ground(px, pz);
+                s32 dx = c.x - px, dz = c.z - pz;
+                if (iabs(dx) >= CAM_ROOM || iabs(dz) >= CAM_ROOM)
+                    continue;                       /* (most of them, before their ground is looked up) */
+                s32 dy = c.y - world_ground(px, pz);
                 if (dy < 0)
                     dy = 0;                         /* (beside a wall: out from it level) */
-                if (iabs(dx) >= CAM_ROOM || iabs(dz) >= CAM_ROOM || dy >= CAM_ROOM || !(dx | dy | dz))
+                if (dy >= CAM_ROOM || !(dx | dy | dz))
                     continue;
                 s32 d = isqrt(dx * dx + dy * dy + dz * dz);
                 if (d >= CAM_ROOM)
@@ -1187,6 +1191,8 @@ static V3 cam_room(V3 c)
                 c.y += dy * (CAM_ROOM - d) / d;
                 c.z += dz * (CAM_ROOM - d) / d;
             }
+        if (c.x == at.x && c.y == at.y && c.z == at.z)
+            break;                                  /* (nothing near it: a second look finds the same) */
     }
     for (int k = 0; k < 2; k++) {
         s32 db, dt;
