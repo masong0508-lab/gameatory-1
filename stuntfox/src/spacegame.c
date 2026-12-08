@@ -16,10 +16,13 @@
 #include "sgint.h"
 #include "spacewalk.h"
 #if defined(SPD_AB) && defined(MERGE)
-extern u32 spd_off2;               /* (render.c: an A/B build's switches; 512 draws the smoke and the wreck's pieces as before) */
+extern u32 spd_off2;               /* (render.c: an A/B build's switches; 512 draws the smoke and the wreck's pieces as before,
+                                      8192 tows the wreck along from the start) */
 #define NEAR_SMOKE (!(spd_off2 & 512))
+#define TOW_CLEAR (!(spd_off2 & 8192))
 #else
 #define NEAR_SMOKE 1
+#define TOW_CLEAR 1
 #endif
 
 int sg_state;
@@ -680,6 +683,27 @@ static V3 tow_from;
 static u8 tow_len;                               /* ticks of the tow (90 to 240); 1 while the docking takes the
                                                     wreck on from it, to the mouth (sg_tow_turn) */
 
+/* How far on the tow (k, of ONE) its rise has the wreck over everything the city has (world.top + 600, as ship.c has it):
+   along it goes from there. It went along from the start, up a little ahead of along: by a tower four times the street's
+   width high it went in through its wall and on up inside it, the camera on its roof looking straight down, and out again
+   at the top, in half a second */
+static s32 tow_clear(s32 dy)
+{
+    s32 need = world.top + 600 - tow_from.y, lo = 0, hi = ONE * 2 / 3;    /* (the rise is done at two thirds) */
+    if (need <= 0 || !TOW_CLEAR)
+        return 0;
+    if (need >= dy)
+        return hi;
+    while (hi - lo > 64) {
+        s32 m = (lo + hi) >> 1, u = m + (m >> 1);
+        if (((u * u >> 14) * (3 * ONE - 2 * u) >> 14) * dy >= need << 14)
+            hi = m;
+        else
+            lo = m;
+    }
+    return hi;
+}
+
 static void tow(Ship *s)
 {
     Body *b = &s->b;
@@ -709,16 +733,20 @@ static void tow(Ship *s)
         st_t = 0;
         return;
     }
-    s32 e = (k * k >> 14) * (3 * ONE - 2 * k) >> 14;          /* smooth away, smooth in */
-    /* up ahead of along (clear of the roofs), but from a standstill: a rush up through the
+    s32 kc = tow_clear(d.y), kh = k <= kc ? 0 : (k - kc) * ONE / (ONE - kc);
+    s32 e = (kh * kh >> 14) * (3 * ONE - 2 * kh) >> 14;      /* smooth away, smooth in */
+    /* up before along (clear of the roofs), but from a standstill: a rush up through the
        street's walls and roofs changed the whole picture every frame */
     s32 ku = k + (k >> 1) > ONE ? ONE : k + (k >> 1);
     s32 up = (ku * ku >> 14) * (3 * ONE - 2 * ku) >> 14;
     V3 p = v3(tow_from.x + ((d.x >> 2) * e >> 12), tow_from.y + ((d.y >> 2) * up >> 12), tow_from.z + ((d.z >> 2) * e >> 12));
     b->pos = v3(p.x << FX, p.y << FX, p.z << FX);
     b->vel = v3((p.x - was.x) << FX, (p.y - was.y) << FX, (p.z - was.z) << FX);
-    if (dist(vsub(p, was)) > 8)
-        face(s, dir_of(vsub(p, was)), 3);        /* nose on along the way, wings level */
+    V3 mv = vsub(p, was);
+    if (TOW_CLEAR && iabs(mv.y) > iabs(mv.x) + iabs(mv.z))  /* lifted: the nose level, toward the station (never straight up) */
+        mv = d.x | d.z ? v3(d.x, 0, d.z) : v3(0, 0, -ONE);
+    if (dist(mv) > 8)
+        face(s, dir_of(mv), 3);                  /* nose on along the way, wings level */
 }
 
 static void launching(Ship *s)
