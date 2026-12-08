@@ -100,6 +100,10 @@ void world_init(void);
 void world_draw(void);
 /* how far round the camera world_draw draws the city's sectors (units), 0 for none */
 int world_view(void);
+/* how far round the camera world_draw drew each building (units) on the ground, 0 where it went by sector */
+int world_even(void);
+/* going by sector on the ground: how far round the camera it drew the buildings of the sectors it did not draw, 0 none */
+int world_near(void);
 /* the ground (units) under (x, z) as drawn: the top of a block, of a floor, of water */
 s32 world_ground(s32 x, s32 z);
 /* Payback's water under (x, z): 1 with its surface (units) */

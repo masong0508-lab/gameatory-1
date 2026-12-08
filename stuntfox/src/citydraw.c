@@ -56,6 +56,40 @@ extern u32 spd_off2;
 #else
 #define PATCH_CUT 1
 #endif
+#ifdef MERGE
+/* On the ground the city goes by sector (a whole 8-cell sector once its middle is within the reach less 4096), and with
+   GAME SETTINGS' Draw distance on Far or Max the tall buildings of the sectors not drawn come in too, within SIZE_FAR / 256
+   of their size (world_size, box_out): driving, a tall block no longer comes in filling half the screen from one picture
+   to the next (27 straight drives on 9 maps, emulator: the biggest such jump 48 % of the screen by sector, 3 % so), but
+   it costs about 15 % in the streets, so it is not the default. (The rules by building all round, world_even, and with
+   what is near, world_near, are kept for checks: each building at its own distance still had tall blocks come in late
+   and large, and the near ring hardly helped) */
+#define SIZE_FAR 1280
+#define SIZE_DEFAULT (draw_k > 256 ? SIZE_FAR : 0)
+#ifdef SPD_AB
+/* (checks only: spd_off2 bits 22 to 25 pick a row: {EVEN_PAST, or 0x7fff for by sector; NEAR_REACH; SIZE_REACH, 0 as
+   released, -32768 none, below 0 by height alone}; row 0: as released, row 9: none at any draw distance) */
+static const s16 reach_ab[16][3] = {{0x7fff, 0, 0},     {0x7fff, 0, 768},     {0x7fff, 0, 1280},    {0x7fff, 0, -768},
+                                    {0x7fff, 0, -1280}, {0x7fff, 0, -2048},   {0x7fff, 0, -3072},   {4096, 0, 0},
+                                    {0x7fff, 3072, 0},  {0x7fff, 0, -32768},  {0x7fff, 0, 1024},    {0x7fff, 0, 1536},
+                                    {0x7fff, 0, 0},     {0x7fff, 0, 0},       {0x7fff, 0, 0},       {0x7fff, 0, 0}};
+#define REACH_ROW reach_ab[(spd_off2 >> 22) & 15]
+#define EVEN_REACH (REACH_ROW[0] != 0x7fff)
+#define EVEN_PAST ((s32)REACH_ROW[0])
+#define NEAR_REACH ((s32)REACH_ROW[1])
+#define SIZE_REACH (REACH_ROW[2] == -32768 ? 0 : REACH_ROW[2] ? (s32)REACH_ROW[2] : SIZE_DEFAULT)
+#else
+#define EVEN_REACH 0
+#define EVEN_PAST 0
+#define NEAR_REACH 0
+#define SIZE_REACH SIZE_DEFAULT
+#endif
+#else
+#define EVEN_REACH 0
+#define EVEN_PAST 0
+#define NEAR_REACH 0
+#define SIZE_REACH 0
+#endif
 #if defined(MERGE) && defined(__arm__) && !defined(PS1)
 /* The GBA game's speed-ups below (CITY_SPEED): each was checked there for the same picture and for what it saves.
    The standalone game, which has this whole file in fast RAM and no room to spare there, and the PS1 keep the
@@ -78,6 +112,28 @@ static int item_out(const u8 *r, s32 reach)
     cx = cx < 0 ? -cx : cx, cz = cz < 0 ? -cz : cz;
     return (cx > cz ? cx : cz) - half > reach;
 }
+
+#ifdef MERGE
+/* In a sector not drawn: is a building past both the reach near (each way) and its own reach by size, f / 256 of the larger
+   of its height and half its length (no further than cap)? A tall block or a long bridge then comes into the picture where
+   it is still small in it, not when its sector does */
+static int box_out(const Box *b, s32 near, s32 f, s32 cap)
+{
+    s32 cx = (b->x0 + b->x1) * (CELL / 2) - cam.pos.x, cz = (b->z0 + b->z1) * (CELL / 2) - cam.pos.z;
+    s32 len = (b->x1 - b->x0 > b->z1 - b->z0 ? b->x1 - b->x0 : b->z1 - b->z0) * CELL;
+    cx = cx < 0 ? -cx : cx, cz = cz < 0 ? -cz : cz;
+    s32 d = (cx > cz ? cx : cz) - (len >> 1);
+    if (d <= near)
+        return 0;
+    s32 s = b->h - b->base * 64;
+    if (f < 0)
+        f = -f;                                 /* (checks only: by its height alone) */
+    else if (s < len >> 1)
+        s = len >> 1;
+    s32 lim = s * f >> 8;
+    return d > (lim < cap ? lim : cap);
+}
+#endif
 
 /* is a tree past the reach (each way)? */
 static int tree_out(const Tree *t, s32 reach)
@@ -1184,6 +1240,35 @@ int world_view(void)
     return vg_drawn;
 }
 
+#ifdef MERGE
+/* The reach by building on the ground, as world_draw last went (0: by sector, or Fast's own by building, or from up
+   high, where far sectors are flat patches). (Checks only, EVEN_REACH: each building at its own distance, the same all
+   round, as far as the sector's middles went and EVEN_PAST more) */
+int world_even(void)
+{
+    if (!EVEN_REACH || view_cut || vg_far || vg_drawn <= 0 || (pl_cover && view_alt > pl_on && PATCH_CUT))
+        return 0;
+    return vg_drawn - 4096 + EVEN_PAST;
+}
+
+/* By sector on the ground: how far round the camera the buildings of the sectors not drawn are drawn too (0: none) */
+int world_near(void)
+{
+    if (!NEAR_REACH || EVEN_REACH || view_cut || vg_far || vg_drawn <= 0 || (pl_cover && view_alt > pl_on && PATCH_CUT))
+        return 0;
+    return NEAR_REACH * draw_k >> 8;
+}
+
+/* By sector on the ground: the buildings of the sectors not drawn within this / 256 of their size are drawn too (box_out),
+   0: none */
+static int world_size(void)
+{
+    if (!SIZE_REACH || EVEN_REACH || view_cut || vg_far || vg_drawn <= 0 || (pl_cover && view_alt > pl_on && PATCH_CUT))
+        return 0;
+    return SIZE_REACH;
+}
+#endif
+
 /* A sector's centre is (8*s + 4)*CELL. Solve the inclusive reach test
    once per axis so the inner loop visits just the intersecting rectangle. */
 static inline void sector_range(s32 camera, int reach, int *first, int *last)
@@ -1312,6 +1397,18 @@ void world_draw(void)
         slack = 0;
         reach = view - 4096;                            /* (and the trees with them) */
     }
+#ifdef MERGE
+    else if ((reach = world_even()) > 0) {
+        /* on the ground by building (world_even): the sectors whose near side is within it, the trees with them */
+        cut = patch = 1;
+        slack = reach + 4096 - view;
+    } else {
+        reach = view;
+    }
+    s32 near = cut ? 0 : world_near(), sizef = cut ? 0 : world_size();
+#else
+    const s32 near = 0, sizef = 0;
+#endif
     /* flat patches for distant sectors: only worth it from the air */
     if (vg_far && !pl_cover) {
         /* each sector's centre (and corner) in camera space, as r_cam_far gives them (>> 3 and
@@ -1377,8 +1474,11 @@ void world_draw(void)
     int tree_detail = SF_TREE_NORMAL;
 #endif
     int x0, x1, z0, z1;
-    sector_range(cam.pos.x, view + slack, &x0, &x1);
-    sector_range(cam.pos.z, view + slack, &z0, &z1);
+    s32 span = near + 4096 > view + slack ? near + 4096 : view + slack;
+    if (sizef && span < view + 4096)
+        span = view + 4096;                             /* (the sectors whose near side is within the reach: world_size) */
+    sector_range(cam.pos.x, span, &x0, &x1);
+    sector_range(cam.pos.z, span, &z0, &z1);
     for (unsigned i = 0; i < sizeof seen / sizeof seen[0]; i += 4)
         seen[i] = seen[i + 1] = seen[i + 2] = seen[i + 3] = 0;
     for (int sx = x0; sx <= x1; sx++)
@@ -1388,25 +1488,45 @@ void world_draw(void)
             if (c.z < -rad || FOCAL * c.x - 121 * c.z > rad * FRX || -FOCAL * c.x - 121 * c.z > rad * FRX ||
                 FOCAL * c.y - 81 * c.z > rad * FRY || -FOCAL * c.y - 81 * c.z > rad * FRY)
                 continue;
+            int scut = cut, spatch = patch, ring = 0, past = 0;
+            s32 sreach = reach;
+            if (near || sizef) {
+                /* (a sector past the reach by sector: only what is near, world_near, and the big buildings, world_size;
+                   not its road's centre lines, which without their road under them, textures off, would hang in the
+                   air) */
+                s32 mx = sx * 8192 + 4096 - cam.pos.x, mz = sz * 8192 + 4096 - cam.pos.z;
+                if (mx > view + slack || -mx > view + slack || mz > view + slack || -mz > view + slack)
+                    scut = spatch = past = 1, sreach = near, ring = sizef != 0;
+            }
             int s = sx * 16 + sz;
             const u16 *it = &world.item[world.sector[2 * s]];
             for (int k = world.sector[2 * s + 1]; k > 0; k--, it++) {
                 int kind = *it >> 13, i = *it & 0x1fff;
                 switch (kind) {
-                case 0:
-                    if (!(cut && item_out((const u8 *)&world.box[i], reach)) && first_visit(i)) draw_box(&world.box[i]);
+                case 0: {
+                    /* (one call of draw_box, so that it stays inlined here: as a function of its own, its frame on top
+                       of this one's took the stack too deep, and the game stopped as the city came up) */
+                    int out;
+#ifdef MERGE
+                    if (ring)
+                        out = box_out(&world.box[i], sreach, sizef, view);
+                    else
+#endif
+                        out = scut && item_out((const u8 *)&world.box[i], sreach);
+                    if (!out && first_visit(i)) draw_box(&world.box[i]);
                     break;
+                }
                 case 1:
-                    if (!(cut && item_out((const u8 *)&world.lot[i], reach)) && first_visit(SEEN_LOT + i)) draw_lot(&world.lot[i]);
+                    if (!(scut && item_out((const u8 *)&world.lot[i], sreach)) && first_visit(SEEN_LOT + i)) draw_lot(&world.lot[i]);
                     break;
                 case 2:
-                    if (!(cut && item_out((const u8 *)&world.ramp[i], reach)) && first_visit(SEEN_RAMP + i)) draw_ramp(&world.ramp[i]);
+                    if (!(scut && item_out((const u8 *)&world.ramp[i], sreach)) && first_visit(SEEN_RAMP + i)) draw_ramp(&world.ramp[i]);
                     break;
                 case 4:
-                    if (first_visit(SEEN_LINE + i)) draw_line(&world.line[i]);
+                    if (!past && first_visit(SEEN_LINE + i)) draw_line(&world.line[i]);
                     break;
                 case 5:
-                    if (!(patch && tree_out(&world.tree[i], reach)) && first_visit(SEEN_TREE + i)) draw_tree(&world.tree[i], tree_detail);
+                    if (!(spatch && tree_out(&world.tree[i], sreach)) && first_visit(SEEN_TREE + i)) draw_tree(&world.tree[i], tree_detail);
                     break;
                 }
             }
