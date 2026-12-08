@@ -169,6 +169,363 @@ __attribute__((noinline)) static void water_frame(void)
 #endif
 
 #ifdef ROWS_MEMO
+/* rows_frame's rows by hand (tex_rows_asm): the same values from the same integer steps (a level row's ground, steps
+   and 2^30 / steps; a rolled row's ends, nearest and step; gfar), but each end worked out in registers, recip and inv30
+   inlined, and stored at once (rows_frame's loops: about 215 cycles an end with recip's call; a rolled frame near the
+   ground works out 560 ends, 135 000 cycles). a[20]: the rays' start, their step along a row and down the rows (bx by
+   bz, ex ey ez, sx sy sz), the first row j (80: none, gfar only cleared), its step dj, up, kf * 3277 (rolled) or
+   2 * kf, camh, &gt, gfar, rolled, camx8, camz8, and rtab's address - 8192 (from C as &rtab[0]: a table named in
+   the assembler text would stop ps1/merged/compact_math.py, which rewrites the C's reads of it). An end's ground: fa = ((m * t) >> 16) + 1 is at least 1 (m * t <
+   2^30, see rows_frame), so 0 is none. A whole row is sky (rows_frame's break, when up) if its first and last ends
+   are (ay >= 0: ay is a straight line along it).
+   (An A/B build keeps rows_frame in hot4 for spd_off's bit 26 and this in hot6: model_draw goes to ROM there.) */
+void tex_rows_asm(const s32 *a);
+#ifdef SPD_AB
+#define ROWS_SECTION ".iwram6"
+#else
+#define ROWS_SECTION ".iwram4"
+#endif
+__asm__(".section " ROWS_SECTION ",\"ax\",%progbits\n"
+"    .arm\n"
+"    .balign 4\n"
+"    .global tex_rows_asm\n"
+"    .type tex_rows_asm, %function\n"
+"tex_rows_asm:\n"
+"    push    {r4-r11, lr}\n"
+"    sub     sp, sp, #44\n"             /* 0 ex ey ez, 12 a rolled row's end, 16 camh, 20 a, 24 bx by bz, 36 j, 40 rtab - 8192 */
+"    str     r0, [sp, #20]\n"
+"    ldr     r1, [r0, #76]\n"
+"    str     r1, [sp, #40]\n"
+"    ldr     r12, [r0, #60]\n"
+"    mov     r1, #0\n"
+"    mov     r2, #0\n"
+"    mov     r3, #0\n"
+"    mov     r4, #0\n"
+"    mov     r5, #0\n"
+"    mov     r6, #0\n"
+"    mov     r7, #0\n"
+"    mov     r8, #0\n"
+"    mov     lr, #10\n"
+"0:  stmia   r12!, {r1-r8}\n"           /* gfar: no ground on any row yet */
+"    subs    lr, lr, #1\n"
+"    bne     0b\n"
+"    ldmia   r0, {r1, r2, r3}\n"
+"    add     r12, sp, #24\n"
+"    stmia   r12, {r1, r2, r3}\n"
+"    add     r12, r0, #12\n"
+"    ldmia   r12, {r1, r2, r3}\n"
+"    stmia   sp, {r1, r2, r3}\n"
+"    ldr     r1, [r0, #52]\n"
+"    str     r1, [sp, #16]\n"
+"    ldr     r1, [r0, #36]\n"
+"    str     r1, [sp, #36]\n"
+"    ldr     r1, [r0, #64]\n"
+"    cmp     r1, #0\n"
+"    beq     .Lrl_row\n"
+".Lrr_row:\n"                           /* rolled: a row's 7 ends */
+"    ldr     r0, [sp, #36]\n"
+"    cmp     r0, #80\n"
+"    bhs     .Lr_done\n"
+"    ldr     r12, [sp, #20]\n"
+"    ldr     r5, [sp, #28]\n"
+"    ldr     r1, [r12, #44]\n"
+"    cmp     r1, #0\n"
+"    beq     1f\n"
+"    cmp     r5, #0\n"
+"    blt     1f\n"
+"    ldr     r2, [sp, #4]\n"
+"    add     r3, r2, r2, lsl #1\n"
+"    adds    r3, r5, r3, lsl #1\n"
+"    bpl     .Lr_done\n"                /* up, and the whole row is sky (its first and last ends): rows_frame's break */
+"1:  ldr     r11, [r12, #56]\n"
+"    rsb     r1, r0, r0, lsl #3\n"
+"    add     r11, r11, r1, lsl #1\n"    /* &sgx[j][0] (sgz: 1120 bytes on) */
+"    add     r1, r11, #14\n"
+"    str     r1, [sp, #12]\n"
+"    ldr     r4, [sp, #24]\n"
+"    ldr     r6, [sp, #32]\n"
+"    mvn     r7, #0x80000000\n"         /* near */
+"    mov     r8, r7\n"                  /* st */
+"    mov     r9, #0x80000000\n"         /* the end before's xo (0x80000000: it had no ground) */
+"    mov     r10, #0\n"
+".Lrr_end:\n"
+"    bl      .Lr_calc\n"
+"    cmp     r0, #0\n"
+"    beq     .Lrr_none\n"
+"    cmp     r0, r7\n"
+"    movlt   r7, r0\n"
+"    cmp     r9, #0x80000000\n"
+"    beq     2f\n"
+"    subs    r3, r1, r9\n"
+"    rsbmi   r3, r3, #0\n"
+"    subs    r12, r2, r10\n"
+"    rsbmi   r12, r12, #0\n"
+"    cmp     r12, r3\n"
+"    movgt   r3, r12\n"
+"    cmp     r3, r8\n"
+"    movlt   r8, r3\n"
+"2:  mov     r9, r1\n"
+"    mov     r10, r2\n"
+"    mov     r2, r2, asr #8\n"
+"    add     r3, r11, #1120\n"
+"    strh    r2, [r3]\n"
+"    mov     r1, r1, asr #8\n"
+"    strh    r1, [r11], #2\n"
+"3:  ldmia   sp, {r0, r1, r2, r3}\n"
+"    add     r4, r4, r0\n"
+"    add     r5, r5, r1\n"
+"    add     r6, r6, r2\n"
+"    cmp     r11, r3\n"
+"    bne     .Lrr_end\n"
+"    mvn     r0, #0x80000000\n"
+"    cmp     r7, r0\n"
+"    moveq   r7, #0\n"
+"    cmp     r8, r0\n"
+"    moveq   r8, #0\n"
+"    ldrne   r12, [sp, #20]\n"
+"    ldrne   r12, [r12, #48]\n"
+"    smullne r0, r1, r12, r8\n"         /* (st * kf * 3277) >> 32 */
+"    movne   r8, r1\n"
+"    cmp     r7, #0\n"
+"    beq     4f\n"
+"    cmp     r8, r7\n"
+"    movgt   r7, r8\n"
+"4:  ldr     r12, [sp, #20]\n"
+"    ldr     r0, [sp, #36]\n"
+"    ldr     r1, [r12, #60]\n"
+"    str     r7, [r1, r0, lsl #2]\n"
+"    ldr     r1, [r12, #40]\n"
+"    add     r0, r0, r1\n"
+"    str     r0, [sp, #36]\n"
+"    add     r3, r12, #24\n"
+"    ldmia   r3, {r1, r2, r3}\n"
+"    add     r12, sp, #24\n"
+"    ldmia   r12, {r4, r5, r6}\n"
+"    sub     r4, r4, r1\n"
+"    sub     r5, r5, r2\n"
+"    sub     r6, r6, r3\n"
+"    stmia   r12, {r4, r5, r6}\n"
+"    b       .Lrr_row\n"
+".Lrr_none:\n"
+"    mov     r9, #0x80000000\n"
+"    mov     r0, #0\n"
+"    add     r1, r11, #1120\n"
+"    strh    r0, [r1]\n"
+"    mov     r0, #0x8000\n"             /* NOGROUND */
+"    strh    r0, [r11], #2\n"
+"    b       3b\n"
+".Lrl_row:\n"                           /* level: a row's 2 ends */
+"    ldr     r0, [sp, #36]\n"
+"    cmp     r0, #80\n"
+"    bhs     .Lr_done\n"
+"    ldr     r12, [sp, #20]\n"
+"    ldr     r5, [sp, #28]\n"
+"    ldr     r1, [r12, #44]\n"
+"    cmp     r1, #0\n"
+"    beq     1f\n"
+"    cmp     r5, #0\n"
+"    blt     1f\n"
+"    ldr     r2, [sp, #4]\n"
+"    adds    r3, r5, r2\n"
+"    bpl     .Lr_done\n"
+"1:  ldr     r4, [sp, #24]\n"
+"    ldr     r6, [sp, #32]\n"
+"    bl      .Lr_calc\n"
+"    movs    r11, r0\n"
+"    beq     .Lrl_next\n"
+"    mov     r7, r1\n"
+"    mov     r8, r2\n"
+"    ldmia   sp, {r0, r1, r2}\n"
+"    add     r4, r4, r0\n"
+"    add     r5, r5, r1\n"
+"    add     r6, r6, r2\n"
+"    bl      .Lr_calc\n"
+"    cmp     r0, #0\n"
+"    beq     .Lrl_next\n"
+"    cmp     r11, r0\n"
+"    movle   r11, r0\n"
+"    sub     r1, r1, r7\n"
+"    sub     r2, r2, r8\n"
+"    ldr     r3, =17549\n"
+"    mov     r1, r1, asr #6\n"
+"    mul     r9, r1, r3\n"
+"    mov     r2, r2, asr #6\n"
+"    mul     r10, r2, r3\n"
+"    mov     r9, r9, asr #16\n"         /* gdx */
+"    mov     r10, r10, asr #16\n"       /* gdz */
+"    ldr     r12, [sp, #20]\n"
+"    ldr     r0, [sp, #36]\n"
+"    ldr     r3, [r12, #56]\n"
+"    add     r3, r3, r0, lsl #2\n"      /* &gx[j] (gz, gdx, gdz, gix, giz: 320 bytes apart) */
+"    ldr     r1, [r12, #68]\n"
+"    add     r1, r1, r7\n"
+"    str     r1, [r3]\n"
+"    ldr     r1, [r12, #72]\n"
+"    add     r1, r1, r8\n"
+"    str     r1, [r3, #320]\n"
+"    str     r9, [r3, #640]\n"
+"    str     r10, [r3, #960]\n"
+"    mov     r0, r9, lsl #1\n"
+"    bl      .Lr_inv30\n"
+"    str     r0, [r3, #1280]\n"
+"    mov     r0, r10, lsl #1\n"
+"    bl      .Lr_inv30\n"
+"    str     r0, [r3, #1600]\n"
+"    eor     r0, r9, r9, asr #31\n"
+"    sub     r0, r0, r9, asr #31\n"
+"    eor     r1, r10, r10, asr #31\n"
+"    sub     r1, r1, r10, asr #31\n"
+"    cmp     r0, r1\n"
+"    movle   r0, r1\n"
+"    ldr     r12, [sp, #20]\n"
+"    ldr     r1, [r12, #48]\n"
+"    smull   r2, lr, r0, r1\n"          /* (max(|gdx|, |gdz|) * 2 * kf) >> 16 */
+"    mov     r2, r2, lsr #16\n"
+"    orr     r2, r2, lr, lsl #16\n"
+"    cmp     r2, r11\n"
+"    movgt   r11, r2\n"
+"    ldr     r1, [r12, #60]\n"
+"    ldr     r0, [sp, #36]\n"
+"    str     r11, [r1, r0, lsl #2]\n"
+".Lrl_next:\n"
+"    ldr     r12, [sp, #20]\n"
+"    ldr     r0, [sp, #36]\n"
+"    ldr     r1, [r12, #40]\n"
+"    add     r0, r0, r1\n"
+"    str     r0, [sp, #36]\n"
+"    add     r3, r12, #24\n"
+"    ldmia   r3, {r1, r2, r3}\n"
+"    add     r12, sp, #24\n"
+"    ldmia   r12, {r4, r5, r6}\n"
+"    sub     r4, r4, r1\n"
+"    sub     r5, r5, r2\n"
+"    sub     r6, r6, r3\n"
+"    stmia   r12, {r4, r5, r6}\n"
+"    b       .Lrl_row\n"
+".Lr_done:\n"
+"    add     sp, sp, #44\n"
+"    pop     {r4-r11, lr}\n"
+"    bx      lr\n"
+".Lr_calc:\n"                           /* the ray (r4, r5, r6)'s end: r0 fa (0: no ground), r1 xo, r2 zo */
+"    mov     r3, r5, asr #9\n"
+"    rsbs    r3, r3, #0\n"              /* ndy */
+"    movle   r0, #0\n"
+"    bxle    lr\n"
+"    mov     r0, r4, asr #9\n"
+"    eor     r2, r0, r0, asr #31\n"
+"    sub     r2, r2, r0, asr #31\n"
+"    mov     r0, r6, asr #9\n"
+"    eor     r1, r0, r0, asr #31\n"
+"    sub     r1, r1, r0, asr #31\n"
+"    cmp     r2, r1\n"
+"    movlt   r2, r1\n"                  /* m */
+"    ldr     r12, [sp, #16]\n"
+"    mul     r0, r2, r12\n"
+"    rsb     r1, r3, r3, lsl #7\n"
+"    sub     r1, r1, r3, lsl #1\n"
+"    cmp     r0, r1, lsl #7\n"          /* camh * m >= ndy * 16000: past the horizon or out of reach */
+"    movge   r0, #0\n"
+"    bxge    lr\n"
+"    mov     r12, r3\n"                 /* recip(ndy) */
+"    mov     r1, #0\n"
+"    cmp     r12, #0x10000\n"
+"    movhs   r12, r12, lsr #16\n"
+"    movhs   r1, #16\n"
+"    cmp     r12, #0x100\n"
+"    movhs   r12, r12, lsr #8\n"
+"    addhs   r1, r1, #8\n"
+"    cmp     r12, #0x10\n"
+"    movhs   r12, r12, lsr #4\n"
+"    addhs   r1, r1, #4\n"
+"    cmp     r12, #4\n"
+"    movhs   r12, r12, lsr #2\n"
+"    addhs   r1, r1, #2\n"
+"    cmp     r12, #2\n"
+"    addhs   r1, r1, #1\n"
+"    subs    r1, r1, #11\n"             /* e */
+"    movge   r12, r3, lsr r1\n"
+"    rsblt   r12, r1, #0\n"
+"    movlt   r12, r3, lsl r12\n"
+"    ldr     r3, [sp, #40]\n"
+"    ldr     r3, [r3, r12, lsl #2]\n"
+"    mov     r3, r3, lsr #5\n"
+"    ldr     r12, [sp, #16]\n"
+"    mul     r0, r3, r12\n"             /* t = camh * (inv >> 5) >> (10 + e) */
+"    adds    r1, r1, #10\n"
+"    movge   r0, r0, asr r1\n"
+"    rsblt   r1, r1, #0\n"
+"    movlt   r0, r0, lsl r1\n"
+"    mul     r3, r0, r2\n"
+"    mov     r12, r4, asr #9\n"
+"    mul     r1, r0, r12\n"
+"    mov     r12, r6, asr #9\n"
+"    mul     r2, r0, r12\n"
+"    mov     r1, r1, asr #8\n"          /* xo */
+"    mov     r2, r2, asr #8\n"          /* zo */
+"    mov     r0, r3, asr #16\n"
+"    add     r0, r0, #1\n"              /* fa */
+"    bx      lr\n"
+".Lr_inv30:\n"                          /* inv30(r0); r3 kept */
+"    cmp     r0, #0\n"
+"    rsblt   r0, r0, #0\n"
+"    cmp     r0, #16\n"
+"    movlt   r0, #16\n"
+"    mov     r12, r0\n"
+"    mov     r1, #0\n"
+"    cmp     r12, #0x10000\n"
+"    movhs   r12, r12, lsr #16\n"
+"    movhs   r1, #16\n"
+"    cmp     r12, #0x100\n"
+"    movhs   r12, r12, lsr #8\n"
+"    addhs   r1, r1, #8\n"
+"    cmp     r12, #0x10\n"
+"    movhs   r12, r12, lsr #4\n"
+"    addhs   r1, r1, #4\n"
+"    cmp     r12, #4\n"
+"    movhs   r12, r12, lsr #2\n"
+"    addhs   r1, r1, #2\n"
+"    cmp     r12, #2\n"
+"    addhs   r1, r1, #1\n"
+"    subs    r1, r1, #11\n"
+"    movge   r12, r0, lsr r1\n"
+"    rsblt   r12, r1, #0\n"
+"    movlt   r12, r0, lsl r12\n"
+"    ldr     r2, [sp, #40]\n"
+"    ldr     r0, [r2, r12, lsl #2]\n"
+"    adds    r1, r1, #1\n"
+"    movge   r0, r0, lsr r1\n"
+"    rsblt   r1, r1, #0\n"
+"    movlt   r0, r0, lsl r1\n"
+"    bx      lr\n"
+"    .ltorg\n"
+"    .size tex_rows_asm, .-tex_rows_asm\n"
+"    .text\n");
+
+/* rows_frame's set-up (a copy of the one below, which the PS1 runs and an A/B build checks this by: keep them alike),
+   its rows by tex_rows_asm. (In ROM: once a frame, a few hundred cycles more than from fast RAM; hot4 holds rows_frame
+   in an A/B build and tex_vcol in a release one) */
+static void rows_new(void)
+{
+    V3 r = cam.m.r, u = cam.m.u, f = cam.m.f;
+    int on = tex_on && camy <= TEX_TOP;
+    rolled = r.y > 600 || r.y < -600;      /* (two degrees: below that a row barely changes depth) */
+    s32 a[20];
+    a[9] = 80, a[15] = (s32)gfar, a[19] = (s32)((u32)&rtab[0] - 8192);
+    if (on) {
+        s32 kf = divq(TEX_FAR, camy <= 6000 ? MIP_FLAT : MIP_FLAT - (camy - 6000) * ((MIP_FLAT - 13107) / (TEX_TOP - 6000)), 16);
+        s32 cs = rolled ? 80 : 478;
+        s32 bx = 158 * u.x + 2 * FOCAL * f.x - 239 * r.x, by = 158 * u.y + 2 * FOCAL * f.y - 239 * r.y,
+            bz = 158 * u.z + 2 * FOCAL * f.z - 239 * r.z;
+        int up = u.y > 0, j = up ? 79 : 0, dj = up ? -1 : 1;
+        a[0] = bx - j * 4 * u.x, a[1] = by - j * 4 * u.y, a[2] = bz - j * 4 * u.z;
+        a[3] = cs * r.x, a[4] = cs * r.y, a[5] = cs * r.z;
+        a[6] = dj * 4 * u.x, a[7] = dj * 4 * u.y, a[8] = dj * 4 * u.z;
+        a[9] = j, a[10] = dj, a[11] = up, a[12] = rolled ? kf * 3277 : 2 * kf, a[13] = camh;
+        a[14] = (s32)&gt, a[16] = rolled, a[17] = camx8, a[18] = camz8;
+    }
+    tex_rows_asm(a);
+}
+
 HOT4 static void rows_frame(void)
 {
 #else
@@ -301,7 +658,12 @@ void tex_frame(void)
             return;
         }
     }
-    rows_frame();
+#ifdef SPD_AB
+    if (spd_off & 1u << 26)
+        rows_frame();
+    else
+#endif
+        rows_new();
     if (level) {
         for (int i = 0; i < 9; i++)
             gkey[i] = m[i];
@@ -409,6 +771,189 @@ __attribute__((target("arm"), noinline)) void tex_flat_cell(u8 *d, int n, int i,
 }
 
 
+#if defined(__arm__) && !defined(PS1)
+/* tex_hspan_rolled by hand (tex_hspan_rolled_asm): the same pieces, the same values for tex_walk, but fl->k, tex_far,
+   camx8 and camz8 read once a span, not once a piece, from slow RAM, and inv30 inlined, twice a piece (with its call
+   and recip's, 80 cycles a time): a piece's own cycles about 130, not 380 (a rolled frame near the ground: 270 pieces).
+   (In an A/B build this goes in hot, clip in ROM to make room: hot6 keeps tex_hspan_rolled there for spd_off's
+   bit 27.) rt: rtab's address - 8192, from C (see tex_rows_asm). */
+void tex_hspan_rolled_asm(u8 *row, int j, int p0, int n, const TexFloor *fl, int row2, int color, u32 rt);
+#ifdef SPD_AB
+#define HSPAN_SECTION ".iwram"
+#else
+#define HSPAN_SECTION ".iwram6"
+#endif
+__asm__(".section " HSPAN_SECTION ",\"ax\",%progbits\n"
+"    .arm\n"
+"    .balign 4\n"
+"    .global tex_hspan_rolled_asm\n"
+"    .type tex_hspan_rolled_asm, %function\n"
+"    .macro  SF_HINV30 v, t, n\n"       /* v = inv30(v) (2^30 / |v|, |v| at least 16; recip's steps); t, n: scratch (rt: sp + 80) */
+"    cmp     \\v, #0\n"
+"    rsblt   \\v, \\v, #0\n"
+"    cmp     \\v, #16\n"
+"    movlt   \\v, #16\n"
+"    mov     \\t, \\v\n"
+"    mov     \\n, #0\n"
+"    cmp     \\t, #0x10000\n"
+"    movhs   \\t, \\t, lsr #16\n"
+"    movhs   \\n, #16\n"
+"    cmp     \\t, #0x100\n"
+"    movhs   \\t, \\t, lsr #8\n"
+"    addhs   \\n, \\n, #8\n"
+"    cmp     \\t, #0x10\n"
+"    movhs   \\t, \\t, lsr #4\n"
+"    addhs   \\n, \\n, #4\n"
+"    cmp     \\t, #4\n"
+"    movhs   \\t, \\t, lsr #2\n"
+"    addhs   \\n, \\n, #2\n"
+"    cmp     \\t, #2\n"
+"    addhs   \\n, \\n, #1\n"
+"    subs    \\n, \\n, #11\n"
+"    movge   \\t, \\v, lsr \\n\n"
+"    rsblt   \\t, \\n, #0\n"
+"    movlt   \\t, \\v, lsl \\t\n"
+"    ldr     \\v, [sp, #80]\n"
+"    ldr     \\v, [\\v, \\t, lsl #2]\n"
+"    adds    \\n, \\n, #1\n"
+"    movge   \\v, \\v, lsr \\n\n"
+"    rsblt   \\n, \\n, #0\n"
+"    movlt   \\v, \\v, lsl \\n\n"
+"    .endm\n"
+"tex_hspan_rolled_asm:\n"
+"    push    {r4-r11, lr}\n"
+"    sub     sp, sp, #32\n"             /* 0..20 dX dZ ix iz row2 colour (tex_walk only reads them), 24 camx8 camz8 */
+"    mov     r4, r0\n"                  /* row */
+"    mov     r5, r2\n"                  /* p0 */
+"    movs    r6, r3\n"                  /* n */
+"    ble     .Lh_done\n"
+"    ldr     r0, [sp, #68]\n"
+"    ldr     r8, [r0]\n"                /* fl->k */
+"    ldr     r0, [sp, #72]\n"
+"    str     r0, [sp, #16]\n"
+"    ldr     r0, [sp, #76]\n"
+"    str     r0, [sp, #20]\n"
+"    ldr     r0, =camx8\n"
+"    ldr     r0, [r0]\n"
+"    str     r0, [sp, #24]\n"
+"    ldr     r0, =camz8\n"
+"    ldr     r0, [r0]\n"
+"    str     r0, [sp, #28]\n"
+"    ldr     r0, =tex_far\n"
+"    ldr     r9, [r0]\n"
+"    ldr     r0, =gt\n"
+"    rsb     r1, r1, r1, lsl #3\n"
+"    add     r7, r0, r1, lsl #1\n"      /* &sgx[j][0] (sgz: 1120 bytes on) */
+".Lh_piece:\n"
+"    mov     r0, #0xcc0\n"
+"    orr     r0, r0, #0xd\n"
+"    mul     r1, r5, r0\n"
+"    mov     r11, r1, asr #16\n"        /* sg = p0 / 20 */
+"    add     r0, r11, #1\n"
+"    add     r0, r0, r0, lsl #2\n"
+"    rsb     r10, r5, r0, lsl #2\n"
+"    cmp     r10, r6\n"
+"    movgt   r10, r6\n"                 /* m */
+"    add     r12, r7, r11, lsl #1\n"
+"    ldrsh   r0, [r12]\n"               /* xa */
+"    ldrsh   r1, [r12, #2]\n"           /* xb */
+"    cmn     r0, #0x8000\n"
+"    cmnne   r1, #0x8000\n"
+"    beq     .Lh_flat\n"                /* an end without ground (NOGROUND) */
+"    add     r12, r12, #1120\n"
+"    ldrsh   r2, [r12]\n"               /* za */
+"    ldrsh   r3, [r12, #2]\n"           /* zb */
+"    eor     r12, r0, r0, asr #31\n"
+"    sub     r12, r12, r0, asr #31\n"
+"    eor     lr, r1, r1, asr #31\n"
+"    sub     lr, lr, r1, asr #31\n"
+"    cmp     lr, r12\n"
+"    movhi   r12, lr\n"
+"    eor     lr, r2, r2, asr #31\n"
+"    sub     lr, lr, r2, asr #31\n"
+"    cmp     lr, r12\n"
+"    movhi   r12, lr\n"
+"    eor     lr, r3, r3, asr #31\n"
+"    sub     lr, lr, r3, asr #31\n"
+"    cmp     lr, r12\n"
+"    movhi   r12, lr\n"                 /* far */
+"    cmp     r12, #0\n"
+"    beq     .Lh_flat\n"
+"    mul     lr, r12, r8\n"
+"    cmp     r9, lr, asr #16\n"
+"    ble     .Lh_flat\n"                /* (far * k) >> 16 >= tex_far */
+"    mov     r12, #0x6600\n"
+"    orr     r12, r12, #0x67\n"         /* 26215 */
+"    sub     r1, r1, r0\n"
+"    mul     lr, r1, r12\n"
+"    mov     r1, lr, asr #11\n"         /* dX */
+"    sub     r3, r3, r2\n"
+"    mul     lr, r3, r12\n"
+"    mov     r3, lr, asr #11\n"         /* dZ */
+"    add     r12, r11, r11, lsl #2\n"
+"    sub     r11, r5, r12, lsl #2\n"    /* q = p0 - 20 sg */
+"    mul     r12, r11, r1\n"
+"    add     r12, r12, r0, lsl #8\n"
+"    add     r0, r12, r1, asr #2\n"     /* X - camx8 */
+"    mul     r12, r11, r3\n"
+"    add     r12, r12, r2, lsl #8\n"
+"    add     r2, r12, r3, asr #2\n"     /* Z - camz8 */
+"    cmp     r8, #0x10000\n"
+"    bne     .Lh_scale\n"
+".Lh_walk:\n"
+"    ldr     r12, [sp, #24]\n"
+"    add     r11, r0, r12\n"            /* X */
+"    ldr     r12, [sp, #28]\n"
+"    add     lr, r2, r12\n"             /* Z */
+"    str     r1, [sp]\n"
+"    str     r3, [sp, #4]\n"
+"    SF_HINV30 r1, r0, r2\n"
+"    str     r1, [sp, #8]\n"
+"    SF_HINV30 r3, r0, r2\n"
+"    str     r3, [sp, #12]\n"
+"    add     r0, r4, r5, lsl #1\n"
+"    mov     r1, r10\n"
+"    mov     r2, r11\n"
+"    mov     r3, lr\n"
+"    bl      tex_walk\n"
+".Lh_next:\n"
+"    add     r5, r5, r10\n"
+"    subs    r6, r6, r10\n"
+"    bgt     .Lh_piece\n"
+".Lh_done:\n"
+"    add     sp, sp, #32\n"
+"    pop     {r4-r11, lr}\n"
+"    bx      lr\n"
+".Lh_flat:\n"                           /* flat_pairs */
+"    add     r0, r4, r5, lsl #1\n"
+"    ldr     r1, [sp, #16]\n"
+"    ldr     r2, [sp, #20]\n"
+"    orr     r2, r2, r2, lsl #8\n"
+"    mov     r3, r10\n"
+"1:  strh    r2, [r0, r1]\n"
+"    strh    r2, [r0], #2\n"
+"    subs    r3, r3, #1\n"
+"    bgt     1b\n"
+"    b       .Lh_next\n"
+".Lh_scale:\n"                          /* a roof: toward the camera by k */
+"    smull   r11, r12, r0, r8\n"
+"    mov     r11, r11, lsr #16\n"
+"    orr     r0, r11, r12, lsl #16\n"
+"    smull   r11, r12, r2, r8\n"
+"    mov     r11, r11, lsr #16\n"
+"    orr     r2, r11, r12, lsl #16\n"
+"    smull   r11, r12, r1, r8\n"
+"    mov     r11, r11, lsr #16\n"
+"    orr     r1, r11, r12, lsl #16\n"
+"    smull   r11, r12, r3, r8\n"
+"    mov     r11, r11, lsr #16\n"
+"    orr     r3, r11, r12, lsl #16\n"
+"    b       .Lh_walk\n"
+"    .ltorg\n"
+"    .size tex_hspan_rolled_asm, .-tex_hspan_rolled_asm\n"
+"    .text\n");
+#endif
+
 /* tex_hspan with the camera rolled: piece by piece, 20 pairs each */
 HOT6 static void tex_hspan_rolled(u8 *row, int j, int p0, int n, const TexFloor *fl, int row2, int color)
 {
@@ -463,6 +1008,15 @@ HOT6 void tex_hspan(u8 *row, int j, int x0, int x1, const TexFloor *fl, int row2
         return;
     tex_tab = fl->tab;
     if (rolled) {
+#if defined(__arm__) && !defined(PS1)
+#ifdef SPD_AB
+        if (!(spd_off & 1u << 27))
+#endif
+        {
+            tex_hspan_rolled_asm(row, j, p0, n, fl, row2, color, (u32)&rtab[0] - 8192);
+            return;
+        }
+#endif
         tex_hspan_rolled(row, j, p0, n, fl, row2, color);
         return;
     }
@@ -743,8 +1297,13 @@ extern int sf_fast_wall(u8 *back, const s16 *xy, int n, const TexWall *t, int co
    words for every column, five cycles dearer each than from fast RAM: tex_wall works from a copy on its stack
    (19 words, about 270 cycles a wall). */
 typedef u32 __attribute__((may_alias)) u32a;
-/* (the copy is a function of its own, out of tex_wall's region, which has no room for it) */
+/* (the copy is a function of its own: in an A/B build out of tex_wall's region, which has no room for it there; in hot
+   otherwise, hot6 holding tex_hspan_rolled_asm) */
+#ifdef SPD_AB
 HOT6 static const TexWall *wall_copy(TexWall *d, const TexWall *s)
+#else
+HOT static const TexWall *wall_copy(TexWall *d, const TexWall *s)
+#endif
 {
 #ifdef SPD_AB
     if (spd_off & (1u << 22))
@@ -755,6 +1314,96 @@ HOT6 static const TexWall *wall_copy(TexWall *d, const TexWall *s)
         ((u32a *)d)[i] = ((const u32a *)s)[i];
     return d;
 }
+
+/* A piece of a column with tiles, its rows in one call: the pairs (tex_vrun's run, row2 240) and an odd last row (its
+   second call, row2 0), two texels a turn. The same texels to the same pixels (the odd row's once, not twice to one
+   place), 2 cycles a texel less and no second call (a wall seen banking: 5 600 texels a frame in 450 calls, 160 of
+   them a lone row). n rows; lut, if not 0, darkens them. (Release: in hot4, rows_new being in ROM; A/B build: in hot6b,
+   its loop without a lut in hot4, and spd_off2's bit 1 turns it off) */
+void tex_vcol(u8 *dst, int n, u32 uv, u32 duv, const u8 *tile, const u8 *lut);
+#ifdef SPD_AB
+extern u32 spd_off2;
+#define VCOL_SECTION ".iwram6b"
+#define VCOL_SECTION2 ".iwram4"
+#else
+#define VCOL_SECTION ".iwram4"
+#define VCOL_SECTION2 ".iwram4"
+#endif
+__asm__(".section " VCOL_SECTION ",\"ax\",%progbits\n"
+"    .arm\n"
+"    .balign 4\n"
+"    .global tex_vcol\n"
+"    .type tex_vcol, %function\n"
+"tex_vcol:\n"
+"    push    {r4-r9, lr}\n"
+"    ldr     r4, [sp, #28]\n"               /* tile */
+"    ldr     r7, [sp, #32]\n"               /* lut */
+"    mov     r5, #0x3e0\n"
+"    mov     r9, #480\n"
+"    subs    r1, r1, #4\n"                  /* four rows (two texels) a turn */
+"    blt     .Lvc_tail\n"
+"    cmp     r7, #0\n"
+"    beq     .Lvc_plain\n"
+".Lvc_lut:\n"
+"    and     r6, r5, r2, lsr #6\n"
+"    orr     r6, r6, r2, lsr #27\n"
+"    ldrb    r6, [r4, r6]\n"
+"    add     r2, r2, r3\n"
+"    and     r8, r5, r2, lsr #6\n"
+"    orr     r8, r8, r2, lsr #27\n"
+"    ldrb    r8, [r4, r8]\n"
+"    add     r2, r2, r3\n"
+"    ldrb    r6, [r7, r6]\n"
+"    ldrb    r8, [r7, r8]\n"
+"    orr     r6, r6, r6, lsl #8\n"
+"    orr     r8, r8, r8, lsl #8\n"
+"    strh    r6, [r0, #240]\n"
+"    strh    r6, [r0], r9\n"
+"    strh    r8, [r0, #240]\n"
+"    strh    r8, [r0], r9\n"
+"    subs    r1, r1, #4\n"
+"    bge     .Lvc_lut\n"
+".Lvc_tail:\n"
+"    adds    r1, r1, #4\n"                  /* 0 to 3 rows left */
+"    beq     .Lvc_done\n"
+"1:  and     r6, r5, r2, lsr #6\n"
+"    orr     r6, r6, r2, lsr #27\n"
+"    ldrb    r6, [r4, r6]\n"
+"    add     r2, r2, r3\n"
+"    cmp     r7, #0\n"
+"    ldrbne  r6, [r7, r6]\n"
+"    orr     r6, r6, r6, lsl #8\n"
+"    cmp     r1, #1\n"
+"    strhne  r6, [r0, #240]\n"              /* (the texel's second row, if it has one) */
+"    strh    r6, [r0], r9\n"
+"    subs    r1, r1, #2\n"
+"    bgt     1b\n"
+".Lvc_done:\n"
+"    pop     {r4-r9, lr}\n"
+"    bx      lr\n"
+"    .size tex_vcol, .-tex_vcol\n"
+"    .section " VCOL_SECTION2 ",\"ax\",%progbits\n"
+"    .arm\n"
+"    .balign 4\n"
+".Lvc_plain:\n"                             /* (no lut) */
+"    and     r6, r5, r2, lsr #6\n"
+"    orr     r6, r6, r2, lsr #27\n"
+"    ldrb    r6, [r4, r6]\n"
+"    add     r2, r2, r3\n"
+"    and     r8, r5, r2, lsr #6\n"
+"    orr     r8, r8, r2, lsr #27\n"
+"    ldrb    r8, [r4, r8]\n"
+"    add     r2, r2, r3\n"
+"    orr     r6, r6, r6, lsl #8\n"
+"    orr     r8, r8, r8, lsl #8\n"
+"    strh    r6, [r0, #240]\n"
+"    strh    r6, [r0], r9\n"
+"    strh    r8, [r0, #240]\n"
+"    strh    r8, [r0], r9\n"
+"    subs    r1, r1, #4\n"
+"    bge     .Lvc_plain\n"
+"    b       .Lvc_tail\n"
+"    .text\n");
 #endif
 HOT void tex_wall(u8 *back, const s16 *xy, int n, const TexWall *t, int color)
 {
@@ -810,6 +1459,22 @@ HOT void tex_wall(u8 *back, const s16 *xy, int n, const TexWall *t, int color)
 #if defined(PS1) && defined(SFNAT_GPU_FRAME)
             if (sf_gpu_rectspan(f,2,rows,color)) continue;
 #endif
+#if defined(__arm__) && !defined(PS1)
+            /* (four rows a turn, each store stepping on: 3 cycles a row, not 8; a wall far off is mostly flat columns,
+               5 000 rows a frame flying low) */
+#ifdef SPD_AB
+            if (!(spd_off & 0x40000))
+#endif
+            {
+                __asm__ volatile("subs %1, %1, #4\n\tblt 2f\n"
+                                 "1:\tstrh %2, [%0], #240\n\tstrh %2, [%0], #240\n\tstrh %2, [%0], #240\n\t"
+                                 "strh %2, [%0], #240\n\tsubs %1, %1, #4\n\tbge 1b\n"
+                                 "2:\tadds %1, %1, #4\n\tbeq 4f\n"
+                                 "3:\tstrh %2, [%0], #240\n\tsubs %1, %1, #1\n\tbne 3b\n"
+                                 "4:" : "+r"(f), "+r"(rows) : "r"(c) : "memory", "cc");
+                continue;
+            }
+#endif
             for (int k = 0; k < rows; k++, f += 240)
                 *(u16 *)f = c;
             continue;
@@ -848,6 +1513,16 @@ HOT void tex_wall(u8 *back, const s16 *xy, int n, const TexWall *t, int color)
                 tex_vrun4(dd, L >> 2, uv, duv << 1, tile, t->lut);
                 dd += 960 * (L >> 2), uv += (duv << 1) * (L >> 2), left = L & 3;
             }
+#if defined(__arm__) && !defined(PS1)
+#ifdef SPD_AB
+            if (!(spd_off2 & 1))
+#endif
+            {
+                if (left)
+                    tex_vcol(dd, left, uv, duv, tile, t->lut);
+                left = 0;
+            }
+#endif
             if (left >> 1) {
                 tex_vrun(dd, left >> 1, uv, duv, tile, t->lut, 240);
                 dd += 480 * (left >> 1), uv += duv * (left >> 1);

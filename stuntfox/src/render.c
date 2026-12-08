@@ -223,7 +223,11 @@ HOT8 u32 r_cut12(u32 n, u32 d)
                      (k) == 2 ? (v)->z * 121 + (v)->x * fl : (k) == 3 ? (v)->z * 81 - (v)->y * fl : \
                      (v)->z * 81 + (v)->y * fl)
 
+#ifdef SPD_AB
+__attribute__((minsize)) static int clip(const V3 *in, int n, V3 *out, int k)   /* (in ROM in an A/B build: room in hot, see tex.c tex_hspan_rolled_asm) */
+#else
 HOT __attribute__((minsize)) static int clip(const V3 *in, int n, V3 *out, int k)
+#endif
 {
     int m = 0;
     const s32 fl = focal;
@@ -632,7 +636,11 @@ void r_bg_ground(void)
 #endif
 
 /* clip a screen-space polygon (28.4) by a*x + b*y + c >= 0 */
+#ifdef SPD_AB
+static int clip2d(const s32 *in, int n, s32 *out, s32 a, s32 b, s32 c)   /* (in ROM in an A/B build: room in hot for tex_wall's checks) */
+#else
 HOT static int clip2d(const s32 *in, int n, s32 *out, s32 a, s32 b, s32 c)
+#endif
 {
     int m = 0;
     for (int i = 0; i < n; i++) {
@@ -859,7 +867,10 @@ u32 spd_off;                       /* A/B: bits turn speedups off (1 raster.s, 2
                                       1 << 30 what is in the way left out by the box alone (citydraw.c in_the_way);
                                       the city's speed: 0x800 flat ground runs by fill_trap, 0x1000 the sky's bands end at the ground, 0x2000 the rows' tables kept,
                                       0x4000 wall_split in fast RAM, 0x8000 lots that paint nothing left out, 0x80000 the far sectors' loop, 0x100000 ramps out of view,
-                                      0x200000 corners an axis at a time, 0x400000 a wall's record copied to the stack (and, only with -DSPD_COVER, bits 23..25: a proposal, see occlude) */
+                                      0x200000 corners an axis at a time, 0x400000 a wall's record copied to the stack (and, only with -DSPD_COVER, bits 23..25: a proposal, see occlude),
+                                      0x40000 a flat wall column four rows a turn, 1 << 26 the ground rows' tables by hand (tex.c tex_rows_asm),
+                                      1 << 27 a rolled span's pieces by hand (tex.c tex_hspan_rolled_asm) */
+u32 spd_off2;                      /* A/B: more of them (1 a column's piece of tiles in one call, tex.c tex_vcol) */
 u16 spd_cnt[8] SCRATCH2;           /* A/B: counts for the checks (planet.c; in scratch RAM, out of the memory guard's keep: read them within a frame) */
 static void raster_ab(const Poly *p)
 {
