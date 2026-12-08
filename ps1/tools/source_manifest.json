@@ -202,7 +202,7 @@
     {
       "source": "stage19/ps1rt/ppu12.h",
       "target": "ps1rt/ppu12.h",
-      "sha256": "d600f7a0b1c8e089d92b30be1fddb400f907cbcd168eda60f54b6397fb2e9659"
+      "sha256": "b950ebc4bf1b3db57626d9cbf88ce52bf4c2d04dd9067e06715d82dc94ab81f8"
     },
     {
       "source": "stage19/ps1rt/ps1.ld",

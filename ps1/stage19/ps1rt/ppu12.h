@@ -89,6 +89,11 @@ u32 pp_ab;
 #endif
 #endif
 #define PPR(k) (DL[8+((k)&255)*8+(k)])
+#ifdef PP_OBJ2
+/* the sprites' runs and strips (pp_obj_spr's PP_OBJRUN, PP_OBJSTRIP): 1 on every disc; the rig sets 0 to draw one quad a tile, as before,
+   and compares the pictures */
+u32 pp_objm=1;
+#endif
 #ifdef PPSTAMP
 u32 pp_tl[8];   /* TEST-ONLY (rc10 profile): RC1 lines in blit2, blit4, fade_flip, cluts, page upload+quad, obj */
 #define PT0(v) u32 v=RC1_VAL
@@ -552,8 +557,9 @@ static inline __attribute__((always_inline)) void pp_objzero(const u32*s,int b8,
 }
 /* PP_OBJZERO END */
 /* one block (16 rows) of the 4 bpp (32 tile slots per row, one word per tile row) or the 8 bpp texture (16 tiles per row, two words per
-   tile row), repacked into the staging buffer, one DMA.  Word i of texture row r: tile (r/8)*(32>>b8) + (i>>b8), its row r&7, word i&b8. */
-static __attribute__((noinline,minsize)) void pp_objblk(int b8,u32 k){
+   tile row), repacked into the staging buffer, one DMA.  Word i of texture row r: tile (r/8)*(32>>b8) + (i>>b8), its row r&7, word i&b8.
+   In the renderer's region (PP_SECT) since the sprite strips: it runs only when a block is uploaded, and the runtime's own region is full. */
+static PP_SECT __attribute__((noinline,minsize)) void pp_objblk(int b8,u32 k){
   const u32*s=(const u32*)(VRAM+0x14000); u32 r0=k*16; u32*q=PP_STG;
   pp_objzero(s,b8,k);
   gp0c(0x01000000); gp0_2(0xA0000000,XY(OT_X,(b8?PS1_VRAM_PPU_OBJ8_Y:PS1_VRAM_PPU_OBJ4_Y)+r0),XY(PS1_VRAM_PPU_OBJ_W,16));
@@ -563,9 +569,13 @@ static __attribute__((noinline,minsize)) void pp_objblk(int b8,u32 k){
 #ifdef PP_OBJ2
 /* stock speed: one sprite of pp_obj's list, the same quads in the same order as the per-tile loop below (#else), with the screen edges of
    the sprite's columns and rows worked out once per sprite and each quad written to GP0 in line (the call of pp_q per tile with eleven
-   arguments made the loop keep its state on the stack, reloaded after every tile).  ps1/tests/ppu_obj_native.c compares the GP0 words. */
-static __attribute__((noinline)) int pp_obj_spr(const volatile u16*oam,u32 i,int map1d,u32 bm){
-  u32 a0=oam[i*4], a1=oam[i*4+1], a2=oam[i*4+2];
+   arguments made the loop keep its state on the stack, reloaded after every tile).  Test disc 11: in the narrow picture a run of tiles
+   side by side in a row, and in the texture, is one quad (PP_OBJRUN below), and identical sprites side by side one strip (PP_OBJSTRIP):
+   a level's HUD sent about 265 quads a picture, 120 of them the message band's.  ps1/tests/ppu_obj_native.c compares, pixel by pixel,
+   which texel of which texture each quad puts where, against the per-tile loop.  l: the sprite's place in pp_obj's list; n: the entries
+   from there that make a strip (pp_obj_strip_n; 1: the sprite alone). */
+static __attribute__((noinline)) int pp_obj_spr(const volatile u16*oam,const u8*l,u32 n,int map1d,u32 bm){
+  u32 i=l[0], a0=oam[i*4], a1=oam[i*4+1], a2=oam[i*4+2];
   u32 aff=(a0>>8)&1, dbl=(a0>>9)&1, gm=(a0>>10)&3, sh=a0>>14, sz=a1>>14; int w=PP_SZ[sh][sz][0], h=PP_SZ[sh][sz][1];
   int bw=dbl?2*w:w, bh=dbl?2*h:h;
   int y=a0&255; if(y>=160) y-=256; int x=a1&511; if(x>=256) x-=512;
@@ -594,25 +604,66 @@ static __attribute__((noinline)) int pp_obj_spr(const volatile u16*oam,u32 i,int
     return nq;
   }
   int hf=(a1>>12)&1, vf=(a1>>13)&1;
+  /* PP_OBJSTRIP: n identical 8-pixel-wide 4 bpp sprites side by side, one after another in the drawing order (the message band behind
+     the bottom lines in a level: thirty 8x32 sprites of one tile column, x 0, 8, .. 232) are drawn as this one sprite, as wide as all
+     of them: one quad a tile row from the strip's left edge to its right, u 0..8n, with the texture window repeating the row's tile (mask
+     0x1f, offset its column: u keeps its low 3 bits and gets the column above them), so each 8 columns show the tile exactly as its own
+     quad did (u at one texel a column from 0).  v, the rows' edges and their order, the CLUT, the page and the blend are the sprite's.
+     pp_objlist leaves out sprites off the screen's sides, so a strip spans at most 31 sprites (x -7..239): 8n <= 248 fits u's 8 bits. */
+  u32 su=0;                                          /* (the strip's width in texels; 0: one sprite) */
+  if(n>1){ const volatile u16*z=oam+l[n-1]*4; int xz=z[1]&511; if(xz>=256) xz-=512; if(xz<x) x=xz; su=8*n; }
   int ex[9], ey[9];                                  /* the PS1 edges of the sprite's 8-pixel columns and rows (as pp_q got them) */
   for(int k=0;k<=tw;k++) ex[k]=PP_SX(x+8*k);
+  if(su) ex[1]=PP_SX(x+(int)su);
   for(int k=0;k<=th;k++) ey[k]=PP_SY(y+8*k);
   u32 cw=cl<<16, tpw=tpb<<16;
+  int one=!pp_objm||pp_wide;                         /* (one quad a tile: the rig's A/B, and the wide picture, where a column is not one pixel) */
   for(int ty=0;ty<th;ty++){
     int py=vf?th-1-ty:ty, dy=y+py*8; if(dy<=-8||dy>=160) continue;
     u32 Y0=(u32)ey[py]<<16, Y1=(u32)ey[py+1]<<16;
     u32 slot=tile+(u32)ty*rs-512;
-    for(int tx=0;tx<tw;tx++,slot+=cs){
-      if(slot>=512) continue;
-      { u32 zn=slot>>b8; if((zp[zn>>5]>>(zn&31))&1) continue; }
-      int px=hf?tw-1-tx:tx, dx=x+px*8; if(dx<=-8||dx>=240) continue;
-      u32 u,v; if(b8){ u32 n=slot>>1; u=(n&15)*8; v=(n>>4)*8+vb; } else { u=(slot&31)*8; v=(slot>>5)*8+vb; }
-      u32 ue=u+8>255?255:u+8, ve=v+8>255?255:v+8;
-      u32 u0=hf?ue:u, u1=hf?u:ue, v0=vf?ve:v, v1=vf?v:ve;
-      u32 X0=(u32)ex[px]&0xffff, X1=(u32)ex[px+1]&0xffff;
-      gp0c(cmd); gp0p(Y0|X0); gp0p(u0|(v0<<8)|cw); gp0p(Y0|X1); gp0p(u1|(v0<<8)|tpw); gp0p(Y1|X0); gp0p(u0|(v1<<8)); gp0p(Y1|X1); gp0p(u1|(v1<<8));
-      nq++; } }
+    int ra=-1, rb=0; u32 rl=0, rv=0;                 /* the run waiting: tiles ra..rb of this row, its texture's u at tile ra, its v */
+    for(int tx=0;tx<=tw;tx++,slot+=cs){
+      int go=0; u32 u=0,v=0;
+      if(tx<tw&&slot<512){
+        u32 zn=slot>>b8; int px=hf?tw-1-tx:tx, dx=x+px*8;
+        if(!((zp[zn>>5]>>(zn&31))&1)&&dx>-8&&dx<240){ go=1; if(b8){ u32 n=slot>>1; u=(n&15)*8; v=(n>>4)*8+vb; } else { u=(slot&31)*8; v=(slot>>5)*8+vb; } } }
+      /* PP_OBJRUN: a tile drawn right after the run's last one, beside it on the screen, follows it in the texture (the same texture row,
+         u 8 further) and is not the texture's last column (whose quad ends at u 255, not 256): the run takes it, and the run's quad
+         covers the tiles' quads exactly.  In the narrow picture one PS1 column is one GBA column, so each tile's quad mapped u at one
+         texel a column, starting at the tile's own u; the run's quad maps them the same, and v as before (the same rows). */
+      if(go&&ra>=0&&!one&&tx==rb+1&&v==rv&&u==rl+(u32)(8*(rb-ra+1))&&u<248){ rb=tx; continue; }
+      if(ra>=0){
+        u32 ul=rl, uh=rl+(u32)(8*(rb-ra+1)); if(uh>255) uh=255;
+        if(su){ gp0c(0xE2000000|0x1f|(rl<<7)); ul=0; uh=su; }    /* (a strip: rl is the tile's column times 8) */
+        int pl=hf?tw-1-rb:ra, pr=hf?tw-ra:rb+1;      /* the run's left and right edges on the screen (columns) */
+        u32 u0=hf?uh:ul, u1=hf?ul:uh, v0=vf?(rv+8>255?255:rv+8):rv, v1=vf?rv:(rv+8>255?255:rv+8);
+        u32 X0=(u32)ex[pl]&0xffff, X1=(u32)ex[pr]&0xffff;
+        gp0c(cmd); gp0p(Y0|X0); gp0p(u0|(v0<<8)|cw); gp0p(Y0|X1); gp0p(u1|(v0<<8)|tpw); gp0p(Y1|X0); gp0p(u0|(v1<<8)); gp0p(Y1|X1); gp0p(u1|(v1<<8));
+        nq++; ra=-1; }
+      if(go){ ra=rb=tx; rl=u; rv=v; } } }
+  if(su&&nq) gp0c(0xE2000000);                       /* (the texture window off again, as pp_draw left it) */
   return nq;
+}
+/* PP_OBJSTRIP (pp_obj_spr): how many entries from l[0] make a strip (1: none): the same attributes but x, and x 8 apart in one direction,
+   from an 8-pixel-wide 4 bpp sprite (not rotated).  Not when a row's tile lies in the texture's last column, whose own quad maps u 248..255
+   over its 8 columns, and not flipped left to right: a quad whose u falls from left to right shows its u0 in its first column, so each
+   tile's own quad shows the texel past the tile's end there, which the window cannot repeat.  pp_obj asks only when the next entry's
+   attributes 0 and 2 are this one's.  In the renderer's region with the ring replay (PP_SECT): the runtime's own has no room for it. */
+static PP_SECT u32 pp_obj_strip_n(const volatile u16*oam,const u8*l,u32 left,int map1d){
+  if(left<2||!pp_objm||pp_wide) return 1;
+  const volatile u16*e=oam+l[0]*4; u32 a0=e[0], a1=e[1], a2=e[2];
+  if((a0&0x2100)||(a1&0x1000)) return 1;            /* affine, 8 bpp or flipped left to right */
+  u32 sh=a0>>14, sz=a1>>14; if(PP_SZ[sh][sz][0]!=8) return 1;
+  { u32 th=PP_SZ[sh][sz][1]>>3, rs=map1d?1u:32u, s0=(a2&1023)-512;
+    for(u32 ty=0;ty<th;ty++) if(((s0+ty*rs)&31)==31) return 1; }
+  int x=a1&511; if(x>=256) x-=512;
+  const volatile u16*f=oam+l[1]*4; int x1=f[1]&511; if(x1>=256) x1-=512;
+  int st=x1-x; if(st!=8&&st!=-8) return 1;
+  u32 n=1;
+  for(;n<left;n++){ f=oam+l[n]*4; int xn=f[1]&511; if(xn>=256) xn-=512;
+    if(f[0]!=a0||f[2]!=a2||((f[1]^a1)&~511u)||xn!=x+st*(int)n) break; }
+  return n;
 }
 #endif
 /* OBJ: sprites in OAM (regular and rotation/scaling, 4 bpp and 8 bpp, 1D and 2D tile mapping, normal and semi-transparent).
@@ -673,7 +724,10 @@ static void pp_obj(void){
 #endif
   int nq=0;
 #ifdef PP_OBJ2
-  for(int pri=3;pri>=0;pri--) for(u32 j=0;j<cnt[pri];j++) nq+=pp_obj_spr(oam,lst[pri][j],map1d,bm);
+  for(int pri=3;pri>=0;pri--) for(u32 j=0;j<cnt[pri];){
+    const u8*l=lst[pri]+j; u32 n=1;
+    if(j+1<cnt[pri]&&oam[l[0]*4]==oam[l[1]*4]&&oam[l[0]*4+2]==oam[l[1]*4+2]) n=pp_obj_strip_n(oam,l,cnt[pri]-j,map1d);
+    nq+=pp_obj_spr(oam,l,n,map1d,bm); j+=n; }
 #else
   for(int pri=3;pri>=0;pri--) for(int i=127;i>=0;i--){
     u32 a0=oam[i*4], a1=oam[i*4+1], a2=oam[i*4+2];

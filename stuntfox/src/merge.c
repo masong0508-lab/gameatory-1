@@ -499,12 +499,31 @@ static void man_put(u8 *e, V3 p, s32 heading)
     w[E_PREV1 / 4 + 1] = w[E_PREV2 / 4 + 1] = w[E_Y / 4];
 }
 
+/* Payback stops him this far off the face of its own walls (units; measured, 86 and 87) */
+#define SEAM_OFF 86
+
 /* Payback still owns ordinary walking and its helicopter. Rebase its record
-   in its own half-unit coordinates without changing height, heading or speed. */
+   in its own half-unit coordinates without changing height, heading or speed.
+   Payback's map knows nothing over the seam, where the picture shows the far side again: walking
+   off the city's edge into a building there, he came out inside it (Payback's wall test sweeps
+   from where he was, so a wall stops only who comes from outside), and walked on inside it, the
+   camera up on its roof. A building over the seam, higher than his feet, is a wall there as
+   Payback's are: he stays on his side, as far off it as off one of Payback's. Over a street, a
+   lower roof or the water he goes on, and the helicopter flies over. */
 static void foot_wrap(u8 *e)
 {
     s32 *w = (s32 *)e;
-    s32 x = world_wrap_axis(w[E_X / 4], 1), z = world_wrap_axis(w[E_Y / 4], 1);
+    s32 x = w[E_X / 4], z = w[E_Y / 4], feet = entity_pos(e).y + 64;
+    const s32 lo = (WORLD_WRAP_LO + SEAM_OFF) << 1, hi = (WORLD_WRAP_HI - SEAM_OFF) << 1;
+    if (x < lo && world_ground(WORLD_WRAP_HI - 1, z >> 1) > feet)
+        x = lo;
+    else if (x >= hi && world_ground(WORLD_WRAP_LO, z >> 1) > feet)
+        x = hi - 1;
+    if (z < lo && world_ground(x >> 1, WORLD_WRAP_HI - 1) > feet)
+        z = lo;
+    else if (z >= hi && world_ground(x >> 1, WORLD_WRAP_LO) > feet)
+        z = hi - 1;
+    x = world_wrap_axis(x, 1), z = world_wrap_axis(z, 1);
     if (x != w[E_X / 4] || z != w[E_Y / 4]) {
         w[E_X / 4] = w[E_PREV1 / 4] = w[E_PREV2 / 4] = x;
         w[E_Y / 4] = w[E_PREV1 / 4 + 1] = w[E_PREV2 / 4 + 1] = z;
@@ -1272,10 +1291,18 @@ static void camera_look(V3 pos, V3 fwd, V3 up, s32 dist, s32 height, s32 aim_up,
     int cut = cam_cut;
     cam_cut = 0;
     cw = vadd(pos, cam_off);
+    /* Inside one of our blocks (Payback put him there by a move it does not sweep: the seam once
+       did), every step of the boom was in the block, the camera came all the way in and then went
+       up onto its roof, just over his head: the screen filled with the roof's tiles, light, then
+       dark as he walked. The block is not there for the camera then (as for him): the chase as in
+       the street, its walls facing away from the camera (not drawn). (Not a swimmer coming up, up
+       to 512 under the surface, nor a body on the ground, its pelvis a little in it: a storey's
+       depth or more) */
+    int in_block = mode != FLY && !swimming && world_ground(pos.x, pos.z) > pos.y + 400;
     /* Payback's streets are narrow: come in closer rather than look out of a wall */
     V3 pivot = world_camera_anchor(pos, 150), span = vsub(cw, pivot);
     int k;
-    for (k = 1; k <= 8; k++) {
+    for (k = in_block ? 9 : 1; k <= 8; k++) {
         V3 q = vadd(pivot, vscale(span, k * 2048));
         if (world_ground(q.x, q.z) > q.y - 40)
             break;
@@ -1319,6 +1346,8 @@ static void camera_look(V3 pos, V3 fwd, V3 up, s32 dist, s32 height, s32 aim_up,
     lift += (lw - lift) >> 2;
     cw.y += lift < room ? lift : room;
     s32 g = world_ground(cw.x, cw.z) + 60;
+    if (in_block && g > pos.y + 188)
+        g = pos.y + 60;                            /* (in his block, or another: its roof is not his ground) */
     if (cw.y + 1000 < g) {                         /* (deep in a wall the pull-in's steps skipped: close in, not up onto its top) */
         cw = vadd(pivot, vscale(span, cam_sm < 4096 ? cam_sm : 4096));
         g = world_ground(cw.x, cw.z) + 60;
