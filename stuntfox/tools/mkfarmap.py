@@ -4,7 +4,8 @@ past the reach of the tiles, as Payback's palette indices.
 Per map four levels, x-major like the world's cells, one byte a cell:
     level 0: 128 x 128 cells of 1024 units, level 1: 64 x 64 of 2048, level 2: 32 x 32 of 4096, level 3: 16 x 16 of 8192
 (21760 bytes a map, levels one after the other). A cell's colour is the average colour of the tile on its top (the top
-of a deck over it if it has one, else the cell's own; Payback's water image for water), a coarser cell's the average of
+of a deck over it if it has one, else the cell's own; Payback's water image for water: every texel, colour 0 too, as the
+walls and tools/mkpal.py's flat colours count it, but a mesh keeps its wire's colour), a coarser cell's the average of
 the cells it holds, hazed toward the air's colour (more for the coarser levels, which are drawn further off) and
 matched to the nearest of Payback's colours 1..255 (as tools/mkfar.py and tools/mkplanet.py match theirs). By night
 (Corona) the same indices are drawn: Payback's night palette darkens them as it darkens the tiles' own colours and
@@ -54,14 +55,17 @@ def cell_tiles(world):
     return out
 
 
-def far_map(rom, pal, world, cache):
-    """the four levels of one map, as bytes"""
+def far_map(rom, pal, world, cache, meshes=frozenset()):
+    """the four levels of one map, as bytes (meshes: mkpal.mesh_tiles' tiles, water aside)"""
     p = np.array(pal, float)
     fog = np.array(mkpal.FOG, float)
 
     def tile(t):
         if t not in cache:
-            cache[t] = p[np.frombuffer(mkpal.tile_pixels(rom, t), np.uint8)].mean(0)
+            px = np.frombuffer(mkpal.tile_pixels(rom, t), np.uint8)
+            if t in meshes and px.any():
+                px = px[px != 0]            # (a mesh: its wire's colour, its holes left out)
+            cache[t] = p[px].mean(0)
         return cache[t]
     tiles = cell_tiles(world)
     water = tile(mkpal.TEX_WATER)
@@ -89,7 +93,8 @@ def nearest(p, c):
 def main(rom_path, worlds, out):
     rom = open(rom_path, 'rb').read() if isinstance(rom_path, str) else rom_path
     pal, cache = mkpal.palette(rom), {}
-    maps = [far_map(rom, pal, w, cache) for w in worlds]
+    meshes = mkpal.mesh_tiles(rom, pal) - {mkpal.WATER_ID}
+    maps = [far_map(rom, pal, w, cache, meshes) for w in worlds]
 
     def arr(v):
         return ',\n    '.join(', '.join('%d' % x for x in v[i:i + 32]) for i in range(0, len(v), 32))
