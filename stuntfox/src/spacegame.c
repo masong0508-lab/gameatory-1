@@ -544,10 +544,19 @@ void sg_landed(Ship *s)
 }
 
 /* turn the Arwing's nose toward d (a unit vector), level */
+/* The autopilots' turn (the beam, the tow): an eighth of the way to d a tick, but a step of no more than TURN_MAX of a
+   unit (about 4 degrees a tick, less while d is still far round). Turned faster, at the beam's lock beside the hub the
+   Arwing's blue fins swung across the screen big, edge on and big again between three pictures where pictures come
+   slowly (the PS1). */
+#define TURN_MAX 1150
 static void face(Ship *s, V3 d, int rate)
 {
     M3 *m = &s->b.m;
-    m->f = vnorm(vadd(m->f, vshr(vsub(d, m->f), rate)));
+    V3 st = vshr(vsub(d, m->f), rate);
+    s32 l = vlen(st);
+    if (l > TURN_MAX)
+        st = v3(st.x * TURN_MAX / l, st.y * TURN_MAX / l, st.z * TURN_MAX / l);
+    m->f = vnorm(vadd(m->f, st));
     m->u = vnorm(vadd(m->u, vshr(vsub(v3(0, ONE, 0), m->u), 3)));
     morth(m);
 }

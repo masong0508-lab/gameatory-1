@@ -38,6 +38,11 @@ previous mainline and its tested campaign into this branch.
 | `wip/ps1-stock5` | Round 5: the IWRAM block runs the register copies the guest writes into it, and sits after the runtime's other code, by Claude (2026-12-07) |
 | `wip/gba-speed` | GBA views at stock speed, by Claude (2026-12-07): `raster.s` and `glyph.s` (the same pixels as the C they replace; an A/B build, `STUNTFOX_CFLAGS=-DSPD_AB`, checks them) |
 | `wip/gba-speed2` | Round 2 of that: outside Fox Station (planet tiles, horizon clip, square roots, stars, sky under the planet, rocks), by Claude (2026-12-07); the `spd_off` bits in `render.c` turn each speedup off in an A/B build |
+| `wip/gba-speed3` | Round 3 (2026-12-08): the planet's disc out to the ground's horizon (not pixel-exact: rim pixels), Payback's traffic waits while the player is in space (`spd_off` bits 512 and 1024), by Claude |
+| `wip/r3-cityspeed`, `wip/r3-citylook`, `wip/r3-tour`, `wip/r3-outside` | Round 3 pieces by Claude (2026-12-08): the city faster with the same pixels, the city's look (`LOOK_*` switches in `render.h`), Fox Station's rooms, Fox Station's outside; each merged into `wip/r3-int` |
+| `wip/r3-int` | Round 3 put together (GBA v12.34), merged into `main` by pull request |
+| `wip/r3-ps1city` | Round 3 on PS1 (2026-12-08): the city's look and speed, PS1 test disc 7, by Claude |
+| `wip/r3-citylook-far` | The far ground seen from the air out to the horizon (GBA), by Claude; ships only once it is as fast and as steady as the old path |
 | `wip/*-unsaved` | Automatic snapshots of edits not yet committed, refreshed every few minutes; may not build |
 
 ## Claude has the PS1 stock-speed work (2026-12-07)
