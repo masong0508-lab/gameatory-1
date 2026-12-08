@@ -48,6 +48,7 @@ V3 station_pos;                    /* (physics.c's, which space_init fills) */
 M3 station_ring;                   /* (and its ring's frame) */
 u16 station_ring_a;
 u8 station_ring_step;
+int station_ring_turn(void) { return 0; }
 Rock rocks[NROCK];
 int nrocks;
 static void out(const char *name, const Model *first, const Model *const *all, int nall, int cap)

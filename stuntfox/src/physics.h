@@ -104,8 +104,9 @@ extern int nrocks;
 #define ST_SPOKE_Y0 (ST_TOWER_Y + 10) /* ... its underside at its inner end */
 #define ST_SPOKE_Y1 (ST_RING_Y1 - 150)   /* ... and at its outer end */
 extern M3 station_ring;            /* the ring's and the spokes' own frame, as far as they have turned (space.c turns it) */
-extern u16 station_ring_a;         /* ... how far that is (65536 a turn). It turns once a frame, by station_ring_step: */
-extern u8 station_ring_step;       /* ... set by that turn, cleared by the first tick after it that asks: that tick takes where a point WAS in the frame from before */
+extern u16 station_ring_a;         /* ... how far that is (65536 a turn) */
+extern u8 station_ring_step;       /* ... and the turn the last frame left it to make (space.c's space_tick) */
+int station_ring_turn(void);       /* makes that turn, and says how far it was: the first tick of a frame that has to do with the ring */
 /* p (fine) inside one of those parts: the depth (fine) and the way out, as for the hub's box (spacegame.c) */
 int sg_station_hit(V3 p, Hit *h);
 int sg_ring_came(V3 from, V3 to, int back, Hit *h);    /* (a point's way through a tick, into the ring or a spoke) */

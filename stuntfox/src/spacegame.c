@@ -1194,9 +1194,9 @@ static s32 ring_out(V3 l, V3 *n)
    outside on the way (to be put back all of that: it may be through the part already), 1 if it was inside before.
    Where a spoke runs into the ring a point can be in both: the one it is deeper in answers (the other the tick after).
    The way is taken in the ring's own frame, and the ring turns (once a frame, 14 units a tick at its rim): back says a
-   stood in the frame from that much of a turn ago (station_ring_step in the first tick after a turn). So a wall that
-   turned into a point that hung still is met as any other: the point is put back on it, pushed along, however thin
-   the part is there (a spoke's roof runs out to an edge) */
+   stood in the frame from that much of a turn ago (what physics.c's station_ring_turn said, in the tick that made the
+   turn). So a wall that turned into a point that hung still is met as any other: the point is put back on it, pushed
+   along, however thin the part is there (a spoke's roof runs out to an edge) */
 static int ring_meet(V3 a, V3 b, int back, Hit *h)
 {
     if ((a.y >= SPOKE_TOP && b.y >= SPOKE_TOP) || (a.y <= ST_RING_Y0 && b.y <= ST_RING_Y0))
@@ -1296,7 +1296,7 @@ int sg_station_hit(V3 p, Hit *h)
    ring or a spoke on the way, with h->n and h->dist the way back onto the wall it came in by. He is slow, but a spoke's
    roof thins out to an edge and the ring turns into him 14 units a tick: where a point is now does not say which wall
    it came in by there (sg_station_hit's nearest would let him sink through the roof's lower half). back: how far the
-   ring has turned since `from` (station_ring_step, read and cleared once a tick by who asks) */
+   ring has turned since `from` (what station_ring_turn said this tick) */
 int sg_ring_came(V3 from, V3 to, int back, Hit *h)
 {
     V3 a = vsub(vshr(from, FX), station_pos), b = vsub(vshr(to, FX), station_pos);
@@ -1402,8 +1402,7 @@ static void ring_parts(Ship *s, V3 start, const M3 *start_m)
 {
     Body *b = &s->b;
     V3 d = vsub(ship_at(s), station_pos), n;
-    int back = station_ring_step;                /* (the first tick since the ring turned: where the hull was is taken in the frame from before) */
-    station_ring_step = 0;
+    int back = station_ring_turn();              /* (the ring's turn, if this is the frame's first tick: where the hull was is taken in the frame from before it) */
     /* only by the ring or a spoke: within the hull's reach and a tick's flight (430 and 300) of the ring's wall or a spoke's line */
     if (d.y <= ST_RING_Y0 - 800 || d.y >= SPOKE_TOP + 800 || iabs(d.x) >= ST_RING_RO + 800 || iabs(d.z) >= ST_RING_RO + 800)
         return;

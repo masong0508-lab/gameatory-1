@@ -105,12 +105,10 @@ void space_init(void)
 void space_tick(int ticks)
 {
     if (!ticks) return;
-    /* (what is solid of it meets a point on its way through a tick, in the ring's own frame: so where the point was
-       is taken in the frame the ring had before this turn, spacegame.c's ring_meet. A frame of more ticks than the
-       step's byte holds is not one anything is flown in: then no step, and the point is taken where the ring is now) */
-    station_ring_step = ticks <= 10 ? 24 * ticks : 0;
-    station_ring_a += 24 * ticks;
-    myaw(&station_ring, station_ring_a);
+    /* (the turn of the frame before, if no tick of this frame has made it; and this frame's is left for the next one's
+       first tick, physics.c's station_ring_turn. A byte holds ten ticks' turn: a frame of more is not one to fly in) */
+    station_ring_turn();
+    station_ring_step = ticks <= 10 ? 24 * ticks : 240;
 }
 
 static u8 lerp8(int a, int b, int t) { return a + (b - a) * t / 16; }

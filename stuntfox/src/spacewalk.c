@@ -557,8 +557,7 @@ void sw_tick(u16 k, u16 hit)
     /* (the station's ring and its spokes turn, and a spoke's roof thins out to an edge: a point that came into one of them
        this tick is put back on the wall it came in by, all the way, spacegame.c's sg_ring_came. All else he is in, and
        what the ring has not let go of yet, pushes him out the nearest way, 32 units a tick at most) */
-    int back = station_ring_step;
-    station_ring_step = 0;
+    int back = station_ring_turn();
     for (int i = -1; i < 3; i++) {
         V3 off = vscale(swk.u, (i - 1) * (PELV << FX)), q = vadd(swk.p, off);
         Hit h;

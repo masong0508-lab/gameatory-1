@@ -32,12 +32,13 @@ static void turn_ring(int a)
     station_ring_step = 0;
 }
 
-/* the ring's turn at the end of a frame of `ticks` ticks, as space.c's space_tick makes it */
+/* the end of a frame of `ticks` ticks, as space.c's space_tick makes it: the ring's turn is left for the next frame's
+   first tick (physics.c's station_ring_turn) */
 static void frame_turn(int ticks)
 {
+    station_ring_turn();
     station_ring_step = 24 * ticks;
-    ring_angle = (ring_angle + 24 * ticks) & 0xffff;
-    myaw(&station_ring, station_ring_a = ring_angle);
+    ring_angle = (station_ring_a + station_ring_step) & 0xffff;
 }
 
 /* ---- the shapes again, in the ring's own frame (turned as the game's table of sines has it: a 4096th of a turn at a time,
@@ -384,8 +385,7 @@ static void walk_at(const char *what, double x, double y, double z, double vx, d
                     to_ring(p.x / 256.0, p.y / 256.0 + (i - 1) * 100, p.z / 256.0, &before[i][0], &before[i][1], &before[i][2]);
             p = vadd(p, v);
             V3 was_p = vsub(p, v);
-            int back = station_ring_step;
-            station_ring_step = 0;
+            int back = station_ring_turn();
             for (int i = -1; i < 3; i++) {         /* (sw_tick's own loop, with sg_station_hit for all that penetrate asks) */
                 V3 off = v3(0, (i - 1) * (100 << FX), 0), q = vadd(p, off);
                 Hit h;
