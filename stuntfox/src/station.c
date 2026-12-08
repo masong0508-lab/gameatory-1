@@ -1194,8 +1194,9 @@ static void screen(void)
             s = brief_row(s, l, flow);
             d_text(14, (rows > 2 ? 42 : 44) + row * (rows > 2 ? 8 : 9), l, INK);
         }
-        d_text(14, 66, "ACTS", HELP);
-        act_dots(k, 50, 67);
+        int dy = rows > 2 ? 2 : 0;                        /* (under a third row the acts stand two lower: it sat on their heading) */
+        d_text(14, 66 + dy, "ACTS", HELP);
+        act_dots(k, 50, 67 + dy);
         int shown = 0;
         for (int m = ch->mis0; m < ch->mis0 + ch->nmis && shown < 5; m++) {
             const MisDef *d = ms_def(m);
@@ -1205,9 +1206,9 @@ static void screen(void)
             p = num(b, d->act);
             p = d_cat(p, " ");
             d_cat(p, ms_text(d->title));
-            d_text(14, 78 + shown * 9, b, done ? GOOD : INK);
+            d_text(14, 78 + dy + shown * 9, b, done ? GOOD : INK);
             if (done)
-                d_text(190, 78 + shown * 9, "DONE", GOOD);
+                d_text(190, 78 + dy + shown * 9, "DONE", GOOD);
             shown++;
         }
         help(stw.term == T_RECAP ? "B: BACK" : "B: BACK  TALK TO ROOK FOR MORE");
