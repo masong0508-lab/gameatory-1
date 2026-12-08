@@ -743,33 +743,21 @@ static inline __attribute__((always_inline)) s32 far_m16(s32 x, u32 t)
     return (x >> 16) * (s32)t + (s32)((((u32)x & 0xffff) * (t >> 5)) >> 11);
 }
 
-/* a far row and the frame's values it is worked out from */
+/* the frame's values the rows are worked out from (far_setup's: offsets are the assembly's) */
 typedef struct {
-    s32 camx8, camz8;                       /* the camera (units * 256) */
-    u32 camh;                               /* its height (< 2^14) */
-    s32 Dx4, Dz4;                           /* the rays' step a column, times 4 */
-    u32 rx, rz;                             /* 1 / (|Dx4| camh) = rx / 2^(31 + qx) (0: no step) */
-    int qx, qz;
-    s32 x0, z0, x1, z1;                     /* the ground under columns 0 and 119 of the row below (units * 256) */
-    s32 X, Z, dX, dZ;                       /* this row's under column 0, and its step a column */
-    int sh;                                 /* its cells: 2^sh (units * 256) */
-    s32 ex, ez;                             /* columns a cell (16.16; 2^30: never) */
+    s32 N, Ax, Az;                          /*  0,  4,  8: the row's depth, its rays (see tex_far_ground) */
+    s32 dN, dAx, dAz;                       /* 12, 16, 20: their step to the row above */
+    s32 nmin;                               /* 24: (a row further ahead than 2^18 units is past the map) */
+    u32 camh;                               /* 28: the camera's height (< 2^14) */
+    s32 camx8, camz8;                       /* 32, 36: and where it is (units * 256) */
+    s32 Dx4, Dz4;                           /* 40, 44: the rays' step a column, times 4 */
+    u32 rx, rz;                             /* 48, 52: 1 / (|Dx4| camh) = rx / 2^(31 + qx) (0: no step) */
+    s32 qx, qz;                             /* 56, 60 */
+    s32 x0, z0, x1, z1;                     /* 64 .. 76: the ground under columns 0 and 119 of the row below */
+    const u8 *lvm[4];                       /* 80 .. 92: the map's levels */
 } FarRow;
 
-/* columns a cell (16.16, 2^30 at most: never) of 2^sh units * 256, for row N: 2^(sh + 8) N / (|D4| camh), r / 2^(31 + q)
-   being 1 / (|D4| camh) (no step: never) */
-static inline __attribute__((always_inline)) s32 far_ex(s32 N, u32 r, int q, int sh)
-{
-    if (!r)
-        return 1 << 30;
-    u32 x = (u32)far_m16(N, r);             /* N r / 2^16 (N < 2^25, r < 2^21) */
-    int k = sh - 7 - q;
-    if (k < 0)
-        return (s32)(x >> -k);
-    return x >= (1u << 30) >> k ? 1 << 30 : (s32)(x << k);
-}
-
-/* columns (16.16, 2^23 at most) to the next cell, dist (< 2^sh) away, at ex columns a cell */
+/* columns (16.16, 2^23 at most) to the next cell, dist (< 2^sh) away, at ex columns a cell (2^30: never) */
 static inline __attribute__((always_inline)) s32 far_cols(u32 dist, s32 ex, int sh)
 {
     if (ex >= 1 << 30)
@@ -778,70 +766,55 @@ static inline __attribute__((always_inline)) s32 far_cols(u32 dist, s32 ex, int 
     return c < 1 << 23 ? c : 1 << 23;
 }
 
-/* row of depth N (its rays A + (4c - 238) D for column c, D4 = 4 D; N at least nmin): its ground and level (4: coarser
-   than level 3's cells, or beyond them). Once a row */
-__attribute__((noinline)) static int far_setup(FarRow *w, s32 N, s32 Ax, s32 Az)
-{
-    int e;
-    u32 inv = recip(N, &e);                 /* 1 / N = inv / 2^(31 + e), e >= -3 */
-    u32 t = w->camh * (inv >> 5);           /* camh 2^(26 + e) / N (camh < 2^14) */
-    t = e >= -2 ? t >> (2 + e) : t << 1;    /* camh 2^24 / N: x camh 256 / N = (x t) >> 16 (t < 2^20) */
-    s32 X = w->camx8 + far_m16(Ax, t), Z = w->camz8 + far_m16(Az, t);
-    s32 dX = far_m16(w->Dx4, t), dZ = far_m16(w->Dz4, t);
-    s32 adx = dX < 0 ? -dX : dX, adz = dZ < 0 ? -dZ : dZ, st = adx > adz ? adx : adz;
-    w->X = X, w->Z = Z, w->dX = dX, w->dZ = dZ;
-    if (st > 1 << 21) {
-        w->x0 = X, w->z0 = Z;               /* (too coarse: the walk stops here) */
-        return 4;
-    }
-    s32 X1 = X + 119 * dX, Z1 = Z + 119 * dZ;
-#define FAR_MAX(d) ({ s32 d_ = (d); d_ = d_ < 0 ? -d_ : d_; if (d_ > st) st = d_; })
-    FAR_MAX(X - w->x0);
-    FAR_MAX(Z - w->z0);
-    FAR_MAX(X1 - w->x1);
-    FAR_MAX(Z1 - w->z1);
-#undef FAR_MAX
-    w->x0 = X, w->z0 = Z, w->x1 = X1, w->z1 = Z1;
-    int L = st <= 1 << 18 ? 0 : st <= 1 << 19 ? 1 : st <= 1 << 20 ? 2 : st <= 1 << 21 ? 3 : 4;
-    if (L < 4) {
-        w->sh = 18 + L;
-        w->ex = far_ex(N, w->rx, w->qx, 18 + L);
-        w->ez = far_ex(N, w->rz, w->qz, 18 + L);
-    }
-    return L;
-}
-
-/* the walk along part of a row (far_walk_e: by runs, the stairs as they come; far_walk_p: block by block, for rows
-   that stair often). Offsets are the assembly's */
+/* a row (far_setup), and the walk along part of it (far_walk_e: by runs, the stairs as they come; far_walk_t: by
+   runs, each block where the column table puts it; far_walk_p: block by block, the stairs by a phase, for the
+   steepest rows). Offsets up to 104 are the assembly's */
 typedef struct {
-    u8 *d;                                  /*  0: the first block (its top row) */
-    u8 *base;                               /*  4: (e) column 0 of its row (as the stairs move it) */
-    u8 *end;                                /*  8: (e) where the part ends (the same) */
+    u8 *d;                                  /*  0: (e, p) the first block (its top row) */
+    u8 *base;                               /*  4: (e) column 0 of its row (as the stairs move it) | (t) the top row
+                                                   that the column table's offsets are from */
+    s32 end;                                /*  8: (e) the end column */
     s32 nx, nz;                             /* 12, 16: the columns where the next cell in x, in z begins (16.16 + 0xffff) */
     const u8 *mp;                           /* 20: the first block's cell in the far map */
-    s32 ex, ez;                             /* 24, 28: columns a cell */
-    s32 dx, dz;                             /* 32, 36: the map's step to the next cell in x, in z */
+    s32 ex, ez;                             /* 24, 28: (the row's) columns a cell, 2^23 at most */
+    s32 dx, dz;                             /* 32, 36: (the row's) the map's step to the next cell in x, in z */
     u32 sa;                                 /* 40: (e) the next stair's column, in the list (255: none) | (p) the
                                                    stairs' phase: its carry a column on is a stair */
     s32 dd;                                 /* 44: a stair: +-480 */
     u32 fs;                                 /* 48: (p) the phase's step a column */
     s32 ds;                                 /* 52: (p) the step a column: 2 and the whole stairs */
-    s32 ce, c0;                             /* 56, 60: (p) the end column, the first */
+    s32 ce, c0;                             /* 56, 60: the end column, the first */
+    const u16 *T;                           /* 64: (t) per column, its block's offset from base */
+    s32 o480;                               /* 68: (t) base - the row's column 0 (at its own off: 480 off's least) */
+    s32 X, Z, dX, dZ;                       /* 72 .. 84: the row's ground under column 0 (units * 256), its step a column */
+    s32 sh;                                 /* 88: its cells: 2^sh (units * 256) */
+    s32 rex, rez;                           /* 92, 96: columns a cell (16.16; 2^30: never) */
+    const u8 *m;                            /* 100: its level's map */
+    s32 L7;                                 /* 104: 7 - its level (cells across the map: 1 << L7) */
+    u8 *row0;                               /* (the row's block row 0) */
+    s32 acc0, s;                            /* (off(c) = (acc0 + 2 s c) >> 17) */
+    const u8 *sl;                           /* (the stairs' list) */
+    int pb, flip;                           /* (the walk: 0 e, 1 p, 2 t; p's phase upside down) */
 } FarK;
 
-/* where row w crosses the map from column a (to b at most): its first column there (b: none), *e its end; k's cells
-   and steps from there. Once a part of a row */
-static inline __attribute__((always_inline)) int far_start(FarK *k, const FarRow *w, int a, int b, int *e,
-                                                           const u8 *m, int L)
+/* Thumb by hand, in ROM (see below): row k at depth r->N (the next row's after), its level (4: coarser than level 3's
+   cells, 5: nearer the horizon than nmin); where the walk from column a (to b) begins, if the part lies inside the
+   map a cell from its edges at both ends (1; 0: nothing; 2: worked out by far_start instead) */
+int far_setup(FarRow *r, FarK *k);
+int far_go(FarK *k, int a, int b);
+
+/* where row k crosses the map from column a (to b at most): k's walk from there (1), or none (0). Once a part of a
+   row that comes near the map's edges */
+__attribute__((noinline)) static int far_start(FarK *k, int a, int b)
 {
-    const int sh = w->sh, nn = 128 >> L;
+    const int sh = k->sh, L7 = k->L7, nn = 1 << L7;
+    const s32 ex = k->ex, ez = k->ez;
+    const int sx = k->dX < 0 ? -1 : 1, sz = k->dZ < 0 ? -1 : 1;
     while (a < b) {
-        s32 X = w->X + a * w->dX, Z = w->Z + a * w->dZ;
+        s32 X = k->X + a * k->dX, Z = k->Z + a * k->dZ;
         s32 kx = X >> sh, kz = Z >> sh;
-        int sx = w->dX < 0 ? -1 : 1, sz = w->dZ < 0 ? -1 : 1;
-        s32 ex = w->ex < 1 << 23 ? w->ex : 1 << 23, ez = w->ez < 1 << 23 ? w->ez : 1 << 23;
-        s32 nx = far_cols(sx < 0 ? (u32)(X - (s32)((u32)kx << sh) + 1) : (u32)((s32)((u32)(kx + 1) << sh) - X), w->ex, sh);
-        s32 nz = far_cols(sz < 0 ? (u32)(Z - (s32)((u32)kz << sh) + 1) : (u32)((s32)((u32)(kz + 1) << sh) - Z), w->ez, sh);
+        s32 nx = far_cols(sx < 0 ? (u32)(X - (s32)((u32)kx << sh) + 1) : (u32)((s32)((u32)(kx + 1) << sh) - X), k->rex, sh);
+        s32 nz = far_cols(sz < 0 ? (u32)(Z - (s32)((u32)kz << sh) + 1) : (u32)((s32)((u32)(kz + 1) << sh) - Z), k->rez, sh);
         nx += 0xffff, nz += 0xffff;         /* (>> 16 rounds them up: the first column in the next cell) */
         /* per axis: inside, the columns to where it leaves the map; outside, to where it comes in (never: 128) */
         int in = 0, ox = 128, oz = 128;
@@ -864,50 +837,405 @@ static inline __attribute__((always_inline)) int far_start(FarK *k, const FarRow
             continue;
         }
         int end = a + (ox < oz ? ox : oz);
-        *e = end < b ? end : b;
+        k->c0 = a, k->ce = end < b ? end : b;
         k->nx = nx + (a << 16), k->nz = nz + (a << 16);
-        k->mp = m + (kx << (7 - L)) + kz;
-        k->ex = ex, k->ez = ez;
-        k->dx = sx << (7 - L), k->dz = sz;
-        return a;
+        k->mp = k->m + (kx << L7) + kz;
+        return 1;
     }
-    return b;
+    return 0;
 }
 
 /* Thumb by hand, in ROM. The cells' edges come in order (x's or z's, whichever is nearer); a run of blocks goes on
    while the next cell has its colour. far_walk_e fills a run a word (two blocks) at a time, both rows, and ends it at
-   each stair; far_walk_p goes block by block, a stair each time the phase carries */
+   each stair; far_walk_t writes a run block by block, each at its column's offset in the table (the stairs are in
+   it); far_walk_p goes block by block, a stair each time the phase carries. A run's blocks or words are stored by a
+   jump into a row of stores (as many from its end as the run has), not by a loop */
 void far_walk_e(FarK *k);
+void far_walk_t(FarK *k);
 void far_walk_p(FarK *k);
 __asm__(
 "    .pushsection .text.far_walk, \"ax\", %progbits\n"
 "    .syntax unified\n"
 "    .thumb\n"
-"    .macro FAR_FILL\n"             /* blocks r0 .. r5 in r6 (r7 used, r5 lost), r0 = the end after */
+"    .macro FAR_M16 rx, rt\n"       /* rx = (rx t) >> 16 by halves, t in r0, t >> 5 in r6 (rt used) */
+"    lsls  \\rt, \\rx, #16\n"
+"    lsrs  \\rt, \\rt, #16\n"
+"    muls  \\rt, r6\n"
+"    lsrs  \\rt, \\rt, #11\n"
+"    asrs  \\rx, \\rx, #16\n"
+"    muls  \\rx, r0\n"
+"    adds  \\rx, \\rx, \\rt\n"
+"    .endm\n"
+"    .macro FAR_ABS rx, rt\n"
+"    asrs  \\rt, \\rx, #31\n"
+"    eors  \\rx, \\rt\n"
+"    subs  \\rx, \\rx, \\rt\n"
+"    .endm\n"
+"    .macro FAR_EX rr, rq\n"        /* rr = columns a cell (16.16, 2^30: never) of 2^sh (r4) units * 256 for row N
+                                       ([r7]): N rr / 2^(16 + 7 + rq - sh), from rr / 2^(31 + rq) = 1 / (|D4| camh)
+                                       (r3, r5, r6 used) */
+"    cmp   \\rr, #0\n"
+"    beq   7f\n"
+"    ldr   r3, [r7, #0]\n"
+"    lsls  r5, r3, #16\n"
+"    lsrs  r5, r5, #16\n"
+"    lsrs  r6, \\rr, #5\n"
+"    muls  r5, r6\n"
+"    lsrs  r5, r5, #11\n"
+"    asrs  r3, r3, #16\n"
+"    muls  r3, \\rr\n"
+"    adds  r3, r3, r5\n"             /* N rr / 2^16 */
+"    subs  r5, r4, #7\n"
+"    subs  r5, r5, \\rq\n"
+"    bmi   8f\n"
+"    movs  r6, #1\n"
+"    lsls  r6, r6, #30\n"
+"    lsrs  r6, r5\n"
+"    cmp   r3, r6\n"
+"    bhs   7f\n"
+"    lsls  r3, r5\n"
+"    movs  \\rr, r3\n"
+"    b     9f\n"
+"8:  negs  r5, r5\n"
+"    lsrs  r3, r5\n"
+"    movs  \\rr, r3\n"
+"    b     9f\n"
+"7:  movs  \\rr, #1\n"
+"    lsls  \\rr, \\rr, #30\n"
+"9:\n"
+"    .endm\n"
+"    .macro FAR_MIN23 rr, rt\n"
+"    movs  \\rt, #1\n"
+"    lsls  \\rt, \\rt, #23\n"
+"    cmp   \\rr, \\rt\n"
+"    bls   1f\n"
+"    movs  \\rr, \\rt\n"
+"1:\n"
+"    .endm\n"
+"    .macro FAR_COLS rt, rr\n"      /* rt = columns (16.16, 2^23 at most) to the next cell from rt (its distance
+                                       >> (sh - 16)) at rr columns a cell (2^30: never) (r0, r5, r6 used) */
+"    movs  r0, #1\n"
+"    lsls  r0, r0, #30\n"
+"    cmp   \\rr, r0\n"
+"    bhs   7f\n"
+"    lsls  r5, \\rr, #16\n"
+"    lsrs  r5, r5, #16\n"
+"    lsrs  r6, \\rt, #5\n"
+"    muls  r5, r6\n"
+"    lsrs  r5, r5, #11\n"
+"    lsrs  r6, \\rr, #16\n"
+"    muls  r6, \\rt\n"
+"    adds  r6, r6, r5\n"
+"    movs  r0, #1\n"
+"    lsls  r0, r0, #23\n"
+"    cmp   r6, r0\n"
+"    bhs   8f\n"
+"    movs  \\rt, r6\n"
+"    b     9f\n"
+"7:  movs  r0, #1\n"
+"    lsls  r0, r0, #23\n"
+"8:  movs  \\rt, r0\n"
+"9:\n"
+"    .endm\n"
+"    .align 1\n"
+"    .global far_setup\n"
+"    .type far_setup, %function\n"
+"    .thumb_func\n"
+"far_setup:\n"                       /* (FarRow *r, FarK *k) */
+"    push  {r4-r7, lr}\n"
+"    mov   r4, r8\n"
+"    push  {r4}\n"
+"    mov   r8, r1\n"                 /* r8: k */
+"    movs  r7, r0\n"                 /* r7: r */
+"    ldr   r0, [r7, #0]\n"
+"    ldr   r1, [r7, #24]\n"
+"    cmp   r0, r1\n"
+"    bge   1f\n"
+"    movs  r0, #5\n"                 /* (nearer the horizon than any row is drawn) */
+"    b     .Ls_ret\n"
+"1:  sub   sp, #8\n"
+"    mov   r1, sp\n"
+"    bl    recip\n"                  /* 1 / N = r0 / 2^(31 + e) */
+"    ldr   r1, [sp]\n"
+"    add   sp, #8\n"
+"    lsrs  r0, r0, #5\n"
+"    ldr   r2, [r7, #28]\n"
+"    muls  r0, r2\n"                 /* camh 2^(26 + e) / N */
+"    adds  r1, #2\n"
+"    bmi   2f\n"
+"    lsrs  r0, r1\n"
+"    b     3f\n"
+"2:  lsls  r0, r0, #1\n"
+"3:  lsrs  r6, r0, #5\n"             /* r0: t = camh 2^24 / N (x camh 256 / N = (x t) >> 16), r6: t >> 5 */
+"    ldr   r1, [r7, #4]\n"
+"    FAR_M16 r1, r2\n"
+"    ldr   r2, [r7, #32]\n"
+"    adds  r1, r1, r2\n"             /* X */
+"    ldr   r3, [r7, #8]\n"
+"    FAR_M16 r3, r2\n"
+"    ldr   r2, [r7, #36]\n"
+"    adds  r3, r3, r2\n"             /* Z */
+"    ldr   r4, [r7, #40]\n"
+"    FAR_M16 r4, r2\n"               /* dX */
+"    ldr   r5, [r7, #44]\n"
+"    FAR_M16 r5, r2\n"               /* dZ */
+"    mov   r2, r8\n"
+"    str   r1, [r2, #72]\n"
+"    str   r3, [r2, #76]\n"
+"    str   r4, [r2, #80]\n"
+"    str   r5, [r2, #84]\n"
+"    movs  r2, #119\n"
+"    muls  r2, r4\n"
+"    adds  r2, r2, r1\n"             /* X1: under column 119 */
+"    movs  r0, #119\n"
+"    muls  r0, r5\n"
+"    adds  r0, r0, r3\n"             /* Z1 */
+"    FAR_ABS r4, r6\n"
+"    FAR_ABS r5, r6\n"
+"    orrs  r4, r5\n"                 /* the steps (a column, a row at either end) or'ed: the largest's top bit */
+"    ldr   r5, [r7, #64]\n"
+"    str   r1, [r7, #64]\n"
+"    subs  r5, r1, r5\n"
+"    FAR_ABS r5, r6\n"
+"    orrs  r4, r5\n"
+"    ldr   r5, [r7, #68]\n"
+"    str   r3, [r7, #68]\n"
+"    subs  r5, r3, r5\n"
+"    FAR_ABS r5, r6\n"
+"    orrs  r4, r5\n"
+"    ldr   r5, [r7, #72]\n"
+"    str   r2, [r7, #72]\n"
+"    subs  r5, r2, r5\n"
+"    FAR_ABS r5, r6\n"
+"    orrs  r4, r5\n"
+"    ldr   r5, [r7, #76]\n"
+"    str   r0, [r7, #76]\n"
+"    subs  r5, r0, r5\n"
+"    FAR_ABS r5, r6\n"
+"    orrs  r4, r5\n"
+"    movs  r0, #0\n"                 /* the level: the finest whose cells (2^(18 + L)) step further */
+"    lsrs  r4, r4, #18\n"
+"    beq   4f\n"
+"    movs  r0, #1\n"
+"    lsrs  r4, r4, #1\n"
+"    beq   4f\n"
+"    movs  r0, #2\n"
+"    lsrs  r4, r4, #1\n"
+"    beq   4f\n"
+"    movs  r0, #3\n"
+"    lsrs  r4, r4, #1\n"
+"    beq   4f\n"
+"    movs  r0, #4\n"
+"    b     .Ls_step\n"
+"4:  mov   r1, r8\n"
+"    movs  r2, #7\n"
+"    subs  r2, r2, r0\n"
+"    str   r2, [r1, #104]\n"         /* 7 - L */
+"    lsls  r3, r0, #2\n"
+"    adds  r3, r3, r7\n"
+"    ldr   r3, [r3, #80]\n"
+"    str   r3, [r1, #100]\n"         /* its map */
+"    ldr   r3, [r1, #80]\n"
+"    asrs  r3, r3, #31\n"
+"    lsls  r3, r3, #1\n"
+"    adds  r3, #1\n"
+"    lsls  r3, r2\n"
+"    str   r3, [r1, #32]\n"          /* dx: the next cell in x, +-1 << (7 - L) */
+"    ldr   r3, [r1, #84]\n"
+"    asrs  r3, r3, #31\n"
+"    lsls  r3, r3, #1\n"
+"    adds  r3, #1\n"
+"    str   r3, [r1, #36]\n"          /* dz: +-1 */
+"    movs  r4, #18\n"
+"    adds  r4, r4, r0\n"
+"    str   r4, [r1, #88]\n"          /* sh */
+"    ldr   r1, [r7, #48]\n"
+"    ldr   r2, [r7, #56]\n"
+"    FAR_EX r1, r2\n"
+"    mov   r2, r8\n"
+"    str   r1, [r2, #92]\n"          /* rex */
+"    FAR_MIN23 r1, r3\n"
+"    str   r1, [r2, #24]\n"          /* ex */
+"    ldr   r1, [r7, #52]\n"
+"    ldr   r2, [r7, #60]\n"
+"    FAR_EX r1, r2\n"
+"    mov   r2, r8\n"
+"    str   r1, [r2, #96]\n"          /* rez */
+"    FAR_MIN23 r1, r3\n"
+"    str   r1, [r2, #28]\n"          /* ez */
+".Ls_step:\n"                        /* (the next row's N and rays) */
+"    ldr   r1, [r7, #0]\n"
+"    ldr   r2, [r7, #12]\n"
+"    adds  r1, r1, r2\n"
+"    str   r1, [r7, #0]\n"
+"    ldr   r1, [r7, #4]\n"
+"    ldr   r2, [r7, #16]\n"
+"    adds  r1, r1, r2\n"
+"    str   r1, [r7, #4]\n"
+"    ldr   r1, [r7, #8]\n"
+"    ldr   r2, [r7, #20]\n"
+"    adds  r1, r1, r2\n"
+"    str   r1, [r7, #8]\n"
+".Ls_ret:\n"
+"    pop   {r4}\n"
+"    mov   r8, r4\n"
+"    pop   {r4-r7}\n"
+"    pop   {r1}\n"
+"    bx    r1\n"
+"    .size far_setup, . - far_setup\n"
+"    .align 1\n"
+"    .global far_go\n"
+"    .type far_go, %function\n"
+"    .thumb_func\n"
+"far_go:\n"                          /* (FarK *k, int a, int b) */
+"    push  {r4-r7, lr}\n"
+"    movs  r7, r0\n"
+"    str   r1, [r7, #60]\n"          /* c0 = a */
+"    str   r2, [r7, #56]\n"          /* ce = b */
+"    subs  r6, r2, r1\n"
+"    subs  r6, #1\n"                 /* b - 1 - a */
+"    ldr   r3, [r7, #80]\n"
+"    movs  r4, r3\n"
+"    muls  r4, r1\n"
+"    ldr   r5, [r7, #72]\n"
+"    adds  r4, r4, r5\n"             /* r4: X at a */
+"    muls  r3, r6\n"
+"    adds  r3, r3, r4\n"             /* X at b - 1 */
+"    ldr   r5, [r7, #88]\n"          /* r5: sh */
+"    movs  r0, #1\n"
+"    lsls  r0, r5\n"                 /* r0: a cell */
+"    movs  r2, #1\n"
+"    lsls  r2, r2, #25\n"
+"    subs  r2, r2, r0\n"
+"    subs  r2, r2, r0\n"             /* r2: the map's width less a cell at each side */
+"    subs  r3, r3, r0\n"
+"    cmp   r3, r2\n"
+"    bhs   .Lg_slow\n"
+"    subs  r3, r4, r0\n"
+"    cmp   r3, r2\n"
+"    bhs   .Lg_slow\n"
+"    ldr   r3, [r7, #84]\n"
+"    muls  r6, r3\n"
+"    muls  r3, r1\n"
+"    ldr   r1, [r7, #76]\n"
+"    adds  r3, r3, r1\n"             /* r3: Z at a */
+"    adds  r6, r6, r3\n"             /* Z at b - 1 */
+"    subs  r6, r6, r0\n"
+"    cmp   r6, r2\n"
+"    bhs   .Lg_slow\n"
+"    subs  r6, r3, r0\n"
+"    cmp   r6, r2\n"
+"    bhs   .Lg_slow\n"
+"    movs  r1, r4\n"                 /* inside: the first cell */
+"    asrs  r1, r5\n"
+"    movs  r2, r3\n"
+"    asrs  r2, r5\n"
+"    ldr   r6, [r7, #104]\n"
+"    lsls  r1, r6\n"
+"    adds  r1, r1, r2\n"
+"    ldr   r2, [r7, #100]\n"
+"    adds  r1, r1, r2\n"
+"    str   r1, [r7, #20]\n"          /* mp */
+"    subs  r0, #1\n"                 /* r0: within a cell */
+"    ands  r4, r0\n"
+"    ands  r3, r0\n"
+"    ldr   r2, [r7, #80]\n"
+"    cmp   r2, #0\n"
+"    bge   1f\n"
+"    adds  r4, #1\n"                 /* (to the cell below: down to under it, + 1) */
+"    b     2f\n"
+"1:  subs  r4, r0, r4\n"
+"    adds  r4, #1\n"                 /* (to the cell above) */
+"2:  ldr   r2, [r7, #84]\n"
+"    cmp   r2, #0\n"
+"    bge   1f\n"
+"    adds  r3, #1\n"
+"    b     2f\n"
+"1:  subs  r3, r0, r3\n"
+"    adds  r3, #1\n"
+"2:  movs  r0, #16\n"
+"    subs  r0, r5, r0\n"
+"    lsrs  r4, r0\n"
+"    lsrs  r3, r0\n"
+"    ldr   r2, [r7, #92]\n"
+"    FAR_COLS r4, r2\n"
+"    ldr   r2, [r7, #96]\n"
+"    FAR_COLS r3, r2\n"
+"    ldr   r1, [r7, #60]\n"
+"    lsls  r1, r1, #16\n"
+"    movs  r0, #1\n"
+"    lsls  r0, r0, #16\n"
+"    subs  r0, #1\n"
+"    adds  r1, r1, r0\n"             /* (a << 16) + 0xffff: >> 16 rounds up to the first column in the next cell */
+"    adds  r4, r4, r1\n"
+"    str   r4, [r7, #12]\n"          /* nx */
+"    adds  r3, r3, r1\n"
+"    str   r3, [r7, #16]\n"          /* nz */
+"    ldr   r0, [r7, #60]\n"
+"    ldr   r1, [r7, #56]\n"
+"    cmp   r0, r1\n"
+"    blt   1f\n"
+"    movs  r0, #0\n"                 /* (none) */
+"    b     2f\n"
+"1:  movs  r0, #1\n"
+"    b     2f\n"
+".Lg_slow:\n"
+"    movs  r0, #2\n"
+"2:  pop   {r4-r7}\n"
+"    pop   {r1}\n"
+"    bx    r1\n"
+"    .size far_go, . - far_go\n"
+"    .purgem FAR_M16\n"
+"    .purgem FAR_ABS\n"
+"    .purgem FAR_EX\n"
+"    .purgem FAR_MIN23\n"
+"    .purgem FAR_COLS\n"
+"    .macro FARW_FILL\n"            /* blocks r0 .. r5 in r6, both rows, words between (r1, r7 used), r0 = r5 after */
 "    cmp   r0, r5\n"
-"    bhs   9f\n"
-"    lsls  r7, r0, #31\n"            /* (C: r0 is not word aligned) */
+"    blo   0f\n"
+"    b     9f\n"                    /* (none: a branch over the stores' reach) */
+"0:  \n"
 "    movs  r7, #240\n"
-"    bcc   2f\n"
+"    lsls  r1, r0, #31\n"            /* (C: r0 is not word aligned: a block first) */
+"    bcc   1f\n"
 "    strh  r6, [r0, r7]\n"
 "    strh  r6, [r0]\n"
 "    adds  r0, #2\n"
-"2:  subs  r5, #2\n"
-"    cmp   r0, r5\n"
-"    bhs   3f\n"
-"1:  str   r6, [r0, r7]\n"
-"    stmia r0!, {r6}\n"
-"    cmp   r0, r5\n"
-"    bhs   3f\n"
+"1:  subs  r1, r5, r0\n"
+"    lsrs  r1, r1, #2\n"             /* (words; C: a block after them, stored now) */
+"    bcc   2f\n"
+"    subs  r7, r5, #2\n"
+"    strh  r6, [r7]\n"
+"    adds  r7, #240\n"
+"    strh  r6, [r7]\n"
+"2:  lsls  r1, r1, #2\n"
+"    adr   r7, 8f\n"
+"    subs  r1, r7, r1\n"
+"    movs  r7, #240\n"
+"    mov   pc, r1\n"
+"    .balign 4\n"
+"    .rept 60\n"
 "    str   r6, [r0, r7]\n"
 "    stmia r0!, {r6}\n"
-"    cmp   r0, r5\n"
-"    blo   1b\n"
-"3:  bne   9f\n"
-"    strh  r6, [r0, r7]\n"
-"    strh  r6, [r0]\n"
-"    adds  r0, #2\n"
+"    .endr\n"
+"8:  movs  r0, r5\n"
 "9:\n"
+"    .endm\n"
+"    .macro FART_RUN\n"             /* the run of r5 / 2 blocks (> 0) from column r2 / 2 in r6 (r0, r5 used) */
+"    lsls  r5, r5, #2\n"
+"    adr   r0, 8f\n"
+"    subs  r5, r0, r5\n"
+"    movs  r0, #240\n"
+"    adds  r0, r0, r3\n"             /* (the bottom row) */
+"    mov   pc, r5\n"
+"    .balign 4\n"
+"    .rept 120\n"
+"    ldrh  r5, [r7, r2]\n"
+"    strh  r6, [r3, r5]\n"
+"    strh  r6, [r0, r5]\n"
+"    adds  r2, #2\n"
+"    .endr\n"
+"8:\n"
 "    .endm\n"
 "    .align 1\n"
 "    .global far_walk_e\n"
@@ -928,17 +1256,15 @@ __asm__(
 "    mov   r10, r4\n"                /* dx */
 "    ldr   r4, [r0, #36]\n"
 "    mov   r11, r4\n"                /* dz */
-"    ldr   r4, [r0, #4]\n"
-"    mov   r12, r4\n"                /* column 0 of the row */
 "    ldr   r1, [r0, #40]\n"
-"    ldrb  r1, [r1]\n"
-"    lsls  r1, r1, #1\n"
-"    add   r1, r12\n"                /* the next stair */
+"    ldrb  r1, [r1]\n"               /* the next stair's column */
 "    ldr   r5, [r0, #8]\n"
 "    cmp   r1, r5\n"
 "    blo   0f\n"
-"    movs  r1, r5\n"                 /* r1: where a run must stop (a stair or the end) */
-"0:  ldr   r2, [r0, #12]\n"          /* nx */
+"    movs  r1, r5\n"
+"0:  lsls  r1, r1, #16\n"
+"    mov   r12, r1\n"                /* r12: where a run must stop (a stair or the end), 16.16 */
+"    ldr   r2, [r0, #12]\n"          /* nx */
 "    ldr   r3, [r0, #16]\n"          /* nz */
 "    ldr   r4, [r0, #20]\n"          /* mp */
 "    ldr   r0, [r0, #0]\n"           /* the run's first block */
@@ -951,31 +1277,36 @@ __asm__(
 ".Le_lp:\n"
 "    cmp   r2, r3\n"
 "    bge   .Le_z\n"
-"    asrs  r5, r2, #16\n"            /* the next cell in x comes first */
-"    lsls  r5, r5, #1\n"
-"    add   r5, r12\n"
-"    cmp   r5, r1\n"
-"    bhs   .Le_ev\n"
+"    cmp   r2, r12\n"                /* the next cell in x comes first: from the stop on? */
+"    bhs   .Le_et\n"
 "    add   r2, r8\n"
 "    add   r4, r10\n"
 "    ldrb  r7, [r4]\n"
 "    cmp   r7, lr\n"
 "    beq   .Le_lp\n"                 /* (its colour: the run goes on) */
+"    mov   r5, r8\n"
+"    subs  r5, r2, r5\n"
 "    b     .Le_ch\n"
+".Le_et:\n"
+"    b     .Le_ev\n"                /* (out of a conditional branch's reach) */
 ".Le_z:\n"
-"    asrs  r5, r3, #16\n"
-"    lsls  r5, r5, #1\n"
-"    add   r5, r12\n"
-"    cmp   r5, r1\n"
-"    bhs   .Le_ev\n"
+"    cmp   r3, r12\n"
+"    bhs   .Le_et\n"
 "    add   r3, r9\n"
 "    add   r4, r11\n"
 "    ldrb  r7, [r4]\n"
 "    cmp   r7, lr\n"
 "    beq   .Le_lp\n"
-".Le_ch:\n"                          /* another colour from r5 on: the run up to there */
+"    mov   r5, r9\n"
+"    subs  r5, r3, r5\n"
+".Le_ch:\n"                          /* another colour (r7) from the column of r5 on: the run up to there */
 "    mov   lr, r7\n"
-"    FAR_FILL\n"
+"    lsrs  r5, r5, #16\n"
+"    lsls  r5, r5, #1\n"
+"    ldr   r7, [sp]\n"
+"    ldr   r7, [r7, #4]\n"
+"    adds  r5, r5, r7\n"
+"    FARW_FILL\n"
 "    mov   r6, lr\n"
 "    lsls  r7, r6, #8\n"
 "    orrs  r6, r7\n"
@@ -983,26 +1314,32 @@ __asm__(
 "    orrs  r6, r7\n"
 "    b     .Le_lp\n"
 ".Le_ev:\n"                          /* a stair or the end comes first: the run up to there */
-"    movs  r5, r1\n"
-"    FAR_FILL\n"
+"    mov   r5, r12\n"
+"    lsrs  r5, r5, #15\n"            /* (2 x its column) */
+"    ldr   r7, [sp]\n"
+"    ldr   r1, [r7, #4]\n"
+"    adds  r5, r5, r1\n"
+"    FARW_FILL\n"
 "    ldr   r7, [sp]\n"
 "    ldr   r5, [r7, #8]\n"
-"    cmp   r1, r5\n"
-"    bhs   .Le_dn\n"
+"    lsls  r5, r5, #16\n"
+"    cmp   r5, r12\n"
+"    bls   .Le_dn\n"                 /* (the end) */
 "    ldr   r1, [r7, #44]\n"          /* a stair: the row goes on a block row lower or higher */
-"    add   r12, r1\n"
 "    adds  r0, r0, r1\n"
+"    ldr   r5, [r7, #4]\n"
 "    adds  r5, r5, r1\n"
-"    str   r5, [r7, #8]\n"
+"    str   r5, [r7, #4]\n"
 "    ldr   r1, [r7, #40]\n"
 "    adds  r1, #1\n"
 "    str   r1, [r7, #40]\n"
 "    ldrb  r1, [r1]\n"
-"    lsls  r1, r1, #1\n"
-"    add   r1, r12\n"
+"    ldr   r5, [r7, #8]\n"
 "    cmp   r1, r5\n"
-"    blo   .Le_lp\n"
+"    blo   1f\n"
 "    movs  r1, r5\n"
+"1:  lsls  r1, r1, #16\n"
+"    mov   r12, r1\n"
 "    b     .Le_lp\n"
 ".Le_dn:\n"
 "    pop   {r0, r4-r7}\n"
@@ -1014,7 +1351,99 @@ __asm__(
 "    pop   {r0}\n"
 "    bx    r0\n"
 "    .size far_walk_e, . - far_walk_e\n"
-"    .purgem FAR_FILL\n"
+"    .purgem FARW_FILL\n"
+"    .align 1\n"
+"    .global far_walk_t\n"
+"    .type far_walk_t, %function\n"
+"    .thumb_func\n"
+"far_walk_t:\n"
+"    push  {r4-r7, lr}\n"
+"    mov   r4, r8\n"
+"    mov   r5, r9\n"
+"    mov   r6, r10\n"
+"    mov   r7, r11\n"
+"    push  {r4-r7}\n"
+"    ldr   r4, [r0, #24]\n"
+"    mov   r8, r4\n"                 /* ex */
+"    ldr   r4, [r0, #28]\n"
+"    mov   r9, r4\n"                 /* ez */
+"    ldr   r4, [r0, #32]\n"
+"    mov   r10, r4\n"                /* dx */
+"    ldr   r4, [r0, #36]\n"
+"    mov   r11, r4\n"                /* dz */
+"    ldr   r4, [r0, #56]\n"
+"    lsls  r4, r4, #16\n"
+"    mov   r12, r4\n"                /* r12: the end column, 16.16 */
+"    ldr   r2, [r0, #60]\n"
+"    lsls  r2, r2, #1\n"             /* r2: 2 x the run's first column */
+"    ldr   r3, [r0, #4]\n"           /* r3: the top row the table's offsets are from */
+"    ldr   r7, [r0, #64]\n"          /* r7: the table */
+"    ldr   r1, [r0, #16]\n"          /* nz */
+"    ldr   r4, [r0, #20]\n"          /* mp */
+"    ldr   r0, [r0, #12]\n"          /* nx */
+"    ldrb  r5, [r4]\n"
+"    mov   lr, r5\n"                 /* the colour */
+"    lsls  r6, r5, #8\n"
+"    orrs  r6, r5\n"
+".Lt_lp:\n"
+"    cmp   r0, r1\n"
+"    bge   .Lt_z\n"
+"    cmp   r0, r12\n"
+"    bhs   .Lt_lt\n"
+"    add   r0, r8\n"
+"    add   r4, r10\n"
+"    ldrb  r5, [r4]\n"
+"    cmp   r5, lr\n"
+"    beq   .Lt_lp\n"
+"    mov   lr, r5\n"
+"    mov   r5, r8\n"
+"    subs  r5, r0, r5\n"
+"    b     .Lt_rn\n"
+".Lt_lt:\n"
+"    b     .Lt_la\n"                /* (out of a conditional branch's reach) */
+".Lt_z:\n"
+"    cmp   r1, r12\n"
+"    bhs   .Lt_lt\n"
+"    add   r1, r9\n"
+"    add   r4, r11\n"
+"    ldrb  r5, [r4]\n"
+"    cmp   r5, lr\n"
+"    beq   .Lt_lp\n"
+"    mov   lr, r5\n"
+"    mov   r5, r9\n"
+"    subs  r5, r1, r5\n"
+".Lt_rn:\n"                          /* the run (r6) ends at the column of r5; then colour lr */
+"    lsrs  r5, r5, #16\n"
+"    lsls  r5, r5, #1\n"
+"    subs  r5, r5, r2\n"
+"    bgt   0f\n"
+"    b     .Lt_nc\n"
+"0:  push  {r0}\n"
+"    FART_RUN\n"
+"    pop   {r0}\n"
+".Lt_nc:\n"
+"    mov   r5, lr\n"
+"    lsls  r6, r5, #8\n"
+"    orrs  r6, r5\n"
+"    b     .Lt_lp\n"
+".Lt_la:\n"                          /* the last run, to the end column */
+"    mov   r5, r12\n"
+"    lsrs  r5, r5, #15\n"
+"    subs  r5, r5, r2\n"
+"    bgt   0f\n"
+"    b     .Lt_dn\n"
+"0:  FART_RUN\n"
+".Lt_dn:\n"
+"    pop   {r4-r7}\n"
+"    mov   r8, r4\n"
+"    mov   r9, r5\n"
+"    mov   r10, r6\n"
+"    mov   r11, r7\n"
+"    pop   {r4-r7}\n"
+"    pop   {r0}\n"
+"    bx    r0\n"
+"    .size far_walk_t, . - far_walk_t\n"
+"    .purgem FART_RUN\n"
 "    .align 1\n"
 "    .global far_walk_p\n"
 "    .type far_walk_p, %function\n"
@@ -1148,28 +1577,37 @@ __asm__(
 "    .size far_walk_p, . - far_walk_p\n"
 "    .popsection\n");
 
-/* rows that stair at least once in FAR_PB16 columns go block by block (a run ended at each stair costs more there) */
+/* rows that stair at least once in FAR_PB16 columns go by the column table (a run ended at each stair costs more
+   there), or block by block with the phase when the table's offsets would not fit in 16 bits (more than 136 stairs) */
 #ifndef FAR_PB16
-#define FAR_PB16 6
+#define FAR_PB16 8
 #endif
 
-/* the walk along row v (w, at level L) over columns a .. b - 1, where it is inside the map */
-__attribute__((noinline)) static void far_part(FarK *k, const FarRow *w, int a, int b, const u8 *m, int L, u8 *row0, s32 acc0, s32 s,
-                     const u8 *sl, int pb, int flip)
+/* the walk along row k over columns a .. b - 1, where it is inside the map */
+__attribute__((noinline)) static void far_part(FarK *k, int a, int b)
 {
-    int ce, c = far_start(k, w, a, b, &ce, m, L);
-    if (c >= ce)
+    int r = far_go(k, a, b);
+    if (r == 2)
+        r = far_start(k, a, b);
+    if (!r)
         return;
-    s32 x = acc0 + 2 * s * c;
-    int off = x >> 17;
-    u8 *row = row0 + 480 * off;
+    if (k->pb == 2) {
+        k->base = k->row0 + k->o480;
+        far_walk_t(k);
+        return;
+    }
+    const int c = k->c0;
+    const s32 x = k->acc0 + 2 * k->s * c;
+    const int off = x >> 17;
+    u8 *row = k->row0 + 480 * off;
     k->d = row + 2 * c;
-    if (pb) {
-        u32 ph = (u32)((s >= 0 ? x : ~x) & 0x1ffff) << 15;
-        k->sa = flip ? ~ph : ph, k->ce = ce, k->c0 = c;
+    if (k->pb) {
+        u32 ph = (u32)((k->s >= 0 ? x : ~x) & 0x1ffff) << 15;
+        k->sa = k->flip ? ~ph : ph;
         far_walk_p(k);
     } else {
-        k->base = row, k->end = row + 2 * ce, k->sa = (u32)(sl + (s >= 0 ? off - (acc0 >> 17) : (acc0 >> 17) - off));
+        k->base = row, k->end = k->ce;
+        k->sa = (u32)(k->sl + (k->s >= 0 ? off - (k->acc0 >> 17) : (k->acc0 >> 17) - off));
         far_walk_e(k);
     }
 }
@@ -1219,48 +1657,70 @@ void tex_far_ground(void)
     /* G(t): the first column where off (up) or -off (down) is t or more */
     const int g0 = up ? off0 : -off0;
 #define FAR_G(t) ({ int t_ = (t) - g0; t_ <= 0 ? 0 : t_ > ns ? 120 : sl[t_ - 1]; })
-    /* the rows with a block past the tiles: from the one that reaches the top row to the lowest over a piece's top */
-    int lo = -(up ? offn : off0), hi = -80;
+    /* the rows with a block past the tiles: from the one that reaches the top row to the lowest over a piece's top;
+       up to vf, every block of a row on the screen is past the tiles */
+    int lo = -(up ? offn : off0), hi = -80, vf = 80;
     for (int p = 0; p < np; p++) {
         int c = up ? (rolled ? 20 * p : 0) : (rolled ? 20 * p + 19 : 119);   /* (the piece's least off) */
         int lj = jl[p] - 1 - ((acc0 + 2 * s * c) >> 17);
         if (lj > hi) hi = lj;
+        c = up ? (rolled ? 20 * p + 19 : 119) : (rolled ? 20 * p : 0);       /* (its most) */
+        lj = jl[p] - 1 - ((acc0 + 2 * s * c) >> 17);
+        if (lj < vf) vf = lj;
     }
     /* Row v's ground is taken where its own line (at the middle column's row v) crosses each column's middle: its ray
        (in doubled pixels, as tex_frame's) is A(v) + 4c D, A(v) = u (158 - 4v) + 2 FOCAL f - 238 D, D = r - s u, so
        d.y = -N(v) all along it, N(v) = N0 + 4 u.y v, and the ground is at the camera + d camh / N(v). */
     s32 Dx = r.x - (s32)(((s64)u.x * s) >> 16), Dz = r.z - (s32)(((s64)u.z * s) >> 16);
     int v = hi + 1;
-    s32 N = -(158 * u.y + F2 * f.y) + 4 * u.y * v;
-    s32 Ax = u.x * (158 - 4 * v) + F2 * f.x - 238 * Dx, Az = u.z * (158 - 4 * v) + F2 * f.z - 238 * Dz;
-    const s32 nmin = (FOCAL * camh) >> 3;     /* (a row further ahead than 2^18 units is past the map) */
     FarRow w;
+    w.N = -(158 * u.y + F2 * f.y) + 4 * u.y * v;
+    w.Ax = u.x * (158 - 4 * v) + F2 * f.x - 238 * Dx, w.Az = u.z * (158 - 4 * v) + F2 * f.z - 238 * Dz;
+    w.dN = -4 * u.y, w.dAx = 4 * u.x, w.dAz = 4 * u.z;
+    w.nmin = (FOCAL * camh) >> 3;           /* (a row further ahead than 2^18 units is past the map) */
     w.x0 = w.z0 = w.x1 = w.z1 = 0;
     w.camx8 = camx8, w.camz8 = camz8, w.camh = camh, w.Dx4 = 4 * Dx, w.Dz4 = 4 * Dz;
     w.rx = w.Dx4 ? recip((u32)(Dx < 0 ? -w.Dx4 : w.Dx4) * camh, &w.qx) : 0;
     w.rz = w.Dz4 ? recip((u32)(Dz < 0 ? -w.Dz4 : w.Dz4) * camh, &w.qz) : 0;
+    for (int i = 0; i < 4; i++)
+        w.lvm[i] = map + far_lv[i];
     /* the walk's stairs: a block row on (dd) each time the phase (off's fraction) carries, and the whole ones; when
        most columns stair, every column steps a stair more and the carry takes one back (the branch stays rare) */
     const s32 s2 = up ? 2 * s : -2 * s;
-    const int pb = s2 >= (2 << 16) / FAR_PB16;
-    const u32 fs = (u32)(s2 & 0x1ffff) << 15;
-    const int flip = fs > 0x80000000u;
     FarK k;
+    k.pb = s2 >= (2 << 16) / FAR_PB16;
+    const u32 fs = (u32)(s2 & 0x1ffff) << 15;
+    k.flip = fs > 0x80000000u;
+    u16 T[120];
+    if (k.pb && ns <= 136) {
+        const int omin = up ? off0 : offn;    /* (offsets from the row's least: 238 + 480 ns at most) */
+        s32 acc = acc0;
+        for (int c = 0; c < 120; c++, acc += 2 * s)
+            T[c] = 2 * c + 480 * ((acc >> 17) - omin);
+        k.T = T, k.o480 = 480 * omin;
+        k.pb = 2;
+    }
     k.dd = up ? 480 : -480;
     k.fs = fs;
     k.ds = 2 + (s2 >> 17) * k.dd;
-    if (pb && flip)
+    if (k.pb == 1 && k.flip)
         k.fs = -fs, k.ds += k.dd, k.dd = -k.dd;
-    for (; v >= lo; v--, N -= 4 * u.y, Ax += 4 * u.x, Az += 4 * u.z) {   /* (from the row below the nearest, for its step) */
-        if (N < nmin)
+    k.acc0 = acc0, k.s = s, k.sl = sl;
+    for (; v >= lo; v--) {                    /* (from the row below the nearest, for its step) */
+        int L = far_setup(&w, &k);
+        if (L == 5)
             break;                            /* (and so are the rows above it) */
-        int L = far_setup(&w, N, Ax, Az);
         if (v > hi)
             continue;
         if (L == 4)
             break;                            /* (the rows above step further still: the island's colour) */
-        const u8 *m = map + far_lv[L];
-        u8 *row0 = back + 480 * v;
+        k.row0 = back + 480 * v;
+        if (v <= vf) {                        /* (all of it past the tiles: from or to the screen's top) */
+            int a = up ? FAR_G(-v) : 0, b = up ? 120 : FAR_G(v + 1);
+            if (a < b)
+                far_part(&k, a, b);
+            continue;
+        }
         /* the columns past the tiles, piece by piece: v + off(c) in 0 .. jl[p] - 1, runs of pieces joined */
         int ge = up ? FAR_G(-v) : FAR_G(v + 1);   /* (the screen's top row: up, from there on; down, up to there) */
         int ia = 120, ib = 120;
@@ -1276,11 +1736,11 @@ void tex_far_ground(void)
                 continue;
             }
             if (ia < ib)
-                far_part(&k, &w, ia, ib, m, L, row0, acc0, s, sl, pb, flip);
+                far_part(&k, ia, ib);
             ia = a, ib = b;
         }
         if (ia < ib)
-            far_part(&k, &w, ia, ib, m, L, row0, acc0, s, sl, pb, flip);
+            far_part(&k, ia, ib);
     }
 #undef FAR_G
 }
