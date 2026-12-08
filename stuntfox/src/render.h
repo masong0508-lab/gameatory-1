@@ -51,10 +51,10 @@ void *r_scratch(int bytes);
 void r_poly_tex(const V3 *v, int n, int color, int key, int bg, int type, const void *info);
 /* The city's look (round 3): ONE switch for each change to the picture. On in the GBA game only: the PS1 disc keeps
    the picture it had until each is checked there (define it for the PS1 here; what each needs is said where it is
-   used), and the tests that build this for the host check the old submissions. In an A/B build (-DSPD_AB) a bit of
-   spd_off turns a change off again: 0x10000 LOOK_ISLAND, 0x20000 LOOK_CORNERS, 1 << 28 LOOK_WALL_END, 1 << 29
-   LOOK_UNDERSIDE (render.c's list at spd_off still names 0x40000 for the wall's end: that bit is no longer this
-   work's). */
+   used), and the tests that build this for the host check the old submissions: without the switches every line is
+   the one it was. In an A/B build (-DSPD_AB) a bit of spd_off turns a change off again: 0x10000 LOOK_ISLAND, 0x20000
+   LOOK_CORNERS, 1 << 28 LOOK_WALL_END, 1 << 29 LOOK_UNDERSIDE (render.c's list at spd_off still names 0x40000 for
+   the wall's end: that bit is no longer this work's). */
 #if defined(MERGE) && defined(__arm__) && !defined(PS1)
 #define LOOK_ISLAND               /* the island's ground cut exactly at the screen's sides (r_ground; citydraw.c world_draw) */
 #define LOOK_CORNERS              /* a building's eight corners, each from one sum (citydraw.c draw_box, wall) */
@@ -65,11 +65,6 @@ void r_poly_tex(const V3 *v, int n, int color, int key, int bg, int type, const 
 /* the level ground from (0, 0) to (e, e) at height 0 as a background floor polygon (type PT_FLOOR, info its TexFloor),
    cut exactly at the screen's sides; the camera is above it */
 void r_ground(s32 e, int color, int type, const void *info);
-#else
-/* (without it, a build for the host: the polygon of the island's four corners, as it was) */
-#define r_ground(e, color, type, info) \
-    r_poly_tex((V3[4]){r_cam_far(v3(0, 0, 0), 3), r_cam_far(v3(e, 0, 0), 3), r_cam_far(v3(e, 0, e), 3), r_cam_far(v3(0, 0, e), 3)}, \
-               4, color, 0, 1, type, info)
 #endif
 void r_reset(void);              /* the next frame clears the buckets whole (they carry over between frames) */
 int r_key(const V3 *v, int n);   /* the sort key key -1 would give */

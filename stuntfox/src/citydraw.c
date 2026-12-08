@@ -110,19 +110,39 @@ static void wquad(V3 a, V3 b, V3 c, V3 d, int color, s32 key)
     r_poly(q, 4, color, key, 0);
 }
 
-/* One side of a building from its bottom corner a, len units along dir, h high (c: its corners a,
-   the other bottom corner, then the two over them: the building's own, so that sides and roof meet
-   in the same points). The wall and its windows share one depth key: within it the last submitted
-   is drawn first, so the panes' pillars go in before the window rows and those before the wall. */
-static void wall(const V3 *c, V3 dir, s32 len, s32 h, s32 cut, int m, int l, int f, const u16 *tiles)
-{
-    V3 a = c[0], b = c[1], at = c[2], bt = c[3];
-#if !defined(LOOK_CORNERS) || defined(SPD_AB)
-#ifdef LOOK_CORNERS
-    if (spd_off & 0x20000)
+/* a side's corners for side() and wall(): with LOOK_CORNERS the building's own four (c: its bottom corner a, the
+   other bottom corner, then the two over them); without, its bottom corner a alone, the others worked out from it
+   in wall(), as before (every line as it was: the PS1's and the host's builds and the standalone game, which keeps
+   this file in fast RAM with its stack's room counted in bytes, are the code they were). An A/B build with the
+   corners' bit set passes the first corner alone too: the bit then times this change against the code as it was. */
+#if defined(LOOK_CORNERS) && defined(SPD_AB)
+#define SIDE_C(a, b, at, bt) (spd_off & 0x20000 ? &a : (V3[4]){a, b, at, bt})
+#elif defined(LOOK_CORNERS)
+#define SIDE_C(a, b, at, bt) (V3[4]){a, b, at, bt}
+#else
+#define SIDE_C(a, b, at, bt) a
 #endif
-        /* (not the building's exact corners: this side's own from its first, as they were) */
+
+/* One side of a building from its bottom corner a, len units along dir, h high. The wall and
+   its windows share one depth key: within it the last submitted is drawn first, so the panes'
+   pillars go in before the window rows and those before the wall. */
+#ifdef LOOK_CORNERS
+static void wall(const V3 *c, V3 dir, s32 len, s32 h, s32 cut, int m, int l, int f, const u16 *tiles)
+#else
+static void wall(V3 a, V3 dir, s32 len, s32 h, s32 cut, int m, int l, int f, const u16 *tiles)
+#endif
+{
+#ifdef LOOK_CORNERS
+    /* (the building's own corners, so that sides and roof meet in the same points) */
+    V3 a = c[0], b, at, bt;
+#ifdef SPD_AB
+    if (spd_off & 0x20000)                      /* (SIDE_C has passed the first corner alone: the others as below) */
         b = wpt(a, dir, len, 0), at = wpt(a, dir, 0, h), bt = wpt(a, dir, len, h);
+    else
+#endif
+        b = c[1], at = c[2], bt = c[3];
+#else
+    V3 b = wpt(a, dir, len, 0), at = wpt(a, dir, 0, h), bt = wpt(a, dir, len, h);
 #endif
     s32 key = (a.z + b.z + at.z + bt.z) >> 2, near = a.z < b.z ? a.z : b.z;
     if (key < 0)
@@ -221,7 +241,11 @@ static s32 side_cover(int i, int j, int si, int sj, int n)
 
 /* a side from its bottom corner a (at y0), up to yt, its bottom raised to what hides it (cover;
    only a textured side: it is the polygon that shrinks, the texture stays put) */
+#ifdef LOOK_CORNERS
 static void side(const V3 *c, V3 dir, s32 len, s32 y0, s32 yt, s32 cover, int m, int l, int f, const u16 *tiles)
+#else
+static void side(V3 a, V3 dir, s32 len, s32 y0, s32 yt, s32 cover, int m, int l, int f, const u16 *tiles)
+#endif
 {
     if (cover >= yt)
         return;
@@ -230,31 +254,34 @@ static void side(const V3 *c, V3 dir, s32 len, s32 y0, s32 yt, s32 cover, int m,
     if (cover > y0 && tex_on && m != M_STUNT)
         cut = cover - y0;
 #endif
+#ifdef LOOK_CORNERS
     wall(c, dir, len, yt - y0, cut, m, l, f, tiles);
+#else
+    wall(a, dir, len, yt - y0, cut, m, l, f, tiles);
+#endif
 }
 
 static void draw_box(const Box *b)
 {
     s32 x0 = b->x0 * CELL, z0 = b->z0 * CELL, w = (b->x1 - b->x0) * CELL, d = (b->z1 - b->z0) * CELL;
     s32 y0 = b->base * 64, h = b->h - y0;      /* (a deck: its underside y0 over open air) */
+#ifndef LOOK_CORNERS
+    V3 p = r_cam(v3(x0, y0, z0));
+    V3 centre = cadd(p, w >> 1, h >> 1, d >> 1);
+    if (!in_view(centre, ((w > d ? w : d) * 3 >> 2) + (h >> 1)))
+        return;
+#else
     V3 c000, c100, c001, c101, c010, c110, c011, c111, centre;
-#if !defined(LOOK_CORNERS) || defined(SPD_AB)
-#ifdef LOOK_CORNERS
-    if (spd_off & 0x20000)
-#endif
-    {
-        /* (the PS1's r_cam can be its GTE's: the corners by adds from one r_cam, as they were) */
+#ifdef SPD_AB
+    if (spd_off & 0x20000) {
+        /* (as without LOOK_CORNERS: the corners by adds from one r_cam) */
         V3 p = r_cam(v3(x0, y0, z0));
         centre = cadd(p, w >> 1, h >> 1, d >> 1);
         if (!in_view(centre, ((w > d ? w : d) * 3 >> 2) + (h >> 1)))
             return;
         c000 = p, c100 = cadd(p, w, 0, 0), c001 = cadd(p, 0, 0, d), c101 = cadd(p, w, 0, d);
         c010 = cadd(p, 0, h, 0), c110 = cadd(p, w, h, 0), c011 = cadd(p, 0, h, d), c111 = cadd(p, w, h, d);
-    }
-#endif
-#ifdef LOOK_CORNERS
-#ifdef SPD_AB
-    else
+    } else
 #endif
     {
         /* Each corner exactly as r_cam gives that corner by itself: the sums of products are added
@@ -279,6 +306,10 @@ static void draw_box(const Box *b)
     }
 #endif
     int f = fog_of(centre.z), m = b->mat & 15, hid = b->mat >> 4;   /* (hid: the sides against decks as high, mkworld.py) */
+#ifndef LOOK_CORNERS
+    V3 c000 = p, c100 = cadd(p, w, 0, 0), c001 = cadd(p, 0, 0, d);
+    V3 c010 = cadd(p, 0, h, 0), c110 = cadd(p, w, h, 0), c011 = cadd(p, 0, h, d), c111 = cadd(p, w, h, d);
+#endif
     s32 cx = cam.pos.x, cy = cam.pos.y, cz = cam.pos.z, yt = b->h;
     const u16 *bt = &world.btex[16 * (b - world.box)];
     s32 mx = x0 + (w >> 1), mz = z0 + (d >> 1);
@@ -317,9 +348,14 @@ static void draw_box(const Box *b)
         r_poly(top, 4, COLOR(m, 3, f), -1, 0);
     }
     if (deck && cy < y0) {                      /* under a deck: its underside, in shadow */
+#ifndef LOOK_CORNERS
+        V3 c101 = cadd(p, w, 0, d);
+#endif
+#ifndef LOOK_UNDERSIDE
+        quad(c000, c100, c101, c001, COLOR(m, 0, f), 0);
+#else
         int under = COLOR(m, 0, f);
         V3 un[4] = {c000, c100, c101, c001};
-#ifdef LOOK_UNDERSIDE
         /* (the material's flat colour made the underside of a bridge blue and of a lawn on a deck green: a
            material says what the top is to walk and drive on, not what the slab is built of. The darkest shade
            of the tile its sides wear instead, or of the tile on top where the sides have none. And as the tops
@@ -339,18 +375,18 @@ static void draw_box(const Box *b)
             un[0] = cadd(c000, -g, 0, -g), un[1] = cadd(c100, g, 0, -g);
             un[2] = cadd(c101, g, 0, g), un[3] = cadd(c001, -g, 0, g);
         }
-#endif
         r_poly(un, 4, under, -1, 0);
+#endif
     }
     int nx = b->x1 - b->x0, nz = b->z1 - b->z0;
     if (cx > x0 + w && !(hid & 1) && !(deck && buried(x0 + w + 8, mz, yt)))
-        side((V3[4]){c100, c101, c110, c111}, az, d, y0, yt, side_cover(b->x1, b->z0, 0, 1, nz), m, 2, f, bt + 4);
+        side(SIDE_C(c100, c101, c110, c111), az, d, y0, yt, side_cover(b->x1, b->z0, 0, 1, nz), m, 2, f, bt + 4);
     if (cx < x0 && !(hid & 2) && !(deck && buried(x0 - 8, mz, yt)))
-        side((V3[4]){c000, c001, c010, c011}, az, d, y0, yt, side_cover(b->x0 - 1, b->z0, 0, 1, nz), m, 0, f, bt + 12);
+        side(SIDE_C(c000, c001, c010, c011), az, d, y0, yt, side_cover(b->x0 - 1, b->z0, 0, 1, nz), m, 0, f, bt + 12);
     if (cz > z0 + d && !(hid & 4) && !(deck && buried(mx, z0 + d + 8, yt)))
-        side((V3[4]){c001, c101, c011, c111}, ax, w, y0, yt, side_cover(b->x0, b->z1, 1, 0, nx), m, 1, f, bt + 8);
+        side(SIDE_C(c001, c101, c011, c111), ax, w, y0, yt, side_cover(b->x0, b->z1, 1, 0, nx), m, 1, f, bt + 8);
     if (cz < z0 && !(hid & 8) && !(deck && buried(mx, z0 - 8, yt)))
-        side((V3[4]){c000, c100, c010, c110}, ax, w, y0, yt, side_cover(b->x0, b->z0 - 1, 1, 0, nx), m, 1, f, bt);
+        side(SIDE_C(c000, c100, c010, c110), ax, w, y0, yt, side_cover(b->x0, b->z0 - 1, 1, 0, nx), m, 1, f, bt);
 }
 
 static void draw_lot(const Lot *l)
@@ -972,15 +1008,17 @@ void world_draw(void)
 #if defined(MERGE) && !defined(PS1)
 #ifdef SPD_AB
         if (tex_on && !(spd_off & 0x10000)) {
-#else
+#elif defined(LOOK_ISLAND)
         if (tex_on) {
 #endif
+#ifdef LOOK_ISLAND
             /* The textured island's flat fallback is visible beyond the tile reach.
                Match the actual map's surfaces instead of a nearly black road band.
                Detailed ground, walls, and sector geometry are not changed.
                (r_ground: cut at the screen's sides exactly, not in 1/8 units) */
             r_ground(e, 0x100 | pl_island[world_grid], PT_FLOOR, &ground);
         } else
+#endif
 #endif
         {
             V3 q[4] = {r_cam_far(v3(0, 0, 0), 3), r_cam_far(v3(e, 0, 0), 3), r_cam_far(v3(e, 0, e), 3),
