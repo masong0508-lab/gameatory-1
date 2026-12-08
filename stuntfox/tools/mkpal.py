@@ -19,6 +19,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'
 from paybackmod.rom import PaybackRom   # noqa: E402
 
 PALETTE = 0x6367a8                  # Payback's BG palette in ROM (red and blue swapped)
+NIGHT_PALETTE = 0x636ba8            # the one Payback shows Corona City in, all of it (src/merge.c PB_PALETTE_NIGHT)
+NIGHT_MAPS = (2,)                   # the levels shown in it (merge.c sf_night: Payback sets PB_NIGHT on Corona City only)
+NIGHT_AIR = 202                     # its air at the horizon (src/planet.c RING_NIGHT): the far haze by night
 TILE_BANK = 0x0ce0bc
 TILE_IDS = 0x318
 TEX_WATER, WATER = 0x317, 0x2f6de8  # emitted water surface and the original screen-space reflection
@@ -46,10 +49,11 @@ def tile_pixels(rom, tid):
                  for v in range(32) for u in range(32))
 
 
-def palette(rom):
+def palette(rom, night=False):
+    """Payback's colours (5 bits a channel); night: the night palette, as a level in NIGHT_MAPS shows every index"""
     out = []
     for i in range(256):
-        c = struct.unpack_from('<H', rom, PALETTE + 2 * i)[0]
+        c = struct.unpack_from('<H', rom, (NIGHT_PALETTE if night else PALETTE) + 2 * i)[0]
         out.append((c >> 10 & 31, c >> 5 & 31, c & 31))
     return out
 

@@ -916,7 +916,11 @@ u32 spd_off2;                      /* A/B: more of them (1 a column's piece of t
                                       camera held over the roofs while the tow lifts a wreck up out of a street, merge.c TOW_HOLD;
                                       32768 the shot-down Arwing's camera turned back up round by its side, merge.c DEAD_UP;
                                       65536 a far wall's columns from its tiles' averages, tex.c LOOK_WALLMIP; 131072 a car in the air:
-                                      its camera turned the way it flies only if that is ahead, merge.c CAR_AHEAD) */
+                                      its camera turned the way it flies only if that is ahead, merge.c CAR_AHEAD; 262144 the tow up to
+                                      the bay's height first, not under the station to the last of the way, spacegame.c TOW_UNDER;
+                                      524288 a car's camera as steep as the car, not 30 degrees at most, merge.c CAR_PITCH;
+                                      1048576 a car's camera out from the walls at once, not over half a second, merge.c CAR_EASE;
+                                      2097152 a car's camera down with it all the way when it goes steeply down, merge.c CAR_HOLD) */
 u16 spd_cnt[8] SCRATCH2;           /* A/B: counts for the checks (planet.c; in scratch RAM, out of the memory guard's keep: read them within a frame) */
 static void raster_ab(const Poly *p)
 {
