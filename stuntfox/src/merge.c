@@ -1282,7 +1282,10 @@ static void camera_look(V3 pos, V3 fwd, V3 up, s32 dist, s32 height, s32 aim_up,
     }
     s32 tk = k <= 8 ? (k - 1) * 2048 : 16384;          /* (on foot the pull-in eases out, never in: at once) */
     tk = world_camera_reach(pivot, span, tk);
-    if (mode == FLY && CAM_RULES) {
+    /* (a boom wholly under ST_CAM_LOW over the station's hub, as over the city, keeps clear of its ring: sg_cam_reach's own
+       first test, asked here, since on the PS1 sg_cam_reach runs interpreted, every picture in flight) */
+    s32 ring_lo = station_pos.y + ST_CAM_LOW;
+    if (mode == FLY && CAM_RULES && (pivot.y > ring_lo || pivot.y + span.y > ring_lo)) {
         s32 sr = sg_cam_reach(pivot, span);            /* (by Fox Station: short of the ring and the spokes) */
         if (sr < tk)
             tk = sr;
@@ -1447,7 +1450,10 @@ static void camera_update(const u8 *me)
         V3 up = ship.b.m.u, fwd = ship.b.m.f;
         /* (docking, lower: 250 over the Arwing it went through the station's ring, the screen
            grey, then orange, for half a second) */
-        s32 height = sg_state == SG_DOCKING ? 100 : 250, turn = DEAD_CAM ? sg_tow_turn() : -1;
+        /* (sg_tow_turn is -1 but shot down or docking: not asked in plain flight, where on the PS1 it ran interpreted every
+           picture) */
+        s32 height = sg_state == SG_DOCKING ? 100 : 250;
+        s32 turn = DEAD_CAM && (sg_state == SG_DEAD || sg_state == SG_DOCKING) ? sg_tow_turn() : -1;
         if (turn >= 0) {
             /* Shot down, and on to the bay's mouth after the tow. The wreck rolls over, the camera does not, nor round
                with its tumbling nose. It went at once from behind a diving Arwing to level, 250 over the wreck, and down

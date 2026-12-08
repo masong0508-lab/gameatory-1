@@ -55,10 +55,14 @@ HOT3 static void glyph_ref(u8 *at, const u32 *g, u32 ink, u32 shadow)
             u32 v = w & 15;
             if (!v)
                 continue;
+#if defined(PS1)
+            at[k] = v == 1 ? ink : shadow;     /* (the PS1's page lies in its RAM, which takes a byte: no read of the pair) */
+#else
             u8 *a = at + k;
             u16 *p = (u16 *)((u32)a & ~1);
             u32 c = v == 1 ? ink : shadow;
             *p = (u32)a & 1 ? (*p & 0xff) | (c << 8) : (*p & 0xff00) | c;
+#endif
         }
     }
 }

@@ -93,7 +93,8 @@ def gba_ram_objects(elf, log, path):
 STOCK_FUNCTIONS = {
     'spacegame': ('sg_fx_tick', 'booms_tick', 'draw_marks', 'draw_shots', 'draw_booms',
                   'sg_save', 'sg_sane', 'sg_draw', 'banner_draw', 'sg_banner', 'sg_job_active',
-                  'medals_init'),      # (once per level start, but a search over every pair of buildings: 13 s interpreted)
+                  'medals_init',       # (once per level start, but a search over every pair of buildings: 13 s interpreted)
+                  'sg_paint'),         # (test disc 10: merge.c draw_ship's, every picture the Arwing is in view; and its ROM page)
     'spacewalk': ('sw_kind', 'sw_cam_clear', 'sw_hud',
                   'sw_on', 'sw_draw3d', 'sw_rings_draw', 'sw_rocks_draw'),
     'save': ('sv_mode',),

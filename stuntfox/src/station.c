@@ -959,7 +959,8 @@ static u32 room_sig(void)
 
 int st_view(void)
 {
-    if (!st_ok())
+    if (blob_ok != 1 && !st_ok())      /* (st_ok's answer once known, read here: every picture, in every mode, and on the
+                                           PS1 st_ok runs interpreted outside the station's rooms) */
         return 0;
     if (!s2f.docked) {
         if (stw.room != R_HANGAR || stw.dent || stw.term)
