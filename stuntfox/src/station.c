@@ -40,6 +40,9 @@
 #define HYST 256                   /* a node holds its walker this far outside its own region */
 #define DOOR_CD 40                 /* ticks after a room change before a door may be taken */
 #define MSG_TICKS 180
+#define CITY_MEDALS 6              /* medals a city has (save.c counts the same six bits) */
+#define PROMPT_IN 8                /* ticks a thing is in reach before its prompt shows, and ticks a prompt stays once nothing is (near_scan) */
+#define PROMPT_OUT 20
 #define PAN 12                     /* ticks a page stays as it is (no more than two or three flashes a second at the fastest button) */
 #define TURN 60                    /* ... and the Nav board's HOLO MAP or SPACE WALKS, after LEFT RIGHT turned one into the other (a second) */
 #define ROWS 7                     /* lines a list shows */
@@ -289,7 +292,7 @@ static void go_room(int to, int from)
     stw.room = to;
     stw.x = sx, stw.z = sz;
     stw.yaw = 0;
-    stw.term = stw.dent = stw.cur = stw.top = stw.page = stw.confirm = stw.near = 0;
+    stw.term = stw.dent = stw.cur = stw.top = stw.page = stw.confirm = stw.near = stw.idle = 0;
     stw.cd = DOOR_CD;
     stw.node = 0;
     stw.node = want_node(rm);
@@ -478,7 +481,7 @@ static void ace_pick(int i)
     else if (!m)
         news("NOT IN THIS ROM");
     else if (c == cur_chap())
-        take_mis(m - 1, "CHALLENGE SET. LAUNCH WHEN READY");
+        take_mis(m - 1, "CHALLENGE SET. LAUNCH WHEN READY.");
     else {
         int r = cp_travel(c);
         news(r == 1 ? "TRAVELLING..." : r == 2 ? "BOOKED: GO WHEN THIS LEVEL ENDS" : "NOT YET OPEN");
@@ -745,31 +748,42 @@ static void term_key(u16 hit, u16 keys)
 }
 
 /* ---- the walker ---- */
-static void near_scan(void)
+static int reach_scan(void)                              /* what is in reach now: a U_* kind << 5 | its index + 1 (0 nothing) */
 {
     const StRoom *rm = st_room(stw.room);
     const StCrew *c = st_crews(rm);
     const StUse *u = st_uses(rm);
-    stw.near = 0;
     for (int i = 0; i < rm->ncrew; i++) {
         s32 dx = stw.x - c[i].x, dz = stw.z - c[i].z;
-        if (dx * dx + dz * dz < TALKR * TALKR && cond_ok(c[i].cond)) {
-            stw.near = U_TALK << 5 | (i + 1);
-            return;
-        }
+        if (dx * dx + dz * dz < TALKR * TALKR && cond_ok(c[i].cond))
+            return U_TALK << 5 | (i + 1);
     }
     for (int i = 0; i < rm->nuse; i++)
-        if (u[i].kind == U_TERM && iabs(stw.x - u[i].x) < u[i].r4 * 4 && iabs(stw.z - u[i].z) < u[i].r4 * 4) {
-            stw.near = U_TERM << 5 | (i + 1);
-            return;
-        }
+        if (u[i].kind == U_TERM && iabs(stw.x - u[i].x) < u[i].r4 * 4 && iabs(stw.z - u[i].z) < u[i].r4 * 4)
+            return U_TERM << 5 | (i + 1);
     for (int i = 0; i < rm->nuse; i++) {                 /* (the things to look at come last: whoever stands by one is spoken to first) */
         s32 dx = stw.x - u[i].x, dz = stw.z - u[i].z, r = u[i].r4 * 4;
-        if (u[i].kind == U_LOOK && dx * dx + dz * dz < r * r) {
-            stw.near = U_LOOK << 5 | (i + 1);
-            return;
-        }
+        if (u[i].kind == U_LOOK && dx * dx + dz * dz < r * r)
+            return U_LOOK << 5 | (i + 1);
     }
+    return 0;
+}
+
+/* What is offered (stw.near: the bar that says what A is for, and the bright label) follows what is in reach, but not at once.
+   A pilot who walked through the corner of a thing's reach had its bar up for one picture and gone the next, and between two
+   things side by side the bar dropped out for one picture: both are flashes. So a thing is offered once it has been in reach
+   for PROMPT_IN ticks, and what is offered stays for PROMPT_OUT ticks after it is out of reach or another thing is nearer (A
+   does nothing meanwhile: it only ever does what the bar says, and only while that is in reach). At its fastest the bar now
+   comes and goes twice a second. The ticks are counted in stw.idle (the hangar's own count: a room has no use for it).
+   -> what is in reach */
+static int near_scan(void)
+{
+    int r = reach_scan();
+    if (r == stw.near)
+        stw.idle = 0;
+    else if (++stw.idle >= (r ? PROMPT_IN : PROMPT_OUT))
+        stw.near = r, stw.idle = 0;
+    return r;
 }
 
 static void door_scan(void)
@@ -834,7 +848,8 @@ static int tick2(u16 hit, u16 keys)
         return 1;
     }
     walk(keys);
-    near_scan();
+    if (near_scan() != stw.near)
+        hit &= ~KEY_A;                                   /* (what the bar offers is out of reach, or it does not offer yet what is in reach) */
     if (hit & KEY_A && stw.near) {
         const StRoom *rm = st_room(stw.room);
         int k = (stw.near & 31) - 1;
@@ -891,7 +906,7 @@ void st_ev(int ev, int a, int b)
     (void)b;
     if (ev == EV_DOCK || ev == EV_LAUNCH) {              /* (a fresh dock is the hangar; a launch leaves any room) */
         stw.room = R_HANGAR;
-        stw.term = stw.dent = 0;
+        stw.term = stw.dent = stw.idle = 0;
     }
 }
 
@@ -949,7 +964,10 @@ int st_view(void)
     if (!s2f.docked) {
         if (stw.room != R_HANGAR || stw.dent || stw.term)
             go_room(R_HANGAR, R_HANGAR);
-        sprites(0);
+        /* (the tractor beam and the launch show the Arwing large in the middle, where Payback's map lies: its sprites wait
+           then too, as in the hangar those lead to and from. They are back for its pause menu, and from the tick it read
+           START in: it switches them on itself there, and off again till the menu is up would be a blink) */
+        sprites(s2f.mode == FLY && (s2f.sgstate == SG_DOCKING || s2f.sgstate == SG_LAUNCH) && !s2f.menu && !PB_BTN[B_START]);
         stw.sway = 128;
         return 0;
     }
@@ -1013,7 +1031,14 @@ static void line(int x, int y, int sel, const char *s)
     d_text(x, y, s, sel ? HI : INK);
 }
 
-static void help(const char *s) { d_text(10, 128, s, HELP); }
+static void help(const char *s)                          /* a screen's keys, under its panel on a strip of the panel's colour (the floor there is light in some rooms) */
+{
+    int w = 0;
+    while (s[w])
+        w++;
+    d_fill(8, 126, w * TEXT_W + 8, 11, PANEL);
+    d_text(12, 128, s, HELP);
+}
 
 static char *num(char *p, int v) { return d_num(p, v); }
 
@@ -1038,8 +1063,38 @@ static void act_dots(int c, int x, int y)                /* a chapter's acts as 
 {
     const Chapter *ch = ms_chap(c);
     int n = ch->nact > 8 ? 8 : ch->nact;
-    for (int i = 0; i < n; i++)
-        d_fill(x + i * 6, y, 5, 5, cp_prog.acts[c] >> i & 1 ? GOOD : DIM);
+    for (int i = 0; i < n; i++)                          /* (d_rect: d_fill works in words of four pixels, and boxes of five six apart ran into one bar) */
+        d_rect(x + i * 6, y, 5, 5, cp_prog.acts[c] >> i & 1 ? GOOD : DIM);
+}
+
+/* one row of a chapter's brief into l -> the rest. As it is written while every row of it fits the box (flow 0); else its
+   words anew, as many as fit a row */
+#define BRIEF_W 36
+static const char *brief_row(const char *s, char *l, int flow)
+{
+    int w = 0, cut = -1;
+    if (!flow) {
+        while (*s && *s != '\n' && w < BRIEF_W)
+            l[w++] = *s++;
+        l[w] = 0;
+        return *s == '\n' ? s + 1 : s;
+    }
+    const char *next = s;
+    for (;; w++) {
+        char ch = s[w] == '\n' ? ' ' : s[w];
+        if (!ch || ch == ' ') {                          /* (a whole word more fits) */
+            cut = w, next = s + w + (ch != 0);
+            if (!ch)
+                break;
+        }
+        if (w == BRIEF_W)
+            break;
+        l[w] = ch;
+    }
+    if (cut < 0)                                         /* (one word longer than a row: cut) */
+        cut = w, next = s + w;
+    l[cut] = 0;
+    return next;
 }
 
 static int popc(u32 v)
@@ -1054,8 +1109,11 @@ static void screen_map(int c)                            /* the holo table: the 
 {
     const int x = 160, y = 34;
     const Chapter *ch = ms_chap(c);
-    d_fill(x - 1, y - 1, 66, 66, DIM);
     d_fill(x, y, 64, 64, COLOR(M_ROAD, 1, 0));
+    d_hline(x - 1, x + 64, y - 1, DIM);                  /* (its frame as four lines: d_fill's words of four pixels made it four wide on the left and none on the right) */
+    d_hline(x - 1, x + 64, y + 64, DIM);
+    d_vline(x - 1, y - 1, y + 64, DIM);
+    d_vline(x + 64, y - 1, y + 64, DIM);
     int ok = 0, kk[4] = {0, 0, 0, 0};
     for (int m = ch->mis0; m < ch->mis0 + ch->nmis; m++) {
         const MisDef *d = ms_def(m);
@@ -1073,7 +1131,7 @@ static void screen_map(int c)                            /* the holo table: the 
         if (px < 0 || px > 62 || py < 0 || py > 62)
             continue;
         int big = d->kind == MK_ACT;
-        d_fill(x + px, y + py, big ? 3 : 2, big ? 3 : 2, done ? GOOD : d->kind == MK_ACT ? HI : d->kind == MK_MEDAL ? TITLE : INK);
+        d_rect(x + px, y + py, big ? 3 : 2, big ? 3 : 2, done ? GOOD : d->kind == MK_ACT ? HI : d->kind == MK_MEDAL ? TITLE : INK);
         ok++;
     }
     int hx = ch->hx2 >> 2, hy = 63 - (ch->hy2 >> 2);     /* the station: a cross over the cell */
@@ -1123,19 +1181,25 @@ static void screen(void)
         const Chapter *ch = ms_chap(k);
         d_text(14, 32, ms_text(ch->title), HI);
         const char *t = ms_text(ch->brief);
-        int row = 0;
+        int row = 0, rows = 0, flow = 0;
         char l[40];
-        for (const char *s = t; *s && row < 2; row++) {
-            int w = 0;
-            while (*s && *s != '\n' && w < 38)
-                l[w++] = *s++;
-            l[w] = 0;
-            if (*s == '\n')
-                s++;
-            d_text(14, 44 + row * 9, l, INK);
+        for (const char *s = t, *a = t;; s++)            /* (written for the flight card, two rows of up to 38 letters: this box holds 36) */
+            if (!*s || *s == '\n') {
+                if (s - a > BRIEF_W)
+                    flow = 1;
+                if (!*s)
+                    break;
+                a = s + 1;
+            }
+        for (const char *s = t; *s && rows < 3; rows++)
+            s = brief_row(s, l, flow);
+        for (const char *s = t; *s && row < 3; row++) {  /* (two rows as ever; three stand closer, over the acts) */
+            s = brief_row(s, l, flow);
+            d_text(14, (rows > 2 ? 42 : 44) + row * (rows > 2 ? 8 : 9), l, INK);
         }
-        d_text(14, 66, "ACTS", HELP);
-        act_dots(k, 50, 67);
+        int dy = rows > 2 ? 2 : 0;                        /* (under a third row the acts stand two lower: it sat on their heading) */
+        d_text(14, 66 + dy, "ACTS", HELP);
+        act_dots(k, 50, 67 + dy);
         int shown = 0;
         for (int m = ch->mis0; m < ch->mis0 + ch->nmis && shown < 5; m++) {
             const MisDef *d = ms_def(m);
@@ -1145,9 +1209,9 @@ static void screen(void)
             p = num(b, d->act);
             p = d_cat(p, " ");
             d_cat(p, ms_text(d->title));
-            d_text(14, 78 + shown * 9, b, done ? GOOD : INK);
+            d_text(14, 78 + dy + shown * 9, b, done ? GOOD : INK);
             if (done)
-                d_text(190, 78 + shown * 9, "DONE", GOOD);
+                d_text(190, 78 + dy + shown * 9, "DONE", GOOD);
             shown++;
         }
         help(stw.term == T_RECAP ? "B: BACK" : "B: BACK  TALK TO ROOK FOR MORE");
@@ -1293,8 +1357,8 @@ static void screen(void)
                 tot += popc(cp_prog.medals[i]);
                 p = num(b, i + 1);
                 d_text(x, y, b, i <= cp_prog.chap_unlocked ? INK : DIM);
-                for (int k = 0; k < 8; k++)
-                    d_fill(x + 24 + k * 8, y + 1, 6, 6, cp_prog.medals[i] >> k & 1 ? HI : DIM);
+                for (int k = 0; k < CITY_MEDALS; k++)            /* (d_rect: d_fill's words of four pixels made one bar of them) */
+                    d_rect(x + 24 + k * 8, y + 1, 6, 6, cp_prog.medals[i] >> k & 1 ? HI : DIM);
             }
             SgProgress sp;
             sg_get_progress(&sp);
@@ -1380,8 +1444,17 @@ static void screen(void)
             p = d_cat(b, crew_name[ent(e)->crew]);
             p = d_cat(p, ": ");
             const char *t = st_text(node(ent(e)->node)->text);
-            for (int k = 0; t[k] && t[k] != '\n' && p - b < 26; k++)
+            char *word = p;                              /* (its first row, up to the last whole word the list's row holds: 34 letters from x = 24) */
+            for (int k = 0; t[k] && t[k] != '\n'; k++) {
+                if (p - b >= 34) {
+                    if (t[k] != ' ')
+                        p = word;
+                    break;
+                }
+                if (t[k] == ' ')
+                    word = p;
                 *p++ = t[k];
+            }
             *p = 0;
             line(24, 34 + (i - stw.top) * 10, i == stw.cur, b);
         }
@@ -1436,11 +1509,19 @@ void st_hud(void)
     const int campaign_note = cp_note_visible();
     const StRoom *rm = st_room(stw.room);
     st_draw_labels();
-    d_text(8, 6, st_text(rm->title), TITLE);
+    const char *title = st_text(rm->title);
+    int tn = 0;
+    while (title[tn])
+        tn++;
+    d_fill(4, 4, (TEXT_W * tn + 11) & ~3, 11, PANEL);   /* (on a tab, as the credits are: the orange name could not be read on the
+                                                          trophy hall's tan or the quarters' grey, and the deck's stars ran into it) */
+    d_text(8, 6, title, TITLE);
     if (!stw.term && !stw.dent) {
         char b[24], *p = d_cat(b, "CR ");
         p = num(p, sg_credits());
-        d_text(234 - TEXT_W * (int)(p - b), 6, b, HELP);
+        int w = TEXT_W * (int)(p - b), x0 = (228 - w) & ~3;  /* (on a tab of the panels' colour: grey letters could not be read on a grey or a tan wall) */
+        d_fill(x0, 4, 236 - x0, 11, PANEL);
+        d_text(232 - w, 6, b, HELP);
         if (stw.near) {
             int k = (stw.near & 31) - 1;
             char t[32];

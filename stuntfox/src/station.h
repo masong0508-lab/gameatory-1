@@ -93,11 +93,12 @@ typedef struct {
     u8 dwell, cd;                  /* ticks before the camera may cut again; before a door may be taken again */
     u8 phase, moving;              /* the walk cycle; he moved this tick */
     u8 term, cur, top, page;       /* the terminal on screen (T_*), its line (the crew files: the file), first line shown, its page */
-    u8 confirm, near;              /* "A again" asked; what is in reach: a U_* kind << 5 | its index + 1 (0 none) */
+    u8 confirm, near;              /* "A again" asked; what is offered (in reach for a moment): a U_* kind << 5 | its index + 1 (0 none) */
     u16 dnode, dent;               /* the talk (or the look) on: its node and its entry's id (0 none) */
     u8 dcrew, chat;                /* who is speaking (0: a thing looked at); the chatter's turn */
     u8 hid, same;                  /* Payback's sprites are off; frames drawn alike (2: both pages hold the picture) */
-    u8 sway, idle;                 /* the hangar camera's sway (0..256 >> 1) and the frames its menu has been as it is */
+    u8 sway, idle;                 /* the hangar camera's sway (0..256 >> 1) and the frames its menu has been as it is; in a room, idle
+                                      counts the ticks that what is in reach has not been what `near` offers (station.c's near_scan) */
     u8 pan, tab;                   /* ticks a full-screen page is held as it is (no flashing); the terminal's second page (city board, Kestrel's board) */
     u32 sig;                       /* the picture as last drawn (a hash); in the hangar, the menu's */
     const char *msg;               /* a line of news (ROM text) and when it goes */

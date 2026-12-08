@@ -95,6 +95,22 @@ This mode cold-boots that save, verifies its three receipts, 1,000 earned
 credits and jet pack, then enters the board through real controls. It copies
 the source save before running and records its hash.
 
+## Traffic waits in space
+
+```sh
+python3 stuntfox/tests/emulator/space_traffic.py merged.gba \
+  --elf stuntfox/build/merge/stuntfox-merge.elf --out /tmp/sf-space-traffic
+```
+
+Payback keeps adding people and traffic round its man, who rides along under
+the Arwing. From `SPACE_HI` up nobody new is added (nobody down there can be
+seen from space), and they are added again 4000 units under it. The test boards
+and takes off with real buttons, then a ship-pose fixture puts the Arwing low
+over the city, beside Fox Station and low over the city again. It reads the
+hold byte and Payback's own entity list: records move over the city, nothing
+moves in space within 20 seconds, and traffic is back within 15 seconds of
+coming down. It prints each phase's frame rate, which is that phase's only.
+
 ## Reports and limits
 
 Each script exits nonzero for failed checks and records the ROM and ELF SHA-256

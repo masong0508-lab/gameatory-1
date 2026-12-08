@@ -4,6 +4,25 @@
 #include "world.h"
 
 V3 station_pos;
+M3 station_ring;
+u16 station_ring_a;
+u8 station_ring_step;
+
+/* The ring turns once a frame. The turn a frame's ticks add up to is left for the next frame, whose first tick that has
+   to do with the ring makes it (spacegame.c's hull against the ring, spacewalk.c's walker) and is told how far it was:
+   a point's way through that tick starts in the frame from before the turn, so a wall that turned into the point is
+   met as any wall it flew into, and after the frame's ticks what is solid stands where it is drawn. Where no tick
+   asks (docked, on the ground), space_tick makes the turn a frame later. */
+int station_ring_turn(void)
+{
+    int step = station_ring_step;
+    if (step) {
+        station_ring_step = 0;
+        station_ring_a += step;
+        myaw(&station_ring, station_ring_a);
+    }
+    return step;
+}
 Rock rocks[NROCK];
 int nrocks;
 /* the rocks space_hit might meet near where it last looked, in order: any other is more than its radius and ROCK_REACH
@@ -328,7 +347,8 @@ static COLD int space_hit(V3 p, Hit *h)
 #ifdef MERGE
     /* what stands out of the hub (the tower, the mast, the solar wings, the keel) for the space walker. The Arwing's hull
        meets them in spacegame.c's station_parts, after its own step (a wing is thinner than a tick's flight: it is met
-       on the face it came to), and during a walk the empty Arwing flies by itself and asks nothing here */
+       on the face it came to), and during a walk the empty Arwing flies by itself and asks nothing here. (The ring and
+       its spokes are not asked here either: they turn. The hull and the walker each ask their way through the tick.) */
     if (sw_on() && sg_station_hit(p, h))
         return 1;
 #endif

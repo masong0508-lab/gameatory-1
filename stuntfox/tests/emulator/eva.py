@@ -167,8 +167,16 @@ class Eva(Campaign):
                  0, 0, 16384, 0, 16384, 0]
         self.setup.append({"type": "walker travel pose", "point": point, "purpose": purpose,
                            "writes": "position, velocity and facing only; no contact or objective flags"})
-        for i, value in enumerate(words):
-            self.e.write32(address + 4 * i, value & 0xffffffff)
+        # The game loop runs free of the video frame, so a write between two video frames can land inside a game
+        # frame that already holds the walker's place in hand; its own store then puts back where he was (seen once
+        # in a build whose timing differed by a few cycles a frame). Written again until a frame shows him there.
+        for _ in range(3):
+            for i, value in enumerate(words):
+                self.e.write32(address + 4 * i, value & 0xffffffff)
+            self.e.run(1)
+            at = struct.unpack("<3i", self.e.read(address, 12))
+            if all(abs(at[i] - point[i] * 256) < 16 * 256 for i in range(3)):
+                break
 
     def beacon(self, index, expected):
         offsets = [(-5200, 800, -3000), (3800, 2400, -5200), (6200, -1200, 2400)]

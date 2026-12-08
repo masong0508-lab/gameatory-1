@@ -32,6 +32,7 @@ HUB 25.7 / 24, WORKSHOP 29.3 / 28, NAV 29.3 / 28, LOUNGE 28.7 / 28; the other ro
    flicker pass (walk across camera borders, fast page turns, talks starting and ending; one A-mash flicker was fixed).
 3. Phone check on Pizza Boy A, and the standing question whether to make Speed "Fast" the default.
 4. Outside leftovers: minimap box over the docked Arwing during the tractor beam and launch; ring and spokes not solid; space medal sits 150 above the beacon.
+   Closed in round 3 (2026-12-08, emulator only): see "Round 3: the outside" at the end. What is still open there is listed with it.
 5. Quill's line says seventy-two medals and hooks: count against the campaign's real medal count (unchecked).
 6. Offer: carry Fox's fox look over to the city model (only the station draws him as a fox).
 7. Star-FlyBack on PS1 (Milestone B) stays with GPT-6; the station C code must stay portable for it.
@@ -131,3 +132,106 @@ collision and campaign data are unchanged. The host comparison exercises
 The contract and travel boards no longer advertise an unavailable A action,
 and the holo map still shows the space-walk page navigation when the campaign
 is inactive. New prompt combinations are checked for text width and actions.
+
+## December 8, round 3: the inside, a full tour
+
+A picture tour of all ten rooms (several spots and facings each), every talk screen, the crew files, the City Board,
+the save desk, the looks and the windows, on a dev build of main `95b69bb`, with a frame-by-frame scan for pictures that
+go A, B, A while standing and walking. All of it is emulator-only (mGBA through libmgba); nobody has looked on a phone.
+
+Fixed (stationdraw.c, station.c, stgeo.py, stwords.py; tests in `tests/content/test_station.py` and the station emulator test):
+- Flicker: the `A:` prompt bar popped up for one picture when the pilot brushed the reach of a thing, and dropped for one
+  picture between two things side by side. A thing is now offered after 8 ticks in reach and stays 20 ticks after; A only
+  does what the bar says while that thing is in reach. Worst walking A,B,A area 1,828 -> 67 pixels (workshop), 1,344 -> 34
+  (ops), 1,434 -> 94 (quarters). Crew turn to the pilot by degrees (a figure flipped between two headings for a pilot
+  walking along the turn line). Standing still: no picture changes in 120 frames in any room.
+- HUD: the credits and the room's name on tabs (grey credits on grey or tan walls could not be read, nor the orange name on
+  the trophy hall's tan or the quarters' grey, and the deck's stars ran into it); a screen's keys on a strip; no room labels while
+  a screen is open; medal boxes, act dots and the holo map's marks and frame drawn to the pixel (they ran into bars; six
+  medals a city); a chapter's brief laid out to fit its box (36 letters a row, three rows where two do not fit, the acts
+  two pixels lower under a third row); message and log previews end on a whole word.
+- Labels: crew names hang over each figure's own top (one height put names on the tall ones' heads); marks and labels kept
+  out of the row of the room's name; BRIEFING and the comms console's name moved off the planet's limb and the amber
+  screens; a name in reach rises over the pilot's head.
+- Rooms: side walls end a little behind the back wall (single pixels of the clear showed at a T junction in ops); the
+  trophy hall's upper wall and the quarters' left panel in their room's colour family.
+- Words: the Ace mode lines (Kestrel, Rook, Kestrel's log) now say what Ace mode does in the game (her board pays again,
+  300 a lap; nothing makes foes tougher); Kestrel's lap count agrees between her talk, log and file; the roster's count;
+  the old channel's tape (Juno does not know who pings it); the pilot's file (he did not join before the station was
+  bought); Quill's file (forty years of his ledgers, not of the station's); one spelling, one full stop, a console's name.
+  Nobody talks about their own ears, tail or fur (checked again).
+
+Speed, measured (dev builds, emulator only; walking right to the far end and back, a quarter of the time also in depth;
+game frames a second from the game's own frame counter): every room already walks at 30 or more, so nothing was changed for
+speed. Average / slowest second: HUB 34.2 / 31, OPS 32.4 / 31, WORKSHOP 34.3 / 31, NAV 34.0 / 32, LOUNGE 33.1 / 32,
+TROPHY 34.3 / 32, COMMS 35.7 / 35, QUARTERS 35.9 / 32, DECK 33.8 / 33. The slowest 250-unit stretches are 30.3 to 31
+(the middle of the hub, the trophy hall's east end). On one walk along each room that never leaves it, main `95b69bb` and
+this round's build agree within 0.1 frames a second in every room before the room's name got its tab; the tab costs 0.04 to
+0.2 frames a second (it is filled on every drawn picture). The station emulator test's own walking numbers (average /
+slowest second) on the final build: HUB 32.7 / 32, OPS 33.3 / 32, WORKSHOP 34.0 / 32, NAV 33.3 / 32, LOUNGE 33.7 / 32,
+TROPHY 33.0 / 32, COMMS 35.7 / 35, QUARTERS 33.0 / 32, DECK 34.7 / 33 (260 checks, 0 failed).
+
+Left as it is, and why:
+- The idle help line (`L: MENU ...`) stays on the floor without a strip: a strip there would hide the pilot's feet.
+- The workshop's Arwing fin looked drawn over the paint drum in a small picture; at full size the drum hides the fin's
+  foot correctly and only the fin's tip shows over it. Not a bug.
+- In the walking scan one picture showed the screen split at a row (the rows above from one picture, those below from the
+  next) for one video frame: the page changed in mid scan-out. The station draws into the back page and the flip is
+  timed outside its code; it is not a flash, and how often it happens was not measured.
+- Not checked: the PS1 station, a phone, audio.
+
+Next: the outside leftovers above, the phone check, and a reread of the talks by someone who has not read them before.
+
+## Round 3: the outside (2026-12-08)
+
+Everything below was measured in mGBA 0.10.2 (libmgba) only; nobody has tried it on a phone.
+
+Closed:
+- **No map over the Arwing in the tractor beam and the launch.** Payback's sprites (its minimap, hearts,
+  score, lives) wait during those two autopilots, as they already did in the hangar; its pause menu still
+  gets them. Our radar panel and the docking hint are left out during the launch. One switch each way:
+  the sprite layer was sampled on every scan line, with no blink.
+- **The ring and the four spokes are solid** for the Arwing's hull and for the space walker, like the tower,
+  mast, wings and keel. `physics.h` holds their sizes (`ST_RING_*`, `ST_SPOKE_*`), and `models.c` builds the
+  model from the same numbers. `spacegame.c` sweeps each hull corner's path through the tick against them in the
+  ring's own turning frame (`walls_meet`, `ring_meet`). The ring's turn is made by the next frame's first tick
+  that asks (`station_ring_turn`), so the solid ring stands where it is drawn. The walker's three points
+  and the line of his body are checked too. Host test: `tests/physics/test_station_ring.py`.
+- **The space medal hangs 900 over the beacon's top** (`ST_MAST_Y + 900`), the city's rule for medals over
+  roofs. Before, the coin cut into the beacon, and flying through it meant flying into the mast. It is now
+  taken from four headings with the shield whole.
+- The ring's band of windows is drawn by how far the camera is from the ring, not by the near box. With
+  the ring solid, the box made the band come and go as the Arwing bumped the ring's wall.
+- The space-walk emulator test writes the walker's start again if the game's own frame put him back. A
+  write between video frames can land mid game frame.
+- **The tractor beam's way in keeps out of the station.** It used to fly straight to a waypoint beside the
+  mouth, or straight to the mouth when the ship was in front. From behind, over or high in front, that line
+  went through the ring and the spokes (and near a solar wing). The camera behind the ship then went through
+  a spoke or the ring's wall: two or three frames of gray over the whole screen. Now the straight way is
+  taken only when it keeps 400 clear of every part. Otherwise the ship goes round: over or under the ring's
+  band, under the keel, out past the ring, down to the waypoint's height, round to the side. While it is lifted
+  or lowered, its nose stays level. The beam was checked from 13 starting places all round the station, and
+  it docked from each. Before the change, the ship's middle went into the ring's band from six of them. From
+  four of them, a quarter of the screen or more jumped in brightness from one frame to the next. After the change,
+  the ship stayed out of the band from all 13. The only jump left is the camera going in through the mouth,
+  which changes the picture once. The way in is up to 129 video frames (about 2 seconds) longer. That is the
+  start high in front of the ring, which now goes round by the side.
+
+Cost: away from the ring, a flight tick costs about 0.13 % of a 24 fps frame more. Pressed against the
+ring, it costs up to about 3 % more: nose into the outer wall at 30 a tick, 2.5 ticks a frame. That is the
+same level as touching the tower, which was solid before. A walker standing on the ring or a spoke costs
+1.5 to 1.7 % more. The band of windows costs about 6,100 cycles (0.9 %) in frames that now draw it, and the
+same is saved in the old box's corners. In the tractor beam, a tick that looks at the way costs 1,400 to
+2,500 cycles more while the way is blocked (up to 0.9 % of a frame). The one tick that finds it clear costs about
+10,100 more, once a beam. After that the way is not looked at again (+257 a tick). The lowest stack point over whole
+frames is unchanged at 544 bytes over the floor (584 in the beam, as before), and memguard headroom is 924.
+
+Still open (found in the round 3 play check; main's build behaves the same):
+- Flying into the bay by hand, low and nose first, the Arwing reaches the back wall before it can land.
+  There it sinks through the 80-unit bay floor, because the hub box pushes a corner in the slab's lower half
+  out downward. The camera then sees under the floor. SELECT still docks it. Next: sweep the hull's
+  corners against the bay's floor and back wall, as for the ring.
+- Bolts fly through the ring, spokes, tower, mast, wings and keel; only the hub's box stops them.
+- The tow after a crash and the launch still move the ship without collision. From behind the station the tow
+  probably passes through the hub, as the beam did (reasoned from the code, not run). The beam's way check does
+  not know the rocks (none was hit from the 13 starting places).

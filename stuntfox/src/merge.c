@@ -112,6 +112,10 @@ extern u8 __hot11_start[], __hot11_end[], __hot11_lma[];
 extern u8 __data_start[], __data_end[], __data_lma[];
 extern u8 __bss_start[], __bss_end[];
 extern u32 __keep_canary[];
+extern u8 traffic_add[2];              /* settings.c: [1] set, Payback adds nobody (keyhook.s sf_hook_traffic) */
+#ifdef SPD_AB
+extern u32 spd_off;                    /* (render.c: an A/B build's bits that turn changes off, to check them by) */
+#endif
 #define CANARY 0x4b454550          /* "KEEP" */
 
 u32 frame_count;
@@ -3731,6 +3735,7 @@ static void level_enter(int map)
     want_ship = inject_l = call_req = arrive = boarding = cam_cut = 0;   /* (and no fly-in under way) */
     sel_down = sel_replay = sel_seen = 0;
     was_flying = in_space = 0;
+    traffic_add[1] = 0;
     air_ticks = loop_top = upside_ticks = 0;
     car_boom = hurt_n = car_wet = 0;
     swimming = swim_lad = climbing = 0;
@@ -4097,6 +4102,19 @@ int sf_draw(int view)
         hint_now = hint_pick(me);
     }
     s2_gather(me, paused);
+    /* Payback goes on adding people and traffic round its man, who rides along under the Arwing. In space, aboard Fox
+       Station and out on a space walk none of them can be seen, and working them out took a fifth of every frame
+       there. So from SPACE_HI up nobody new is added (keyhook.s sf_hook_traffic: those there drive off and are gone
+       as they always are), and they are added again from 4000 under it on the way down: the streets are as full as
+       ever before they are near enough to see. */
+    if (s2f.pos.y > SPACE_HI)
+        traffic_add[1] = 1;
+    else if (s2f.pos.y < SPACE_HI - 4000)
+        traffic_add[1] = 0;
+#ifdef SPD_AB
+    if (spd_off & 1024)
+        traffic_add[1] = 0;
+#endif
     if (map == 6 && me && !s2f.paused) {
         int x = s2f.pos.x >> 10, z = s2f.pos.z >> 10;
         int inside = mode != FLY && !swimming &&
