@@ -51,6 +51,9 @@ static inline int first_visit(int i)
 #define FAR_CELLS 72
 #ifdef SPD_AB
 extern u32 spd_off;                /* (render.c: an A/B build's bits that turn changes off, to check them by) */
+#ifdef LOOK_SUNK
+extern u32 spd_off2;
+#endif
 #endif
 #if defined(MERGE) && defined(__arm__) && !defined(PS1)
 /* The GBA game's speed-ups below (CITY_SPEED): each was checked there for the same picture and for what it saves.
@@ -479,9 +482,20 @@ static void draw_lot(const Lot *l)
     quad(p, cadd(p, w, 0, 0), cadd(p, w, 0, d), cadd(p, 0, 0, d), COLOR(l->mat, 2, f < 0 ? 0 : f), 1);
 }
 
+#ifdef LOOK_SUNK
+/* (and the tile Payback has on the column beside it, toward it: tools/sunkwall.py; its places from o, the side's corner at the
+   street, along dir; l its shade) */
+#define SUNK_ARGS , int tile, V3 o, V3 dir, int l
+#define SUNK_PASS(o) , tile, o, dir, l
+#define SUNK_SIDE_ARGS , int tile, V3 dir, int l
+#else
+#define SUNK_ARGS
+#define SUNK_PASS(o)
+#define SUNK_SIDE_ARGS
+#endif
 /* a wall of a ramp below the street beside ground g, its edge down to e (< 0) at its lower end
    and f at the other */
-static void sunk_wall(V3 b0, V3 b1, V3 t1, V3 t0, s32 e, s32 f, s32 g, int outside, int color)
+static void sunk_wall(V3 b0, V3 b1, V3 t1, V3 t0, s32 e, s32 f, s32 g, int outside, int color SUNK_ARGS)
 {
     if (g <= e + 64)
         return;                                 /* level with the ground beside: open */
@@ -490,6 +504,27 @@ static void sunk_wall(V3 b0, V3 b1, V3 t1, V3 t0, s32 e, s32 f, s32 g, int outsi
                                                              quay over the water: only up to it) */
     V3 q[4] = {b0, b1, t1, t0};
     if (!outside) {
+#ifdef LOOK_SUNK
+        /* Payback's tiles near by (as a building's walls: citydraw.c wall), their average colour further off; they
+           were the material's flat grey, the size of the screen down an underpass */
+        if (tex_on && (unsigned)tile < TEX_IDS
+#ifdef SPD_AB
+            && !(spd_off2 & 8)
+#endif
+            ) {
+            color = tile_color(tile, l, color);
+            s32 nz = q[0].z < q[1].z ? q[0].z : q[1].z, nb = q[2].z < q[3].z ? q[2].z : q[3].z;
+            if ((nz < nb ? nz : nb) < tex_wall_far) {
+                TexWall t;
+                tex_wall_setup(&t, o, dir, v3(-ay.x, -ay.y, -ay.z));
+                const u8 *tx = pb_mesh[tile >> 5] >> (tile & 31) & 1 ? 0 : tex_tile(tile);   /* (a mesh: flat) */
+                t.tile[0] = t.tile[1] = t.tile[2] = t.tile[3] = tx;
+                t.lut = pb_shade[l];
+                r_poly_tex(q, 4, color, -1, 0, PT_WALL, &t);
+                return;
+            }
+        }
+#endif
         r_poly(q, 4, color, -1, 0);
         return;
     }
@@ -513,13 +548,13 @@ static V3 part(V3 a, V3 b, int k, int n)
    its first cell, (sx, sz) on to the next. Where the ground beside differs along it (a quay a
    cell wide between two pools), a wall for each stretch, or one wall stood over all of it */
 static void sunk_side(V3 b0, V3 b1, V3 t1, V3 t0, s32 e, s32 f, s32 ox, s32 oz, s32 sx, s32 sz, int n,
-                      int outside, int color)
+                      int outside, int color SUNK_SIDE_ARGS)
 {
     if (e >= 0)
         return;
     s32 g = world_ground(ox + sx * (n >> 1), oz + sz * (n >> 1));
     if (n < 2 || (world_ground(ox, oz) == g && world_ground(ox + sx * (n - 1), oz + sz * (n - 1)) == g)) {
-        sunk_wall(b0, b1, t1, t0, e, f, g, outside, color);
+        sunk_wall(b0, b1, t1, t0, e, f, g, outside, color SUNK_PASS(b0));
         return;
     }
     for (int k = 0, j; k < n; k = j) {
@@ -527,7 +562,7 @@ static void sunk_side(V3 b0, V3 b1, V3 t1, V3 t0, s32 e, s32 f, s32 ox, s32 oz, 
         for (j = k + 1; j < n && world_ground(ox + sx * j, oz + sz * j) == g; j++)
             ;
         sunk_wall(part(b0, b1, k, n), part(b0, b1, j, n), part(t0, t1, j, n), part(t0, t1, k, n), e, f, g,
-                  outside, color);
+                  outside, color SUNK_PASS(b0));
     }
 }
 
@@ -680,14 +715,27 @@ static void draw_ramp(const Ramp *r)
     int nx = r->x1 - r->x0, nz = r->z1 - r->z0;
     if (m == M_GLASS)
         m = M_CONCRETE;                         /* (water's: its banks are stone, not more water) */
+#ifdef LOOK_SUNK
+    /* (its set of tiles, the sides' -z, +x, +z, -x: world.h sunk_set) */
+    static const u16 flat[4] = {0xffff, 0xffff, 0xffff, 0xffff};
+    const u16 *st = flat;
+    if (world.sunk_set) {
+        int set = world.sunk_set[r - world.ramp];
+        if (set != 0xff)
+            st = (const u16 *)(world.sunk_set + ((world.nramp + 1) & ~1)) + 4 * set;
+    }
+#define SUNK_SIDE(k, dir, l) , st[k], dir, l
+#else
+#define SUNK_SIDE(k, dir, l)
+#endif
     sunk_side(b10, b11, t11, t10, h10 < h11 ? h10 : h11, h10 < h11 ? h11 : h10, x0 + w + 8, mz, 0, CELL, nz,
-              cx > x0 + w, COLOR(m, 1, f));
+              cx > x0 + w, COLOR(m, 1, f) SUNK_SIDE(1, az, 1));
     sunk_side(b00, b01, t01, t00, h00 < h01 ? h00 : h01, h00 < h01 ? h01 : h00, x0 - 8, mz, 0, CELL, nz, cx < x0,
-              COLOR(m, 1, f));
+              COLOR(m, 1, f) SUNK_SIDE(3, az, 1));
     sunk_side(b01, b11, t11, t01, h01 < h11 ? h01 : h11, h01 < h11 ? h11 : h01, mx, z0 + d + 8, CELL, 0, nx,
-              cz > z0 + d, COLOR(m, 0, f));
+              cz > z0 + d, COLOR(m, 0, f) SUNK_SIDE(2, ax, 0));
     sunk_side(b00, b10, t10, t00, h00 < h10 ? h00 : h10, h00 < h10 ? h10 : h00, mx, z0 - 8, CELL, 0, nx, cz < z0,
-              COLOR(m, 0, f));
+              COLOR(m, 0, f) SUNK_SIDE(0, ax, 0));
 }
 
 /* ---- road markings and trees ---- */

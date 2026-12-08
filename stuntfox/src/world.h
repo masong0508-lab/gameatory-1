@@ -57,6 +57,8 @@ typedef struct {
     const ShoreFace *bank_faces;
     int first_deck_box, first_upper_box;
     const u16 *lower_dtex;
+    const u8 *sunk_set;       /* a byte per ramp below the street: its walls' set of tiles, 0xff none; from the next even
+                                 byte on, the sets: 4 tiles (-z, +x, +z, -x) each (tools/sunkwall.py; render.h LOOK_SUNK) */
 #endif
     int nladder;
     const Ladder *ladder;

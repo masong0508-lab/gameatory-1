@@ -1291,6 +1291,20 @@ def build(rom_bytes, merge=False, level=0, rom=None, limits=True, loops=None, st
         bank_data += struct.pack('<4H', 0x5544, deck_from, upper_from, different)
         if different:
             bank_data += struct.pack('<%dH' % len(lower_tiles), *lower_tiles)
+        # the walls round the floors below the street: the faces of the columns beside them (tools/sunkwall.py)
+        import sunkwall
+        wall_cache = {}
+
+        def sunk_tile(i, side, low, high):
+            key = (grid[i], side, low, high)
+            if key not in wall_cache:
+                records = pb_records(rom.column(grid[i]))
+                k = pb_layer_at(records, STREET + (low + high) // 16)
+                tile = records[k][5][side] & 0x3ff if k >= 0 else 0
+                # (as a box's walls, tex_tables: not water's tile, which holds no colours, nor a see-through one)
+                wall_cache[key] = tile if tile and tile != WATER_TILE and tile_ok(rom_bytes, tile, 0x280) else None
+            return wall_cache[key]
+        bank_data += sunkwall.pack(cells, ramps, N, sunk_tile, WATER_MAT)
     section(b''.join(struct.pack('<16H', *b) for b in btex) + bank_data)
     # per cell: bottom and top (units / 64) of what spans over it, its top's low end and shape
     # (as a cell's), 0 0 0 0 for nothing (collision)
