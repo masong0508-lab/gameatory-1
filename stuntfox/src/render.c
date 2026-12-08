@@ -676,7 +676,7 @@ HOT static void raster(const Poly *p)
 #endif
 #endif
 #if defined(RASTER_ASM) && defined(SPD_AB)
-u32 spd_off;                       /* A/B: bits turn speedups off (1 raster.s, 2 glyph.s, 4 planet clip, 8 tile cull, 16 star skip, 32 table roots, 64 sky cut, 128 rock list, 256 rocks out of sight spin, 1024 tiles in the disc's colour drawn over it) */
+u32 spd_off;                       /* A/B: bits turn speedups off (1 raster.s, 2 glyph.s, 4 planet clip, 8 tile cull, 16 star skip, 32 table roots, 64 sky cut, 128 rock list, 256 rocks out of sight spin, 512 the planet's disc out to the ground's horizon and its colour's tiles left out) */
 u16 spd_cnt[8];                    /* A/B: counts for the checks (planet.c) */
 static void raster_ab(const Poly *p)
 {

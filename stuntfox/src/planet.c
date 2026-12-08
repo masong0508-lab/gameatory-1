@@ -33,11 +33,11 @@ typedef struct {
     s16 dip;                       /* K_BANDS: the limb's sine of dip (1.14), an edge a little over its middle's */
     s32 alt, kq, qmax;             /* the height; the sag's factor (below); the farthest ground drawn, squared (units / 32) */
     s32 dmax;                      /* ... and not squared (units) */
-    u16 qsf;                       /* of qmax, how far out ground is still well inside the disc's rim (0.16): lq_skip */
 } Fr;
 static Fr *fr;
 static struct {
     u8 cover;                      /* the patch stands in for the island (with a hair of hysteresis) */
+    u8 skip;                       /* pl_draw to patch, for the one patch that follows: Lat's skip */
     u32 t;                         /* frames, for the clouds' drift */
 } pl;
 
@@ -56,23 +56,14 @@ void pl_set(int map)
     pl_on = map == 9 ? 10000 : PL_COVER_ON;
 }
 
-/* camera-space directions that leave the nadir at the cone (ca = cos, sa = sin of its half angle).
+/* A ring of NRING corners round the nadir (v is used up), queued as one polygon.
    A corner outside the view's side with both its neighbours is left out: what is cut from the polygon is
    the same without it (the long edge stays outside that plane too), and the rest is far less to clip.
    What is left is mostly few enough for r_poly, which runs from fast RAM */
-static void ring(const Layer *l)
+static void ring_put(V3 *v, int color)
 {
-    V3 v[NPOLYN];                                   /* (the kept corners are packed down in it, and r_polyn cuts in it: the stack is short here) */
     u8 oc[NPOLYN];
-    s32 k = l->sa * 16525 >> 14;                  /* (the polygon's sides, not its corners, are on the cone) */
-    V3 b = vscale(fr->nd, l->ca), p = vscale(fr->e1, k), q = vscale(fr->e2, k);
-    const s32 fl = FOCAL, H = NRING / 2;
-    for (int i = 0; i < H; i++) {                 /* (the far half of the ring mirrors the near half through b) */
-        s32 c = fcos(i * (ANG_TURN / NRING)), s = fsin(i * (ANG_TURN / NRING));
-        s32 ux = (p.x * c + q.x * s) >> 14, uy = (p.y * c + q.y * s) >> 14, uz = (p.z * c + q.z * s) >> 14;
-        v[i] = v3(b.x + ux, b.y + uy, b.z + uz);
-        v[i + H] = v3(b.x - ux, b.y - uy, b.z - uz);
-    }
+    const s32 fl = FOCAL;
     int all = 0x1f;
     for (int i = 0; i < NRING; i++)
         all &= oc[i] = r_ocode(&v[i], fl);
@@ -87,9 +78,25 @@ static void ring(const Layer *l)
         last = i;
     }
     if (n < 10)
-        r_poly(v, n, 0x100 | l->col, 0, 1);
+        r_poly(v, n, color, 0, 1);
     else
-        r_polyn(v, oc, n, 0x100 | l->col, 1);
+        r_polyn(v, oc, n, color, 1);
+}
+
+/* camera-space directions that leave the nadir at the cone (ca = cos, sa = sin of its half angle) */
+static void ring(const Layer *l)
+{
+    V3 v[NPOLYN];                                   /* (the kept corners are packed down in it, and r_polyn cuts in it: the stack is short here) */
+    s32 k = l->sa * 16525 >> 14;                  /* (the polygon's sides, not its corners, are on the cone) */
+    V3 b = vscale(fr->nd, l->ca), p = vscale(fr->e1, k), q = vscale(fr->e2, k);
+    const s32 H = NRING / 2;
+    for (int i = 0; i < H; i++) {                 /* (the far half of the ring mirrors the near half through b) */
+        s32 c = fcos(i * (ANG_TURN / NRING)), s = fsin(i * (ANG_TURN / NRING));
+        s32 ux = (p.x * c + q.x * s) >> 14, uy = (p.y * c + q.y * s) >> 14, uz = (p.z * c + q.z * s) >> 14;
+        v[i] = v3(b.x + ux, b.y + uy, b.z + uz);
+        v[i + H] = v3(b.x - ux, b.y - uy, b.z - uz);
+    }
+    ring_put(v, 0x100 | l->col);
 }
 
 /* is the whole screen inside the cone? (its four corner rays are) */
@@ -154,11 +161,6 @@ int pl_begin(s32 alt)
         s32 dt = (alt * (s32)isqrt((u32)((131072 << 8) / U)) >> 4) * 15 >> 4;
         f->dmax = dt * 15 >> 4;
         f->qmax = (dt >> 5) * (dt >> 5);
-        /* The ground is a paraboloid, which far out stands a hair outside the sphere's rim (the disc): beyond
-           x = 1 - sqrt(u / 2) of its tangent distance, u = alt / Re. Ground within 0.85 of that is inside the rim with
-           room to spare, at any height: its square, over qmax's own (15 / 16)^2 */
-        u32 xs = (65536 - (u32)isqrt((u32)U << 15)) * 55705 >> 16;
-        f->qsf = (xs * xs >> 16) * 9321 >> 13;
     }
     fr = f;
     return 1;
@@ -166,6 +168,12 @@ int pl_begin(s32 alt)
 
 /* what drawing the ground needs, copied to the stack (the fast RAM) from the frame's record and the camera */
 typedef struct { V3 e1, nd, e2; s32 alt, kq, qmax, dmax, cx, cz, t1; const s16 *sun; } Ctx;
+
+/* the horizon the ground's tiles are cut by, in units of 32 from the nadir: just outside qmax */
+static s32 pl_radius(s32 qmax)
+{
+    return (((s32)isqrt(qmax) * 16530 + ONE - 1) >> 14) + 2;     /* two grid units cover integer trig/sqrt rounding */
+}
 
 static void groundv(const Ctx *c, V3 *o, s32 dx, s32 dz, s32 q, s32 lift)
 {
@@ -200,6 +208,28 @@ static int gv(const Ctx *c, V3 *o, s32 X, s32 Z, s32 lift)
     groundv(c, o, dx, dz, q, lift);
     return cl;
 }
+
+#ifndef PS1
+/* The disc over a patch, out to the ground's own horizon: the ring the ground's tiles are cut by (horizon_quad's: the
+   same corners on the ground, lifted the same way, so the same points on screen), `radius` out, as one polygon in the
+   disc's colour. Every tile of the ground is cut by this ring and flat between corners that stand on the ground, so
+   it lies inside it but for a hair: a corner of a tile near the horizon, between two of the ring's corners, stands a
+   pixel or two over the ring's straight side. With it under them, tiles in the disc's own colour paint what it has
+   painted, and are left out (surround, lq_skip): the far ground is in that colour, half of what is in view from high
+   up. What differs from the sphere's disc with every tile over it is at the rim alone: those hairs, where the tiles
+   left out reached it; and past the tiles' reach the rim is the ground's horizon, not the sphere's (a pixel or two
+   farther out, as it is where the tiles reach). */
+static void ground_ring(const Ctx *c, s32 radius, int color)
+{
+    V3 v[NPOLYN];
+    for (int i = 0; i < NRING; i++) {
+        int a = i * (ANG_TURN / NRING);
+        s32 x = (s16)((radius * fcos(a)) >> 14), z = (s16)((radius * fsin(a)) >> 14);
+        groundv(c, &v[i], x * 32, z * 32, x * x + z * z, 0);
+    }
+    ring_put(v, color);
+}
+#endif
 
 /* the row of colours for ground at (X, Z), q its squared distance (units / 32) from the camera: by how hazy it is, 0 under
    us .. 2 where the patch gives out (t1: about three heights out), and by the sun, day, dusk (45 cells wide) and night, past a line over the planet */
@@ -246,10 +276,10 @@ typedef struct {
         HighGrid high;
     } grid;
 #ifndef PS1
-    /* tiles in the disc's own colour, left out (lq_skip) */
-    u16 dirty[16];                  /* a bit for each square of the lattice a tile in another colour has been drawn on */
-    u16 qs, dcol;                   /* skip 1: the farthest such a tile may reach (the lines' q); the disc's colour */
-    u8 skip, sblock;                /* 0 none, 1 those well inside the disc's rim, 2 all (the disc is all of the screen); a tile round the map is in another colour */
+    /* tiles in the disc's own colour, left out (surround, lq_skip) */
+    u16 dirty[16];                  /* a bit for each square of the map's lattice that a tile in another colour may lie on */
+    u16 dcol;                       /* the disc's colour */
+    u8 skip;                        /* the disc's colour is under all the ground in view (pl_draw) */
 #endif
 } Lat;
 
@@ -259,7 +289,7 @@ _Static_assert(sizeof(HighGrid) <= sizeof(((Lat *)0)->grid.low), "high grid exce
 #ifdef PS1
 _Static_assert(sizeof(void *) != 4 || sizeof(Lat) == 692, "planet patch pool budget");
 #else
-_Static_assert(sizeof(void *) != 4 || sizeof(Lat) == 732, "planet patch pool budget");
+_Static_assert(sizeof(void *) != 4 || sizeof(Lat) == 728, "planet patch pool budget");
 #endif
 
 static inline void lattice_v(const Lat *L, V3 *o, int i, int j)
@@ -386,7 +416,8 @@ static int hq_hidden(const Ctx *c, s32 x0, s32 x1, s32 z0, s32 z1, s32 r)
     return all != 0;
 }
 
-static void horizon_quad(Lat *L, const Ground2 *q, int color, int lattice)
+/* (1: its fan went to the renderer; 0: none of it is in reach or in view) */
+static int horizon_quad(Lat *L, const Ground2 *q, int color, int lattice)
 {
     const Ctx *c = L->c;
     Horizon *h = &L->h;
@@ -399,12 +430,12 @@ static void horizon_quad(Lat *L, const Ground2 *q, int color, int lattice)
     }
     s32 dx = x0 > 0 ? x0 : x1 < 0 ? -x1 : 0, dz = z0 > 0 ? z0 : z1 < 0 ? -z1 : 0;
     if (dx * dx + dz * dz > h->radius * h->radius)
-        return;                                  /* a lower bound for the whole footprint, not its corners */
+        return 0;                                  /* a lower bound for the whole footprint, not its corners */
 #ifdef SPD_AB
     if (!(spd_off & 8))
 #endif
     if (!lattice && hq_hidden(c, x0, x1, z0, z1, h->radius))
-        return;                                  /* (none of it in view: what follows would draw nothing) */
+        return 0;                                  /* (none of it in view: what follows would draw nothing) */
     /* Low ground clips a fresh ring from p[1] into p[0], as in the original
        patch. High ground has spare space for a shared ring outside both buffers. */
     HighGrid *high = c->alt >= HIGH_PATCH ? &L->grid.high : 0;
@@ -454,7 +485,7 @@ static void horizon_quad(Lat *L, const Ground2 *q, int color, int lattice)
     else
         hq_clip(h, &in, &n, planes, count, 0, rx0, rx1, rz0, rz1);
     if (n < 3)
-        return;
+        return 0;
     s32 sx = 0, sz = 0;
     for (int i = 0; i < n; i++)
         sx += in[i].x, sz += in[i].z;
@@ -467,6 +498,7 @@ static void horizon_quad(Lat *L, const Ground2 *q, int color, int lattice)
         r_poly(v, 3, color, 0, 1);
         v[1] = v[2];
     }
+    return 1;
 }
 
 /* Mode 2 fills the compact 16-cell grid. On the 8-cell grid, compute vectors
@@ -542,21 +574,58 @@ static inline int lq_color(const Lat *L, int m, int i0, int j0, int i1, int j1, 
 
 #ifndef PS1
 #ifdef SPD_AB
-extern u16 spd_cnt[8];
+extern u16 spd_cnt[8];              /* (render.c: an A/B build's counts) */
 #define CNT(k) (spd_cnt[k]++)
 #else
 #define CNT(k) ((void)0)
 #endif
-/* Is the map's tile (i0, j0) .. (i1, j1), about to be drawn in `color`, left out? One in the disc's own colour paints
-   only what the disc has painted, where nothing in another colour lies under it:
-   - the disc is under all of it: it is all of the screen (skip 2), or the tile is well inside its rim (skip 1: no
-     corner past qs, see pl_begin);
-   - no tile in another colour has been drawn on a square of the lattice next to it or under it. Tiles are flat between
-     corners on the curved ground, so each reaches past its own squares toward us by its edge's sag over the tangent of
-     the angle we see it at: under a square's side for these tiles of 16 cells or less at any height the patch is drawn
-     from (tests/build/test_planet_skip.py has the sum). Farther apart than a square, two tiles share no pixel;
-   - no tile round the map in another colour has been drawn: those are 128 cells and reach far under the map.
-   Otherwise 0, and a tile in another colour marks its squares. */
+/* Tiles in the disc's own colour are left out where the disc is under the ground (Lat's skip) and nothing in another
+   colour lies between: they would paint what is painted. The far ground is in that colour (the haze has taken its
+   own), so from high up that is half of what is in view.
+   What may lie between is a tile drawn earlier, in another colour. Tiles are flat between corners that stand on the
+   curved ground, so a ray from us to a point of a tile meets the ground first: the tile is seen where the ground
+   between that point and the nadir is, from the point itself to no nearer the nadir than 1 / (1 + (r / D)^2) of the
+   way out, r the horizon ring's radius and D the tangent distance: more than half, as r is 0.946 D (the sums are in
+   tests/build/test_planet_disc.py).
+   - A tile of the map, 16 cells or less, is seen within less than a square of the lattice toward the nadir of its
+     own squares, at any height the patch is drawn from: two of them whose squares are not neighbours share no pixel.
+     One in another colour marks its squares (dirty), and one in the disc's colour is left out only with no mark on
+     its own squares or on a neighbour of them.
+   - A tile round the map, 128 cells, is seen far under the map: one in another colour that is drawn marks the squares
+     it may be seen on (surround_mark). */
+
+/* A tile round the map (corners X, Z in units) has been drawn in another colour than the disc's: mark the squares of
+   the map's lattice that it may be seen on. That is its footprint drawn in toward the nadir by a factor of 1/2 to 1
+   (above): the boxes of its corners at factors k / 8 and (k + 1) / 8, k = 4 .. 7, each pair's own box. */
+static void surround_mark(Lat *L, const s32 *X, const s32 *Z)
+{
+    const Ctx *c = L->c;
+    const int shift = c->alt >= HIGH_PATCH ? 14 : 13;
+    s32 x0 = X[0], x1 = x0, z0 = Z[0], z1 = z0;
+    for (int k = 1; k < 4; k++) {
+        if (X[k] < x0) x0 = X[k];
+        if (X[k] > x1) x1 = X[k];
+        if (Z[k] < z0) z0 = Z[k];
+        if (Z[k] > z1) z1 = Z[k];
+    }
+    x0 -= c->cx, x1 -= c->cx, z0 -= c->cz, z1 -= c->cz;
+    for (int k = 4; k < 8; k++) {
+        /* (a side beyond the nadir comes nearest at the smaller factor, one short of it at the larger) */
+        s32 xa = c->cx + ((x0 * (x0 > 0 ? k : k + 1)) >> 3), xb = c->cx + ((x1 * (x1 > 0 ? k + 1 : k) + 7) >> 3);
+        s32 za = c->cz + ((z0 * (z0 > 0 ? k : k + 1)) >> 3), zb = c->cz + ((z1 * (z1 > 0 ? k + 1 : k) + 7) >> 3);
+        if (xb < 0 || zb < 0 || xa > 131071 || za > 131071)
+            continue;
+        int i0 = xa < 0 ? 0 : xa >> shift, i1 = (xb > 131071 ? 131071 : xb) >> shift;
+        int j0 = za < 0 ? 0 : za >> shift, j1 = (zb > 131071 ? 131071 : zb) >> shift;
+        u32 m = (2u << i1) - (1u << i0);
+        for (int j = j0; j <= j1; j++)
+            L->dirty[j] |= m;
+    }
+    CNT(2);
+}
+
+/* Is the map's tile (i0, j0) .. (i1, j1), about to be drawn in `color`, left out? (One in another colour marks its
+   squares.) */
 static int lq_skip(Lat *L, int i0, int j0, int i1, int j1, int color)
 {
     if (!L->skip)
@@ -565,14 +634,6 @@ static int lq_skip(Lat *L, int i0, int j0, int i1, int j1, int color)
         u32 m = (1u << i1) - (1u << i0);
         for (int j = j0; j < j1; j++)
             L->dirty[j] |= m;
-        return 0;
-    }
-    if (L->sblock) {
-        CNT(5);
-        return 0;
-    }
-    if (L->skip == 1 && mx(L->line[i0].qx, L->line[i1].qx) + mx(L->line[j0].qz, L->line[j1].qz) > L->qs) {
-        CNT(6);
         return 0;
     }
     u32 m = (2u << (i1 > 15 ? 15 : i1)) - (1u << (i0 ? i0 - 1 : 0));
@@ -645,24 +706,28 @@ static void surround(Lat *L)
             s32 dx = (mx - c->cx) >> 5, dz = (mz - c->cz) >> 5;
             int color = 0x100 | pl_col[m][row(c, mx, mz, dx * dx + dz * dz)][pl_sur[m][tz * 5 + tx]];
 #ifndef PS1
-            if (color != L->dcol)
-                L->sblock = 1;                        /* (see lq_skip) */
-            else if (L->skip == 2 && !L->sblock) {
+            if (L->skip && color == L->dcol) {
                 CNT(1);
-                continue;                             /* (the disc is all of the screen, and this is in its colour over it) */
-            } else if (L->skip == 2)
-                CNT(2);
-            else if (L->skip == 1)
-                CNT(6);
+                continue;                             /* (the disc is under it, in its colour: see lq_skip) */
+            }
 #endif
             if (!inside) {
-                horizon_quad(L, p, color, 0);
+                if (horizon_quad(L, p, color, 0)) {
+#ifndef PS1
+                    if (L->skip)
+                        surround_mark(L, X, Z);
+#endif
+                }
                 continue;
             }
             V3 v[4];
             for (int k = 0; k < 4; k++)
                 gv(c, &v[k], X[k], Z[k], 0);
             r_poly(v, 4, color, 0, 1);
+#ifndef PS1
+            if (L->skip)
+                surround_mark(L, X, Z);
+#endif
         }
 }
 
@@ -691,18 +756,23 @@ static inline int off_vertical(const Lat *L, int i, int j)
            mx(L->grid.high.ab[i], L->grid.high.ab[i + 1]) + mx(L->grid.high.bb[j], L->grid.high.bb[j + 1]) < -2;
 }
 
-static void patch(const Ctx *c, int skip)
+static void patch(const Ctx *c)
 {
     const int m = map_now;
     Lat *L = r_scratch(sizeof *L);
+#ifndef PS1
+    const int skip = pl.skip;
+    pl.skip = 0;                                         /* (pl_draw's word is for this patch alone) */
+#endif
     if (!L)
         return;
 #ifndef PS1
-    L->skip = skip, L->sblock = 0, L->dcol = 0x100 | fr->lay[1].col;
-    for (int i = 0; i < 16; i++)
-        L->dirty[i] = 0;
-#else
-    (void)skip;
+    L->skip = skip;
+    if (skip) {
+        L->dcol = 0x100 | fr->lay[1].col;
+        for (int i = 0; i < 16; i++)
+            L->dirty[i] = 0;
+    }
 #endif
     const int hi = c->alt >= HIGH_PATCH;
     L->line = hi ? L->grid.high.line : L->grid.low;
@@ -711,10 +781,7 @@ static void patch(const Ctx *c, int skip)
     /* (while the city is still drawn, over the patch, its fine blocks near us are not seen: 16 cells blocks only) */
     const int fine = c->alt >= PL_CITY_OFF;
     lat(L, c, hi ? 2 : !fine);
-#ifndef PS1
-    L->qs = (u32)L->qm * fr->qsf >> 16;
-#endif
-    L->h.radius = (((s32)isqrt(c->qmax) * 16530 + ONE - 1) >> 14) + 2;  /* two grid units cover integer trig/sqrt rounding */
+    L->h.radius = pl_radius(c->qmax);
     surround(L);
     /* the map's rectangles. From 22000 up the 16-cell blocks merged across the map, looked at one at a time (all of it
        is in reach); lower, the squares within reach (three heights, c->t1, where the haze has taken the ground's own
@@ -803,14 +870,23 @@ void pl_draw(const u16 *cols, const s32 *bounds)
         r_sky(sc, sb, 7, 7);
         return;
     }
-    int skip = 0;                                        /* (tiles in the disc's colour over it are left out: lq_skip) */
+    Ctx c;
+    if (pl.cover) {
+        s32 a = f->alt >> 5;
+        c = (Ctx){f->e1, f->nd, f->e2, f->alt, f->kq, f->qmax, f->dmax, cam.pos.x, cam.pos.z, a * 3 * a * 3, pl_sun[map_now]};
+    }
 #ifndef PS1
-    int d0 = r_bg_count();
+    /* over a patch the disc is the ground's own horizon, and the tiles in its colour are left out (ground_ring, lq_skip) */
+    int ground = pl.cover, skip = 0, d0 = r_bg_count();
+#ifdef SPD_AB
+    if (spd_off & 512)
+        ground = 0;                                      /* (A/B: the sphere's disc and every tile, as it was) */
+#endif
 #endif
     if (f->full == 1) {
         r_poly2d(rect, 4, sc[6], 0, 1);                  /* (the screen is inside the disc: all of it) */
 #ifndef PS1
-        skip = r_bg_count() > d0 ? 2 : 0;
+        skip = ground && r_bg_count() > d0;
 #endif
     } else {
 #ifndef PS1
@@ -831,25 +907,27 @@ void pl_draw(const u16 *cols, const s32 *bounds)
 #endif
         }
 #ifndef PS1
-        d0 = r_bg_count();
+        if (ground) {
+            d0 = r_bg_count();
+            ground_ring(&c, pl_radius(f->qmax), sc[6]);
+            skip = r_bg_count() == d0 + 1;                /* (it is there, as one polygon) */
+        } else
 #endif
         ring(&f->lay[1]);
 #ifndef PS1
-        skip = r_bg_count() == d0 + 1;                    /* (the disc is there, as one polygon) */
         r_bg_cut(first);
 #endif
     }
-#ifdef SPD_AB
-    if (spd_off & 1024)
-        skip = 0;
-    CNT(0), spd_cnt[7] += skip == 2;
-#endif
     if (!pl.cover)
         return;
     pl.t++;
-    s32 a = f->alt >> 5;
-    Ctx c = {f->e1, f->nd, f->e2, f->alt, f->kq, f->qmax, f->dmax, cam.pos.x, cam.pos.z, a * 3 * a * 3, pl_sun[map_now]};
-    patch(&c, skip);
+#ifndef PS1
+#ifdef SPD_AB
+    CNT(0), spd_cnt[7] += skip;
+#endif
+    pl.skip = skip;
+#endif
+    patch(&c);
     if (f->alt > 14000 && f->alt < 30000)
         clouds(&c);
 }
