@@ -323,9 +323,15 @@ int tex_ground_none(const s16 *xy, int n)
         if (v < ymin) ymin = v;
         if (v > ymax) ymax = v;
     }
-    for (int j = ((ymin + 7) >> 4) >> 1, e = (((ymax + 7) >> 4) - 1) >> 1; j <= e; j++)
-        if (ROW_FAR(j))
+    /* (the same rows' pairs, top down, by a pointer with the limit at hand: the loop by index was 16 Thumb
+       instructions a pair) */
+    s32 lim = tex_far;
+    const s32 *g = gfar + (((ymin + 7) >> 4) >> 1), *end = gfar + ((((ymax + 7) >> 4) - 1) >> 1) + 1;
+    while (g < end) {
+        s32 v = *g++;
+        if (!v || (s32)((u32)v << 16) >> 16 >= lim)
             return 0;
+    }
     return 1;
 }
 #endif
