@@ -1505,7 +1505,13 @@ void st_hud(void)
     const int campaign_note = cp_note_visible();
     const StRoom *rm = st_room(stw.room);
     st_draw_labels();
-    d_text(8, 6, st_text(rm->title), TITLE);
+    const char *title = st_text(rm->title);
+    int tn = 0;
+    while (title[tn])
+        tn++;
+    d_fill(4, 4, (TEXT_W * tn + 11) & ~3, 11, PANEL);   /* (on a tab, as the credits are: the orange name could not be read on the
+                                                          trophy hall's tan or the quarters' grey, and the deck's stars ran into it) */
+    d_text(8, 6, title, TITLE);
     if (!stw.term && !stw.dent) {
         char b[24], *p = d_cat(b, "CR ");
         p = num(p, sg_credits());
