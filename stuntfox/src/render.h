@@ -61,6 +61,9 @@ void r_back(void);                /* (MERGE) the target page only, for a menu's 
 void r_flush_bg(void);            /* draw the background list into the back buffer */
 int r_bg_count(void);             /* how many background polygons so far */
 void r_bg_cut(int first);         /* leave out of those from first on what the latest fills side to side under them */
+#if defined(MERGE) && !defined(PS1)
+void r_bg_ground(void);           /* the latest is the city's ground: leave out of the flat ones before it what it paints over */
+#endif
 void r_flush_fg(void);            /* then everything else, far to near */
 #ifdef MERGE
 void r_end(void);                 /* the frame's polygons are drawn: give the pool's RAM back */

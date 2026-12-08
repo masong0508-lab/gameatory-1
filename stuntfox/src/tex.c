@@ -268,9 +268,33 @@ static inline __attribute__((target("arm"))) void flat_pairs(u8 *d, int n, int c
    In texrun.s: it splits the span at the city cells' edges, a tile (or its averages, far off)
    for each piece; the pieces without a tile, and a span off the map, come through here. */
 void tex_walk(u8 *d, int n, s32 X, s32 Z, s32 dX, s32 dZ, u32 ix, u32 iz, int row2, int color);
+
+void fill_trap(u8 *row, int rows, s32 xl, s32 sl, s32 xr, s32 sr, u32 color4);
+#ifdef SPD_AB
+extern u32 spd_off;                 /* (render.c: an A/B build's bits that turn speedups off, to check them by) */
+#endif
+/* flat_pairs for the two functions below, which are ARM code in ROM (4 cycles an instruction, 25 a pair): a run of
+   FLAT_FILL pairs or more goes to fill_trap in fast RAM instead. The same bytes: d is even, so it fills d .. d + 2n - 1
+   on this row and, with row2 240, on the next, 32 bytes a turn. (A park's grass, a cell wide, cost 40 000 cycles a frame) */
+#define FLAT_FILL 4
+static inline __attribute__((target("arm"), always_inline)) void flat_run(u8 *d, int n, int color, int row2)
+{
+#if defined(__arm__) && !defined(PS1)
+    if (n >= FLAT_FILL
+#ifdef SPD_AB
+        && !(spd_off & 2048)
+#endif
+        ) {
+        fill_trap(d, row2 ? 2 : 1, 0, 0, n << 17, 0, color * 0x01010101u);
+        return;
+    }
+#endif
+    flat_pairs(d, n, color, row2);
+}
+
 __attribute__((target("arm"), noinline)) void tex_flat_pairs(u8 *d, int n, int color, int row2)
 {
-    flat_pairs(d, n, color, row2);
+    flat_run(d, n, color, row2);
 }
 
 /* (a deck's polygon spills a pair or two past its cells: there it leaves what is drawn under it, not a
@@ -278,7 +302,7 @@ __attribute__((target("arm"), noinline)) void tex_flat_pairs(u8 *d, int n, int c
 __attribute__((target("arm"), noinline)) void tex_flat_cell(u8 *d, int n, int i, int row2)
 {
     if (tex_tab == world.ctex)
-        flat_pairs(d, n, pb_pmap[COLOR(world.cell[i].mat, 2, 0)], row2);
+        flat_run(d, n, pb_pmap[COLOR(world.cell[i].mat, 2, 0)], row2);
 }
 
 

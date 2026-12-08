@@ -517,6 +517,94 @@ void r_poly2d(const s32 *xy, int n, int color, int key, int bg)
         p->xy[i] = xy[i];
 }
 
+#if defined(MERGE) && !defined(PS1)
+#ifdef SPD_AB
+extern u32 spd_off;
+#endif
+/* The background list's latest polygon is the city's ground: the island, a floor or flat. From which row down is every
+   row of it painted from side to side? Its lower part must be the screen's sides and bottom, (0, ya) (0, 2560)
+   (3840, 2560) (3840, yb) in turn, its corners running down to them on both sides: then each row whose middle is
+   below ya and yb has those sides for its ends, pixels 0 to 239, and whatever the row is made of (its tiles, its
+   cells' flat colours, water, the flat far rows, or nothing where the cover says a wall will stand: tex.c) all of it is
+   painted over. A floor's tiles go on by pairs of rows from an even row, with the upper row's ends: so from an even row.
+   160: none. */
+static int ground_from(const Poly *o)
+{
+    int n = o->n & 0x3f, kind = o->n >> 6, i0 = -1, i1 = -1, top = 0;
+    const s16 *xy = o->xy;
+    if ((kind != PT_FLAT && kind != PT_FLOOR) || n < 4)
+        return 160;
+    for (int i = 0; i < n; i++) {
+        if (xy[2 * i + 1] == 2560 && xy[2 * i] == 0) i0 = i;
+        if (xy[2 * i + 1] == 2560 && xy[2 * i] == 3840) i1 = i;
+        if (xy[2 * i + 1] < xy[2 * top + 1]) top = i;
+    }
+    if (i0 < 0 || i1 < 0)
+        return 160;
+    /* i0 and i1 next to each other (the bottom edge); u0 and u1 the corners before them, on the screen's sides */
+    int f = i0 + 1 == n ? 0 : i0 + 1, b = i0 ? i0 - 1 : n - 1, dir = f == i1 ? -1 : b == i1 ? 1 : 0;
+    if (!dir)
+        return 160;
+    int u0 = dir > 0 ? f : b, u1 = dir > 0 ? (i1 ? i1 - 1 : n - 1) : (i1 + 1 == n ? 0 : i1 + 1);
+    if (xy[2 * u0] != 0 || xy[2 * u1] != 3840)
+        return 160;
+    /* from the top corner down to i0 one way and to i1 the other, y never goes back up */
+    int back = dir > 0 ? n - 1 : 1, on = dir > 0 ? 1 : n - 1;
+    for (int i = top, k = 0; i != i0; k++) {
+        int j = i + back >= n ? i + back - n : i + back;
+        if (k > n || j == i1 || xy[2 * j + 1] < xy[2 * i + 1])
+            return 160;
+        i = j;
+    }
+    for (int i = top, k = 0; i != i1; k++) {
+        int j = i + on >= n ? i + on - n : i + on;
+        if (k > n || j == i0 || xy[2 * j + 1] < xy[2 * i + 1])
+            return 160;
+        i = j;
+    }
+    s32 ya = (xy[2 * u0 + 1] + 7) >> 4, yb = (xy[2 * u1 + 1] + 7) >> 4;
+    return ((ya > yb ? ya : yb) + 1) & ~1;
+}
+
+/* The flat background polygons before the latest (the sky's bands, drawn whole every frame so that no old frame shows
+   through a gap) under the rows the ground paints from side to side (ground_from) would only be painted over: one
+   wholly in those rows shrinks to nothing, and one whose sides run straight down into them stops at the first of
+   them (its corners below move up along those upright sides, which leaves every row above as it was: the same sides,
+   so the same ends). Others are left whole. On foot the ground covers the screen's lower half: about a third of
+   the sky's 27 000 cycles a frame. */
+void r_bg_ground(void)
+{
+#ifdef SPD_AB
+    if (spd_off & 4096)
+        return;
+#endif
+    if (nbg < 2)
+        return;
+    int Y = ground_from(PPTR(bglist[nbg - 1]));
+    if (Y >= 160)
+        return;
+    s32 cut = Y * 16;
+    for (int k = 0; k < nbg - 1; k++) {
+        Poly *p = PPTR(bglist[k]);
+        int n = p->n & 0x3f, low = 0, ok = !(p->n >> 6) && n >= 3;
+        s16 *xy = p->xy;
+        for (int i = 0; i < n && ok; i++) {
+            if (xy[2 * i + 1] <= cut)
+                continue;
+            low++;
+            int a = i + 1 == n ? 0 : i + 1, b = i ? i - 1 : n - 1;      /* (a side up to a corner not below: upright) */
+            if ((xy[2 * a + 1] <= cut && xy[2 * a] != xy[2 * i]) || (xy[2 * b + 1] <= cut && xy[2 * b] != xy[2 * i]))
+                ok = 0;
+        }
+        if (!ok || !low)
+            continue;
+        for (int i = 0; i < n; i++)
+            if (xy[2 * i + 1] > cut)
+                xy[2 * i + 1] = cut;
+    }
+}
+#endif
+
 /* clip a screen-space polygon (28.4) by a*x + b*y + c >= 0 */
 HOT static int clip2d(const s32 *in, int n, s32 *out, s32 a, s32 b, s32 c)
 {

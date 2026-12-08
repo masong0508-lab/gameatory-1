@@ -883,6 +883,9 @@ void world_draw(void)
         const s32 e = CITY * CELL;
         V3 q[4] = {r_cam_far(v3(0, 0, 0), 3), r_cam_far(v3(e, 0, 0), 3), r_cam_far(v3(e, 0, e), 3),
                    r_cam_far(v3(0, 0, e), 3)};
+#if defined(MERGE) && !defined(PS1)
+        int nb = r_bg_count();
+#endif
 #ifdef MERGE
         if (tex_on)
             /* The textured island's flat fallback is visible beyond the tile reach.
@@ -892,6 +895,10 @@ void world_draw(void)
         else
 #endif
         r_poly(q, 4, COLOR(M_ROAD, 2, vg_dark), 0, 1);
+#if defined(MERGE) && !defined(PS1)
+        if (r_bg_count() == nb + 1)
+            r_bg_ground();                              /* (the sky's bands under it are not drawn) */
+#endif
     }
 
     /* from the air you see more of each block, so look a little less far */
