@@ -59,6 +59,12 @@ void r_poly_tex(const V3 *v, int n, int color, int key, int bg, int type, const 
 #define LOOK_CORNERS              /* a building's eight corners, each from one sum (citydraw.c draw_box, wall) */
 #define LOOK_WALL_END             /* a wall's end past the tiles' reach grown half a pixel (citydraw.c wall) */
 #define LOOK_UNDERSIDE            /* a deck's underside in the dark shade of its own tiles, not its material's (citydraw.c draw_box) */
+#define LOOK_FAR                  /* the ground past the tiles by city cells, not flat (tex.c tex_far_ground; A/B bit 1 << 31) */
+#endif
+#ifdef LOOK_FAR
+extern u8 far_on;                 /* tex.c: world_draw sets it for a frame with the far ground (and leaves out lots and far patches) */
+int tex_far_able(void);           /* tex.c: can this frame's camera have it? */
+void tex_far_ground(void);        /* tex.c: draw it, over the background polygons (merge.c, after r_flush_bg) */
 #endif
 #ifdef LOOK_ISLAND
 /* the level ground from (0, 0) to (e, e) at height 0 as a background floor polygon (type PT_FLOOR, info its TexFloor),

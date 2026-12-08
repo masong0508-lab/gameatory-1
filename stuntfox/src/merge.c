@@ -4234,6 +4234,9 @@ int sf_draw(int view)
     sf_gpu_begin(r_target(), !paused && !fade_d && mode != FLY && alt < 9000 && tex_on);
 #endif
     r_flush_bg();
+#ifdef LOOK_FAR
+    tex_far_ground();              /* (over the ground past the tiles, under all that stands on it) */
+#endif
     sel_look();
     stars_draw(alt);
     r_flush_fg();
