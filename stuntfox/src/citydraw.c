@@ -110,19 +110,34 @@ static void wquad(V3 a, V3 b, V3 c, V3 d, int color, s32 key)
     r_poly(q, 4, color, key, 0);
 }
 
+/* a side's corners for wall(): with LOOK_CORNERS the building's own four; without, the first alone (no copies made:
+   the standalone game keeps this file in fast RAM, and its stack's room is counted in bytes). An A/B build with
+   the corners' bit set does as a build without: the bit then times this change against the code as it was. */
+#if defined(LOOK_CORNERS) && defined(SPD_AB)
+#define SIDE_C(a, b, at, bt) (spd_off & 0x20000 ? &a : (V3[4]){a, b, at, bt})
+#elif defined(LOOK_CORNERS)
+#define SIDE_C(a, b, at, bt) (V3[4]){a, b, at, bt}
+#else
+#define SIDE_C(a, b, at, bt) &a
+#endif
+
 /* One side of a building from its bottom corner a, len units along dir, h high (c: its corners a,
    the other bottom corner, then the two over them: the building's own, so that sides and roof meet
    in the same points). The wall and its windows share one depth key: within it the last submitted
    is drawn first, so the panes' pillars go in before the window rows and those before the wall. */
 static void wall(const V3 *c, V3 dir, s32 len, s32 h, s32 cut, int m, int l, int f, const u16 *tiles)
 {
-    V3 a = c[0], b = c[1], at = c[2], bt = c[3];
-#if !defined(LOOK_CORNERS) || defined(SPD_AB)
 #ifdef LOOK_CORNERS
-    if (spd_off & 0x20000)
-#endif
-        /* (not the building's exact corners: this side's own from its first, as they were) */
+    V3 a = c[0], b, at, bt;
+#ifdef SPD_AB
+    if (spd_off & 0x20000)                      /* (as below; SIDE_C has given the first corner alone) */
         b = wpt(a, dir, len, 0), at = wpt(a, dir, 0, h), bt = wpt(a, dir, len, h);
+    else
+#endif
+        b = c[1], at = c[2], bt = c[3];
+#else
+    /* (not the building's exact corners: this side's own from its first, as they were; c is that one alone) */
+    V3 a = c[0], b = wpt(a, dir, len, 0), at = wpt(a, dir, 0, h), bt = wpt(a, dir, len, h);
 #endif
     s32 key = (a.z + b.z + at.z + bt.z) >> 2, near = a.z < b.z ? a.z : b.z;
     if (key < 0)
@@ -344,13 +359,13 @@ static void draw_box(const Box *b)
     }
     int nx = b->x1 - b->x0, nz = b->z1 - b->z0;
     if (cx > x0 + w && !(hid & 1) && !(deck && buried(x0 + w + 8, mz, yt)))
-        side((V3[4]){c100, c101, c110, c111}, az, d, y0, yt, side_cover(b->x1, b->z0, 0, 1, nz), m, 2, f, bt + 4);
+        side(SIDE_C(c100, c101, c110, c111), az, d, y0, yt, side_cover(b->x1, b->z0, 0, 1, nz), m, 2, f, bt + 4);
     if (cx < x0 && !(hid & 2) && !(deck && buried(x0 - 8, mz, yt)))
-        side((V3[4]){c000, c001, c010, c011}, az, d, y0, yt, side_cover(b->x0 - 1, b->z0, 0, 1, nz), m, 0, f, bt + 12);
+        side(SIDE_C(c000, c001, c010, c011), az, d, y0, yt, side_cover(b->x0 - 1, b->z0, 0, 1, nz), m, 0, f, bt + 12);
     if (cz > z0 + d && !(hid & 4) && !(deck && buried(mx, z0 + d + 8, yt)))
-        side((V3[4]){c001, c101, c011, c111}, ax, w, y0, yt, side_cover(b->x0, b->z1, 1, 0, nx), m, 1, f, bt + 8);
+        side(SIDE_C(c001, c101, c011, c111), ax, w, y0, yt, side_cover(b->x0, b->z1, 1, 0, nx), m, 1, f, bt + 8);
     if (cz < z0 && !(hid & 8) && !(deck && buried(mx, z0 - 8, yt)))
-        side((V3[4]){c000, c100, c010, c110}, ax, w, y0, yt, side_cover(b->x0, b->z0 - 1, 1, 0, nx), m, 1, f, bt);
+        side(SIDE_C(c000, c100, c010, c110), ax, w, y0, yt, side_cover(b->x0, b->z0 - 1, 1, 0, nx), m, 1, f, bt);
 }
 
 static void draw_lot(const Lot *l)
