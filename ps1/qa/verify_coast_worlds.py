@@ -11,6 +11,7 @@ from pathlib import Path
 COUNT = 128 * 128
 ROM_BASE = 0x08000000
 SECTOR = 2048
+SUNK = 0x5355                       # (stuntfox/tools/sunkwall.py MARK)
 
 
 def digest(data):
@@ -111,6 +112,32 @@ def verify_compact(rom_world, starts, compact, side):
     return cells
 
 
+def verify_sunk(world, starts, nramp, at, end):
+    """The walls round the floors below the street (GBA v12.37: stuntfox/tools/sunkwall.py packs them, world.c
+    world_load reads them straight after the decks' block): 0x5355, the number of tile sets, a byte per ramp (its
+    set, 0xff for none; padded to two bytes with 0xff), then each set's four tiles (-z, +x, +z, -x).  Only a ramp
+    below the street has a set, every set is some ramp's, and a tile is one of Payback's.  Returns where the block
+    ends and what it holds."""
+    mark, sets = struct.unpack_from("<2H", world, at)
+    assert mark == SUNK and sets < 0xff
+    index = world[at + 4:at + 4 + nramp]
+    tiles = at + 4 + nramp + (nramp & 1)
+    stop = tiles + 8 * sets
+    assert len(index) == nramp and stop <= end, "Sunk wall block runs past its section"
+    assert not nramp & 1 or world[at + 4 + nramp] == 0xff, "Sunk wall index not padded with 0xff"
+    used = set()
+    for i, k in enumerate(index):
+        if k == 0xff:
+            continue
+        assert k < sets, f"Ramp {i} names sunk wall set {k} of {sets}"
+        low, high, direction = struct.unpack_from("<hhB", world, starts[2] + 10 * i + 4)
+        assert high <= 0 and low < 0 and not direction & 0x80, f"Sunk walls on ramp {i}, which is not below the street"
+        used.add(k)
+    assert used == set(range(sets)), "A sunk wall set that no ramp names"
+    assert all(t < 0x400 for t in struct.unpack_from(f"<{4 * sets}H", world, tiles)), "Sunk wall tile outside Payback's"
+    return stop, {"sunk_wall_sets": sets, "sunk_wall_ramps": nramp - index.count(0xff)}
+
+
 def verify_shores(world, starts, cells):
     """Check packed shoreline runs against the two heights of every adjoining cell edge."""
     nbox, _, nramp = struct.unpack_from("<3I", world, 4)
@@ -139,6 +166,9 @@ def verify_shores(world, starts, cells):
             last += 2 * COUNT
         layers = {"first_deck_box": first_deck, "first_upper_box": first_upper,
                   "distinct_lower_texture_cells": different}
+        if end - last >= 4 and struct.unpack_from("<H", world, last)[0] == SUNK:
+            last, sunk = verify_sunk(world, starts, nramp, last, end)
+            layers.update(sunk)
     assert 0 <= end - last < 4 and not any(world[last:end])
     assert all(a <= b for a, b in zip(offsets, offsets[1:]))
     dry_edges = 0
