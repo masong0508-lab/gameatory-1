@@ -1296,15 +1296,18 @@ static inline void sector_range(s32 camera, int reach, int *first, int *last)
 
 /* The sectors drawn in full, from one picture to the next: a sector comes in when its middle is within the reach, and
    goes only once that is SECTOR_HOLD past it. (By the reach alone, walking back and forth over the line where one comes
-   in, a whole sector of buildings two cells away came, went and came back from picture to picture) */
-#define SECTOR_HOLD 512
+   in, a whole sector of buildings two cells away came, went and came back from picture to picture. The walks that did
+   it went 4 to 16 units back over the line; walking backwards over the lines, a hold of 512 drew 6 % more, 128 about 1 %) */
+#define SECTOR_HOLD 128
 #ifdef SPD_AB
 #define HOLD_ON (!(spd_off2 & (1u << 26)))
 #else
 #define HOLD_ON 1
 #endif
 static u8 held[4];                         /* (last picture's x range, then its z range: first, last + 1; 0 0 none) */
-static void sector_held(s32 camera, s32 reach, u8 *h, int *first, int *last)
+/* (COLD: Thumb in ROM, run twice a picture. Inlined twice into world_draw, the standalone game's IWRAM had too little
+   room left for the stack) */
+static COLD void sector_held(s32 camera, s32 reach, u8 *h, int *first, int *last)
 {
     int f, l, fw, lw;
     sector_range(camera, reach, &f, &l);

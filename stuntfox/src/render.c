@@ -925,7 +925,7 @@ u32 spd_off2;                      /* A/B: more of them (1 a column's piece of t
                                       reach_ab: row 0 as released; by building (world_even); by 8-cell sector with the
                                       buildings near by (world_near) or the tall ones (world_size) of the sectors not drawn
                                       at any draw distance; row 9 (37748736) by sector alone at any draw distance;
-                                      1 << 26 the sectors drawn kept until half a cell past the reach, citydraw.c
+                                      1 << 26 the sectors drawn kept until 128 units past the reach, citydraw.c
                                       sector_held; 1 << 27 a deck's side left out by the ground at its edge with 4 to
                                       spare, not 8 out with none, citydraw.c buried) */
 u16 spd_cnt[8] SCRATCH2;           /* A/B: counts for the checks (planet.c; in scratch RAM, out of the memory guard's keep: read them within a frame) */
