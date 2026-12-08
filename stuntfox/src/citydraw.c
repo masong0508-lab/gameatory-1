@@ -15,8 +15,13 @@
 #include "planet.h"
 #include "settings.h"
 extern const u8 pl_island[NWORLD];               /* fixed per-map distant ground haze, mkplanet.py */
-#if defined(SPD_AB) && defined(__arm__) && !defined(PS1)
+#if defined(__arm__) && !defined(PS1)
+#ifdef SPD_AB
 extern u32 spd_off;                              /* (render.c: an A/B build's bits that turn speedups off, to check them by) */
+#define CITY_FAST(bit) (!(spd_off & (bit)))
+#else
+#define CITY_FAST(bit) 1
+#endif
 #endif
 static TexFloor ground = {65536, 65536, 0};      /* (the tiles: this map's, world_draw) */
 /* Payback's own colour for a tile seen from afar (light 0..3), as a raw palette index */
@@ -80,6 +85,32 @@ static inline int in_view(V3 c, s32 r)
     return !(c.z < -r || FOCAL * c.x - 121 * c.z > r * FRX || -FOCAL * c.x - 121 * c.z > r * FRX ||
              FOCAL * c.y - 81 * c.z > r * FRY || -FOCAL * c.y - 81 * c.z > r * FRY);
 }
+
+#if defined(__arm__) && !defined(PS1)
+/* A building's, lot's or ramp's corner (x, y, z) in camera space (r_cam's sums) and its middle (cadd(p, hx, hy, hz)),
+   one camera axis at a time, with in_view's tests of the middle (radius r) as soon as each can be made: 0 when it is
+   out of view. Most of what a frame looks at is: behind the camera after 6 of the 18 products, off to a side after
+   12, and without the call. (zmin: ahead of in_view's own test, a ramp's "middle no further behind than this") */
+static inline __attribute__((always_inline)) int corner_view(s32 x, s32 y, s32 z, s32 hx, s32 hy, s32 hz, s32 r, s32 zmin, V3 *p, V3 *c)
+{
+    s32 dx = x - cam.pos.x, dy = y - cam.pos.y, dz = z - cam.pos.z;
+    s32 pz = (cam.m.f.x * dx + cam.m.f.y * dy + cam.m.f.z * dz) >> 14;
+    s32 cz = pz + ((cam.m.f.x * hx + cam.m.f.y * hy + cam.m.f.z * hz) >> 14);
+    if (cz < zmin || cz < -r)
+        return 0;
+    s32 px = (cam.m.r.x * dx + cam.m.r.y * dy + cam.m.r.z * dz) >> 14;
+    s32 cx = px + ((cam.m.r.x * hx + cam.m.r.y * hy + cam.m.r.z * hz) >> 14);
+    if (FOCAL * cx - 121 * cz > r * FRX || -FOCAL * cx - 121 * cz > r * FRX)
+        return 0;
+    s32 py = (cam.m.u.x * dx + cam.m.u.y * dy + cam.m.u.z * dz) >> 14;
+    s32 cy = py + ((cam.m.u.x * hx + cam.m.u.y * hy + cam.m.u.z * hz) >> 14);
+    if (FOCAL * cy - 81 * cz > r * FRY || -FOCAL * cy - 81 * cz > r * FRY)
+        return 0;
+    *p = v3(px, py, pz);
+    *c = v3(cx, cy, cz);
+    return 1;
+}
+#endif
 
 static void quad(V3 a, V3 b, V3 c, V3 d, int color, int bg)
 {
@@ -209,10 +240,19 @@ static void draw_box(const Box *b)
 {
     s32 x0 = b->x0 * CELL, z0 = b->z0 * CELL, w = (b->x1 - b->x0) * CELL, d = (b->z1 - b->z0) * CELL;
     s32 y0 = b->base * 64, h = b->h - y0;      /* (a deck: its underside y0 over open air) */
-    V3 p = r_cam(v3(x0, y0, z0));
-    V3 centre = cadd(p, w >> 1, h >> 1, d >> 1);
-    if (!in_view(centre, ((w > d ? w : d) * 3 >> 2) + (h >> 1)))
-        return;
+    V3 p, centre;
+#if defined(__arm__) && !defined(PS1)
+    if (CITY_FAST(1u << 21)) {
+        if (!corner_view(x0, y0, z0, w >> 1, h >> 1, d >> 1, ((w > d ? w : d) * 3 >> 2) + (h >> 1), -0x7fffffff, &p, &centre))
+            return;
+    } else
+#endif
+    {
+        p = r_cam(v3(x0, y0, z0));
+        centre = cadd(p, w >> 1, h >> 1, d >> 1);
+        if (!in_view(centre, ((w > d ? w : d) * 3 >> 2) + (h >> 1)))
+            return;
+    }
     int f = fog_of(centre.z), m = b->mat & 15, hid = b->mat >> 4;   /* (hid: the sides against decks as high, mkworld.py) */
     V3 c000 = p, c100 = cadd(p, w, 0, 0), c001 = cadd(p, 0, 0, d);
     V3 c010 = cadd(p, 0, h, 0), c110 = cadd(p, w, h, 0), c011 = cadd(p, 0, h, d), c111 = cadd(p, w, h, d);
@@ -272,10 +312,19 @@ static void draw_lot(const Lot *l)
 {
 
     s32 x0 = l->x0 * CELL, z0 = l->z0 * CELL, w = (l->x1 - l->x0) * CELL, d = (l->z1 - l->z0) * CELL;
-    V3 p = r_cam(v3(x0, 0, z0));
-    V3 centre = cadd(p, w >> 1, 0, d >> 1);
-    if (!in_view(centre, (w > d ? w : d) * 3 >> 2))
-        return;
+    V3 p, centre;
+#if defined(__arm__) && !defined(PS1)
+    if (CITY_FAST(1u << 21)) {
+        if (!corner_view(x0, 0, z0, w >> 1, 0, d >> 1, (w > d ? w : d) * 3 >> 2, -0x7fffffff, &p, &centre))
+            return;
+    } else
+#endif
+    {
+        p = r_cam(v3(x0, 0, z0));
+        centre = cadd(p, w >> 1, 0, d >> 1);
+        if (!in_view(centre, (w > d ? w : d) * 3 >> 2))
+            return;
+    }
     int f = fog_of(centre.z);
 #ifdef MERGE
     if (tex_on) {
@@ -409,10 +458,39 @@ static void draw_ramp(const Ramp *r)
     case 4: h00 = h10 = hi; break;           /* rises toward -z */
     default: h00 = h01 = hi; break;          /* rises toward -x */
     }
-    V3 p = r_cam(v3(x0, 0, z0));
-    V3 centre = cadd(p, w >> 1, hi >> 1, d >> 1);
-    if (centre.z < -6000)
-        return;
+    V3 p, centre;
+#if defined(__arm__) && !defined(PS1)
+    /* Out of view altogether? Its top, its sides and the walls down to a sunk one all lie over its own cells, between
+       its two heights and the street's: so within this ball round its middle, and poly drops each polygon of one
+       that is out of view, without a trace, after all its corners were worked out (a sunk road's ramps from the air:
+       2 000 cycles each). A shore's banks (draw_shore) have heights of their own: those stay with poly. */
+    s32 ball = 0x7fffffff / FRX;                /* (no ball: every one passes in_view's tests) */
+    if (CITY_FAST(1u << 20)
+#ifdef MERGE
+        && !(r->mat == M_GLASS && lo == hi && lo < 0 && !(r->dir & 0x80) && world.bank_offsets)
+#endif
+        ) {
+        s32 a = lo < hi ? lo : hi, b = lo < hi ? hi : lo;
+        if (a > 0) a = 0;
+        if (b < 0) b = 0;
+        ball = ((w > d ? w : d) * 3 >> 2) + (b - a);
+        ball += (ball >> 6) + 16;               /* (and the sums' rounding) */
+    }
+    if (CITY_FAST(1u << 21)) {
+        if (!corner_view(x0, 0, z0, w >> 1, hi >> 1, d >> 1, ball, -6000, &p, &centre))
+            return;
+    } else
+#endif
+    {
+        p = r_cam(v3(x0, 0, z0));
+        centre = cadd(p, w >> 1, hi >> 1, d >> 1);
+        if (centre.z < -6000)
+            return;
+#if defined(__arm__) && !defined(PS1)
+        if (!in_view(centre, ball))
+            return;
+#endif
+    }
     int f = fog_of(centre.z), m = r->mat;
     V3 t00 = cadd(p, 0, h00, 0), t10 = cadd(p, w, h10, 0), t11 = cadd(p, w, h11, d), t01 = cadd(p, 0, h01, d);
     /* (dir | 0x80: the sloped top of a deck, standing on its box: sides from its low end) */
@@ -808,6 +886,26 @@ static void draw_far(int far, V3 p)
     r_poly(q, 4, color, -1, 1);
 }
 
+#if defined(__arm__) && !defined(PS1)
+/* a distant sector's patch, k sectors along its row from the row's first, whose middle and corner in camera space
+   (<< 14: see world_draw) are c0 and p0: the view test an axis at a time, and the corner only for one in view */
+static __attribute__((noinline)) void far_sector(int far, s32 k, const V3 *c0, const V3 *p0)
+{
+    const s32 rad = 750;                        /* sector half diagonal / 8 */
+    s32 rz = cam.m.r.z, uz = cam.m.u.z, fz = cam.m.f.z;
+    s32 cz = (c0->z + k * (fz << 10)) >> 14;
+    if (cz < -rad)
+        return;
+    s32 cx = (c0->x + k * (rz << 10)) >> 14;
+    if (FOCAL * cx - 121 * cz > rad * FRX || -FOCAL * cx - 121 * cz > rad * FRX)
+        return;
+    s32 cy = (c0->y + k * (uz << 10)) >> 14;
+    if (FOCAL * cy - 81 * cz > rad * FRY || -FOCAL * cy - 81 * cz > rad * FRY)
+        return;
+    draw_far(far, v3((p0->x + k * (rz << 11)) >> 14, (p0->y + k * (uz << 11)) >> 14, (p0->z + k * (fz << 11)) >> 14));
+}
+#endif
+
 /* the view's height over the ground (see world_draw), and its eased ground and switches; on foot,
    driving or parked the ground under you (merge.c sets it) */
 s32 view_alt, view_floor;
@@ -935,21 +1033,34 @@ void world_draw(void)
         s32 ex = (x0 * 8192 - cam.pos.x) >> 2, ey = (0 - cam.pos.y) >> 2, ez = (z0 * 8192 - cam.pos.z) >> 2;
         V3 c0 = v3(r.x * dx + r.y * dy + r.z * dz, u.x * dx + u.y * dy + u.z * dz, f.x * dx + f.y * dy + f.z * dz);
         V3 p0 = v3(r.x * ex + r.y * ey + r.z * ez, u.x * ex + u.y * ey + u.z * ez, f.x * ex + f.y * ey + f.z * ez);
-        /* (on the GBA the steps along a row of sectors are taken only for a sector that is a patch: k of them at once, which
-           is the same sum; most sectors are road, or near enough to be drawn in full, and stepped six sums each for nothing) */
-#if !defined(__arm__) || defined(PS1)
-        enum { lazy = 0 };
-#elif defined(SPD_AB)
-        const int lazy = !(spd_off & (1u << 19));
-#else
-        enum { lazy = 1 };
+#if defined(__arm__) && !defined(PS1)
+        if (CITY_FAST(1u << 19)) {
+            /* (the GBA: most sectors are road, or within the reach and drawn in full below. Those are passed over
+               with as little as it takes: the reach test solved once for each axis, as sector_range does, and the
+               steps along a row taken in far_sector, only for a sector that is a patch) */
+            const s32 lim = view + slack;
+            const int zn0 = (cam.pos.z - 4096 - lim + 8191) >> 13, zn1 = (cam.pos.z - 4096 + lim) >> 13;
+            for (int sx = x0; sx <= x1; sx++, c0 = vadd(c0, v3(r.x << 10, u.x << 10, f.x << 10)),
+                                              p0 = vadd(p0, v3(r.x << 11, u.x << 11, f.x << 11))) {
+                s32 ddx = sx * 8192 + 4096 - cam.pos.x;
+                int za = 16, zb = -1;                   /* (this row's sectors within the reach: none) */
+                if ((ddx < 0 ? -ddx : ddx) <= lim)
+                    za = zn0, zb = zn1;
+                const u16 *fp = &world.far[2 * (sx * 16 + z0)];
+                for (int sz = z0; sz <= z1; sz++, fp += 2) {
+                    int far = *fp, m = far & 0xff;
+                    if (!m || m == M_ROAD || (sz >= za && sz <= zb))
+                        continue;
+                    far_sector(far, sz - z0, &c0, &p0);
+                }
+            }
+        } else
 #endif
         for (int sx = x0; sx <= x1; sx++, c0 = vadd(c0, v3(r.x << 10, u.x << 10, f.x << 10)),
                                           p0 = vadd(p0, v3(r.x << 11, u.x << 11, f.x << 11))) {
             V3 c = c0, p = p0;
-            for (int sz = z0; sz <= z1; sz++) {
-                if (!lazy && sz > z0)
-                    c = vadd(c, v3(r.z << 10, u.z << 10, f.z << 10)), p = vadd(p, v3(r.z << 11, u.z << 11, f.z << 11));
+            for (int sz = z0; sz <= z1; sz++, c = vadd(c, v3(r.z << 10, u.z << 10, f.z << 10)),
+                                              p = vadd(p, v3(r.z << 11, u.z << 11, f.z << 11))) {
                 int far = world.far[2 * (sx * 16 + sz)];
                 int m = far & 0xff;
                 if (!m || m == M_ROAD)
@@ -958,11 +1069,6 @@ void world_draw(void)
                 s32 adx = ddx < 0 ? -ddx : ddx, adz = ddz < 0 ? -ddz : ddz;
                 if ((adx > adz ? adx : adz) <= view + slack)
                     continue;
-                if (lazy) {
-                    s32 k = sz - z0;
-                    c = v3(c0.x + k * (r.z << 10), c0.y + k * (u.z << 10), c0.z + k * (f.z << 10));
-                    p = v3(p0.x + k * (r.z << 11), p0.y + k * (u.z << 11), p0.z + k * (f.z << 11));
-                }
                 s32 cx = c.x >> 14, cy = c.y >> 14, cz = c.z >> 14;
                 const s32 rad = 750;                    /* sector half diagonal / 8 */
                 if (cz < -rad || FOCAL * cx - 121 * cz > rad * FRX || -FOCAL * cx - 121 * cz > rad * FRX ||
