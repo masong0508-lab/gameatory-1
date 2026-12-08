@@ -120,12 +120,14 @@ extern u32 spd_off, spd_off2;          /* (render.c: an A/B build's bits that tu
 #define CAM_HIDE (!(spd_off2 & 256))   /* (the Arwing left out with the camera in it, draw_ship) */
 #define DEAD_CAM (!(spd_off2 & 4096))  /* (the shot-down Arwing's camera eased and turned to the bay, camera_update) */
 #define TOW_HOLD (!(spd_off2 & 16384)) /* (the camera held over the roofs while the tow lifts a wreck up out of a street) */
+#define DEAD_UP (!(spd_off2 & 32768))  /* (the shot-down Arwing's camera turned back up round by its side, camera_look) */
 #else
 #define CAM_RULES 1
 #define CAM_ROOMY 1
 #define CAM_HIDE 1
 #define DEAD_CAM 1
 #define TOW_HOLD 1
+#define DEAD_UP 1
 #endif
 #define CANARY 0x4b454550          /* "KEEP" */
 
@@ -1252,7 +1254,21 @@ static void camera_look(V3 pos, V3 fwd, V3 up, s32 dist, s32 height, s32 aim_up,
         cam_off.x = fsin(yaw) * r >> 14;
         cam_off.z = fcos(yaw) * r >> 14;
     }
-    cam_up = cam_cut ? up : vnorm(vadd(cam_up, vshr(vsub(up, cam_up), slow ? 3 : 2)));
+    if (cam_cut)
+        cam_up = up;
+    else {
+        V3 d = vsub(up, cam_up);
+        if (slow && DEAD_UP && vdot(cam_up, up) < ONE * 7 / 10) {
+            /* Shot down on its side or on its back (over the top of a loop), the camera came up an eighth of the way a
+               picture, straight across: from upside down it hardly moved, the picture upside down for seconds, and the
+               tow's hand-over then turned it over in one picture. Now, more than 45 degrees off, it also turns round by
+               its side, about the way it looks: up to 20 degrees a picture */
+            V3 s = vcross(cam.m.f, cam_up);
+            s = vadd(s, vshr(s, 1));
+            d = vdot(s, up) < 0 ? vsub(d, s) : vadd(d, s);
+        }
+        cam_up = vnorm(vadd(cam_up, vshr(d, slow ? 3 : 2)));
+    }
     int cut = cam_cut;
     cam_cut = 0;
     cw = vadd(pos, cam_off);
@@ -1487,7 +1503,7 @@ static void camera_update(const u8 *me)
             V3 target = vadd(v3(from.x, hy + 110, from.z), vscale(vnorm(v3(0, 250 - rel.y, -rel.z)), 250));
             cam.pos = c;
             cam.m.f = vsub(target, c);
-            cam.m.u = level;
+            cam.m.u = cam_up = level;                  /* (and on from level when it goes on: the way it looked) */
             morth(&cam.m);
             cam.m.r = v3(-cam.m.r.x, -cam.m.r.y, -cam.m.r.z);
         }
