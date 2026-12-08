@@ -30,6 +30,7 @@ import mksolo   # noqa: E402
 import mklogo   # noqa: E402
 import mkmusic  # noqa: E402
 import mkmip    # noqa: E402
+import mkwallmip    # noqa: E402
 import mkplanet  # noqa: E402
 import mkconst  # noqa: E402
 import s2build  # noqa: E402
@@ -375,6 +376,8 @@ def build_merge(payback, out, bps_out=None, remixes=True, amiga=None, street_jun
     mkconst.main(os.path.join(GEN, 'consttab.c'), os.path.join(GEN, 'tables.c'))   # (in ROM: RAM is short)
     mkpal.main(orig, os.path.join(GEN, 'pbtables.c'))
     nmip = mkmip.main(orig, worlds, os.path.join(GEN, 'pbmip.c'))   # (every map's ground tiles)
+    nwall, wbytes = mkwallmip.main(orig, worlds, os.path.join(GEN, 'pbwmip.c'))   # (every map's wall tiles)
+    print('wall columns: %d tiles, %d KiB' % (nwall, wbytes // 1024))
     mkplanet.main(orig, worlds, os.path.join(GEN, 'planetdata.c'))      # (each map's planet look)
     mklogo.main(orig, os.path.join(GEN, 'logo.c'))
     with open(os.path.join(GEN, 'merge_sig.c'), 'w') as f:
@@ -399,7 +402,7 @@ def build_merge(payback, out, bps_out=None, remixes=True, amiga=None, street_jun
     sources = [os.path.join(SRC, f) for f in sorted(os.listdir(SRC))
                if f.endswith(('.c', '.s')) and f not in MERGE_SKIP and f not in s2build.S2_SOURCES]
     sources += [os.path.join(GEN, 'tables.c'), os.path.join(GEN, 'merge_sig.c'), os.path.join(GEN, 'pbtables.c'),
-                os.path.join(GEN, 'logo.c'), os.path.join(GEN, 'pbmip.c'), os.path.join(GEN, 'planetdata.c'), os.path.join(GEN, 'consttab.c')] + s2src
+                os.path.join(GEN, 'logo.c'), os.path.join(GEN, 'pbmip.c'), os.path.join(GEN, 'pbwmip.c'), os.path.join(GEN, 'planetdata.c'), os.path.join(GEN, 'consttab.c')] + s2src
     for src in sources:
         name = os.path.basename(src)
         obj = os.path.join(BUILD, 'merge', name + '.o')

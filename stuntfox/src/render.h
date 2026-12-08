@@ -54,13 +54,14 @@ void r_poly_tex(const V3 *v, int n, int color, int key, int bg, int type, const 
    used), and the tests that build this for the host check the old submissions: without the switches every line is
    the one it was. In an A/B build (-DSPD_AB) a bit of spd_off turns a change off again: 0x10000 LOOK_ISLAND, 0x20000
    LOOK_CORNERS, 1 << 28 LOOK_WALL_END, 1 << 29 LOOK_UNDERSIDE (render.c's list at spd_off names every bit), and spd_off2's
-   8 LOOK_SUNK. */
+   8 LOOK_SUNK and 65536 LOOK_WALLMIP. */
 #if defined(MERGE) && defined(__arm__) && !defined(PS1)
 #define LOOK_ISLAND               /* the island's ground cut exactly at the screen's sides (r_ground; citydraw.c world_draw) */
 #define LOOK_CORNERS              /* a building's eight corners, each from one sum (citydraw.c draw_box, wall) */
 #define LOOK_WALL_END             /* a wall's end past the tiles' reach grown half a pixel (citydraw.c wall) */
 #define LOOK_UNDERSIDE            /* a deck's underside in the dark shade of its own tiles, not its material's (citydraw.c draw_box) */
 #define LOOK_SUNK                 /* the walls round a floor below the street in Payback's tiles for them (citydraw.c sunk_wall; world.c) */
+#define LOOK_WALLMIP              /* a far wall's columns from its tiles' averages across 4, 8 or 32 texels (tex.c tex_wall) */
 #endif
 #ifdef LOOK_ISLAND
 /* the level ground from (0, 0) to (e, e) at height 0 as a background floor polygon (type PT_FLOOR, info its TexFloor),

@@ -178,7 +178,7 @@ __attribute__((noinline)) static void water_frame(void)
    the assembler text would stop ps1/merged/compact_math.py, which rewrites the C's reads of it). An end's ground: fa = ((m * t) >> 16) + 1 is at least 1 (m * t <
    2^30, see rows_frame), so 0 is none. A whole row is sky (rows_frame's break, when up) if its first and last ends
    are (ay >= 0: ay is a straight line along it).
-   (An A/B build keeps rows_frame in hot4 for spd_off's bit 26 and this in hot6: model_draw goes to ROM there.) */
+   (An A/B build keeps rows_frame, in ROM, for spd_off's bit 26 and this in hot6: model_draw goes to ROM there.) */
 void tex_rows_asm(const s32 *a);
 #ifdef SPD_AB
 #define ROWS_SECTION ".iwram6"
@@ -502,8 +502,8 @@ __asm__(".section " ROWS_SECTION ",\"ax\",%progbits\n"
 "    .text\n");
 
 /* rows_frame's set-up (a copy of the one below, which the PS1 runs and an A/B build checks this by: keep them alike),
-   its rows by tex_rows_asm. (In ROM: once a frame, a few hundred cycles more than from fast RAM; hot4 holds rows_frame
-   in an A/B build and tex_vcol in a release one) */
+   its rows by tex_rows_asm. (In ROM: once a frame, a few hundred cycles more than from fast RAM; hot4 holds tex_vcol
+   and glyph) */
 static void rows_new(void)
 {
     V3 r = cam.m.r, u = cam.m.u, f = cam.m.f;
@@ -526,7 +526,11 @@ static void rows_new(void)
     tex_rows_asm(a);
 }
 
+#ifdef SPD_AB
+static void rows_frame(void)                /* (in ROM: hot4 holds glyph, draw2d's letters, in both builds) */
+#else
 HOT4 static void rows_frame(void)
+#endif
 {
 #else
 HOT4 void tex_frame(void)
@@ -1405,6 +1409,34 @@ __asm__(".section " VCOL_SECTION ",\"ax\",%progbits\n"
 "    b       .Lvc_tail\n"
 "    .text\n");
 #endif
+#ifdef LOOK_WALLMIP
+/* Far along a street a wall runs nearly edge on, and a column two pixels wide steps over several texels of its tile
+   from the last: a texel picked for each column shimmers as the view moves (half the wall's columns down a narrow
+   street, from a cell and a half off). Where columns step 3 texels or more, a column is drawn from a column of the
+   tile's averages across 4 texels, 8 from 6 texels, all 32 from 12 (pb_wstrip, by tools/mkwallmip.py: the tile's
+   rows, a wall's floors and windows, stay). The columns of averages lie as a tile's rows do, 32 texels each: the
+   texture position goes in with its row as the column and the column 0 (wswap). */
+extern const u8 pb_wstrip[][32];
+extern const u16 pb_wmipof[TEX_IDS];
+extern const u32 pb_wtiles;               /* tile 0's texels: Payback keeps its tiles 1024 bytes apart, by id */
+#ifdef SPD_AB
+extern u32 spd_off2;
+#define WMIP_ON (!(spd_off2 & 65536))
+#else
+#define WMIP_ON 1
+#endif
+/* the column of averages for the column at s (texels, 16.16) along tile, its columns 2^26 g / w texels apart (w3: 3 |w|),
+   or 0 for the tile's own */
+HOT static const u8 *wall_avg(const u8 *tile, u32 g, u32 w3, s32 s)
+{
+    u32 id = ((u32)tile - pb_wtiles) >> 10;
+    int k = id < TEX_IDS ? pb_wmipof[id] : 0;
+    if (!k)
+        return 0;
+    int c = (s >> 16) & 31;
+    return pb_wstrip[k - 1 + (g << 9 < w3 ? c >> 2 : g << 8 < w3 ? 8 + (c >> 3) : 12)];
+}
+#endif
 HOT void tex_wall(u8 *back, const s16 *xy, int n, const TexWall *t, int color)
 {
 #if defined(__arm__) && !defined(PS1)
@@ -1480,6 +1512,22 @@ HOT void tex_wall(u8 *back, const s16 *xy, int n, const TexWall *t, int color)
             continue;
         }
         u8 *d = back + r0 * 240 + x;
+#ifdef LOOK_WALLMIP
+        int wswap = 0;
+        if (WMIP_ON) {
+            /* columns 2 ds/dx = 2^26 g / w apart, g = a1 - s w1 / 2^25 (at the bottom row: its s, s1, and |w|, w): 3
+               texels or more where 2^10 |g| >= 3 |w| (no division) */
+            s32 g = t->a[1] - (s32)(((s64)s1 * t->w[1]) >> 25);
+            if (g < 0)
+                g = -g;
+            u32 w3 = 3 * (u32)w;
+            if ((u32)g << 10 >= w3) {
+                const u8 *st = wall_avg(tile, g, w3, s1);
+                if (st)
+                    tile = st, wswap = 1;
+            }
+        }
+#endif
         /* per pair of rows, stepped linearly; where that would put the texture out by more than a
            pixel (a tall wall close by, looked at from above or below, or with the camera rolled: the
            texture's run down the column times the share its depth changes by, over 2 texels) in 2,
@@ -1507,6 +1555,10 @@ HOT void tex_wall(u8 *back, const s16 *xy, int n, const TexWall *t, int color)
                 dt = (s32)(((s64)(tb - t0) * inv) >> 23);
             }
             u32 uv = PACK(s0, t0), duv = PSTEP(ds, dt);
+#ifdef LOOK_WALLMIP
+            if (wswap)                       /* (a column of averages: its texels lie as a tile's row) */
+                uv = PACK(t0, 0), duv = PSTEP(dt, 0);
+#endif
             int left = L, tall = dt < 0x5555 && dt > -0x5555 && L >= 4;
             u8 *dd = d;
             if (tall) {
