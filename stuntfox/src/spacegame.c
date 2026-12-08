@@ -15,6 +15,15 @@
 #include "space.h"
 #include "sgint.h"
 #include "spacewalk.h"
+#if defined(SPD_AB) && defined(MERGE)
+extern u32 spd_off2;               /* (render.c: an A/B build's switches; 512 draws the smoke and the wreck's pieces as before,
+                                      8192 tows the wreck along from the start) */
+#define NEAR_SMOKE (!(spd_off2 & 512))
+#define TOW_CLEAR (!(spd_off2 & 8192))
+#else
+#define NEAR_SMOKE 1
+#define TOW_CLEAR 1
+#endif
 
 int sg_state;
 u8 sg_invert, sg_autoaim = 1;
@@ -671,7 +680,29 @@ static void docking(Ship *s)
    the hangar */
 #define TUMBLE 45                                /* ticks before the beam has it */
 static V3 tow_from;
-static s32 tow_len;                              /* ticks of the tow */
+static u8 tow_len;                               /* ticks of the tow (90 to 240); 1 while the docking takes the
+                                                    wreck on from it, to the mouth (sg_tow_turn) */
+
+/* How far on the tow (k, of ONE) its rise has the wreck over everything the city has (world.top + 600, as ship.c has it):
+   along it goes from there. It went along from the start, up a little ahead of along: by a tower four times the street's
+   width high it went in through its wall and on up inside it, the camera on its roof looking straight down, and out again
+   at the top, in half a second */
+static s32 tow_clear(s32 dy)
+{
+    s32 need = world.top + 600 - tow_from.y, lo = 0, hi = ONE * 2 / 3;    /* (the rise is done at two thirds) */
+    if (need <= 0 || !TOW_CLEAR)
+        return 0;
+    if (need >= dy)
+        return hi;
+    while (hi - lo > 64) {
+        s32 m = (lo + hi) >> 1, u = m + (m >> 1);
+        if (((u * u >> 14) * (3 * ONE - 2 * u) >> 14) * dy >= need << 14)
+            hi = m;
+        else
+            lo = m;
+    }
+    return hi;
+}
 
 static void tow(Ship *s)
 {
@@ -698,19 +729,24 @@ static void tow(Ship *s)
         b->pos = v3(to.x << FX, to.y << FX, to.z << FX);
         sg_state = SG_DOCKING;                   /* (on in, past the mouth, to the pad) */
         dock_stage = 1;
+        tow_len = 1;
         st_t = 0;
         return;
     }
-    s32 e = (k * k >> 14) * (3 * ONE - 2 * k) >> 14;          /* smooth away, smooth in */
-    /* up ahead of along (clear of the roofs), but from a standstill: a rush up through the
+    s32 kc = tow_clear(d.y), kh = k <= kc ? 0 : (k - kc) * ONE / (ONE - kc);
+    s32 e = (kh * kh >> 14) * (3 * ONE - 2 * kh) >> 14;      /* smooth away, smooth in */
+    /* up before along (clear of the roofs), but from a standstill: a rush up through the
        street's walls and roofs changed the whole picture every frame */
     s32 ku = k + (k >> 1) > ONE ? ONE : k + (k >> 1);
     s32 up = (ku * ku >> 14) * (3 * ONE - 2 * ku) >> 14;
     V3 p = v3(tow_from.x + ((d.x >> 2) * e >> 12), tow_from.y + ((d.y >> 2) * up >> 12), tow_from.z + ((d.z >> 2) * e >> 12));
     b->pos = v3(p.x << FX, p.y << FX, p.z << FX);
     b->vel = v3((p.x - was.x) << FX, (p.y - was.y) << FX, (p.z - was.z) << FX);
-    if (dist(vsub(p, was)) > 8)
-        face(s, dir_of(vsub(p, was)), 3);        /* nose on along the way, wings level */
+    V3 mv = vsub(p, was);
+    if (TOW_CLEAR && iabs(mv.y) > iabs(mv.x) + iabs(mv.z))  /* lifted: the nose level, toward the station (never straight up) */
+        mv = d.x | d.z ? v3(d.x, 0, d.z) : v3(0, 0, -ONE);
+    if (dist(mv) > 8)
+        face(s, dir_of(mv), 3);                  /* nose on along the way, wings level */
 }
 
 static void launching(Ship *s)
@@ -2251,7 +2287,9 @@ static __attribute__((noinline)) void debris(const Boom *b)
     for (int i = 0; i < 6; i++) {
         myaw(&m, t * 2900 + i * 11000);
         V3 p = vadd(b->p, v3(out[i][0] * t * 8, out[i][1] * t * 8 - t * t, out[i][2] * t * 8));
-        if (model_place(&pl, p, &m, 256, 0, 120))
+        /* (a piece flying at the camera shrinks as a fireball does, boom_cap: a piece half the screen wide one
+           picture and gone the next was a flash) */
+        if (model_place(&pl, p, &m, NEAR_SMOKE ? boom_cap(p, 256) : 256, 0, 120))
             model_poly(&pl, shard, 3, COLOR(i & 1 ? M_SHIP : M_CAR, 2, pl.fog));
     }
 }
@@ -2325,7 +2363,16 @@ static __attribute__((noinline)) void draw_booms(void)
         }
         if (b->big >= 4) {                       /* smoke, rising: a puff, or the wreck's cloud; it swells, */
             s32 t = b->t, k = t < 24 ? t : 48 - t;   /* then thins away (no big shape gone at once) */
-            place_draw(&mdl_smoke, vadd(b->p, v3(0, t * 10, 0)), &m, b->big == 5 ? 60 + k * 12 : 30 + k * 6);
+            V3 at = vadd(b->p, v3(0, t * 10, 0));
+            s32 sc = b->big == 5 ? 60 + k * 12 : 30 + k * 6;
+            if (NEAR_SMOKE) {
+                /* turning slowly, and no bigger on the screen than a fireball (boom_cap): its faces are light and
+                   dark grey, and turning as a fireball does, 16 degrees a tick, a cloud the camera was in or by
+                   (shot down, the camera close on the wreck) swapped light and dark over the screen ten times a second */
+                myaw(&m, t * 300);
+                sc = boom_cap(at, sc);
+            }
+            place_draw(&mdl_smoke, at, &m, sc);
             continue;
         }
         if (b->big == 2) {                       /* the Arwing: pieces flying, and a small fire that dies down */
@@ -2865,5 +2912,35 @@ int sg_launch(void)
     sg_state = SG_LAUNCH;
     st_t = 0;
     note(job ? "LAUNCH! Good hunting." : "LAUNCH! Jobs on the board pay credits.");
+    return 1;
+}
+
+/* For the camera (merge.c camera_update): -1 but while the wreck tumbles (0), is towed, and is taken on to the bay's
+   mouth after the tow (ONE). On the tow, from a fifth of the way to four fifths, 0 up to ONE smoothly: the camera swings
+   round to look the docking's way in, at the bay (it looked the way the Arwing had flown, often away from the
+   station, and the docking swung it right round when it took over) */
+s32 sg_tow_turn(void)
+{
+    if (sg_state == SG_DEAD) {
+        s32 k = st_t <= TUMBLE || tow_len < 90 ? 0 : (st_t - TUMBLE) * ONE / tow_len;
+        k = imax(0, imin(ONE, (k - ONE / 5) * 5 / 3));
+        return (k * k >> 14) * (3 * ONE - 2 * k) >> 14;
+    }
+    if (sg_state == SG_DOCKING && dock_stage == 1 && tow_len == 1)
+        return ONE;
+    tow_len = 0;                                 /* (past the mouth: a docking of the player's is not the tow's) */
+    return -1;
+}
+
+/* For the camera (merge.c camera_update): 1 while the tow lifts the wreck up over the city's roofs, before it goes
+   along (tow_clear), with *from the place the beam took it up from */
+int sg_tow_lift(V3 *from)
+{
+    if (sg_state != SG_DEAD || st_t <= TUMBLE || tow_len < 90)
+        return 0;
+    V3 to = vadd(station_pos, v3(0, (BAY_Y0 + BAY_Y1) / 2, HUB_HZ + 4500));
+    if ((st_t - TUMBLE) * ONE / tow_len >= tow_clear(to.y - tow_from.y))
+        return 0;
+    *from = tow_from;
     return 1;
 }

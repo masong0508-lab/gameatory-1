@@ -23,6 +23,8 @@ void sg_paint(void);               /* sets model_hull and model_body for the Arw
 V3 sg_pad(void);                   /* where the Arwing stands in the hangar (units) */
 void sg_dock_now(Ship *s);         /* put it in the hangar, on the pad */
 int sg_ship_visible(void);
+s32 sg_tow_turn(void);             /* shot down, for the camera: -1, or how far round to the bay it has swung (0 to ONE) */
+int sg_tow_lift(V3 *from);         /* 1 while the tow lifts the wreck over the roofs; *from where it was taken up */
 
 void sg_level_enter(void);         /* Payback loaded a level: what was out there goes, progress stays */
 void sg_save(u32 *w);              /* the progress (credits, upgrades, paint, medals, jobs) as 4 words */

@@ -51,9 +51,10 @@ static inline int first_visit(int i)
 #define FAR_CELLS 72
 #ifdef SPD_AB
 extern u32 spd_off;                /* (render.c: an A/B build's bits that turn changes off, to check them by) */
-#ifdef LOOK_SUNK
 extern u32 spd_off2;
-#endif
+#define PATCH_CUT (!(spd_off2 & 1024))   /* (under the planet's patch the reach goes by building, world_draw) */
+#else
+#define PATCH_CUT 1
 #endif
 #if defined(MERGE) && defined(__arm__) && !defined(PS1)
 /* The GBA game's speed-ups below (CITY_SPEED): each was checked there for the same picture and for what it saves.
@@ -76,6 +77,14 @@ static int item_out(const u8 *r, s32 reach)
     s32 half = ((r[2] - r[0] > r[3] - r[1] ? r[2] - r[0] : r[3] - r[1]) * CELL) >> 1;
     cx = cx < 0 ? -cx : cx, cz = cz < 0 ? -cz : cz;
     return (cx > cz ? cx : cz) - half > reach;
+}
+
+/* is a tree past the reach (each way)? */
+static int tree_out(const Tree *t, s32 reach)
+{
+    s32 dx = t->x * 4 - cam.pos.x, dz = t->z * 4 - cam.pos.z;
+    dx = dx < 0 ? -dx : dx, dz = dz < 0 ? -dz : dz;
+    return (dx > dz ? dx : dz) > reach;
 }
 
 /* camera-space images of the world axes, scaled by 1/16384 per unit */
@@ -1292,6 +1301,17 @@ void world_draw(void)
     /* (a sector is drawn when its middle is within view - 4096, so whole: with view_cut, when its near edge is within
        view, and each building then goes by its own distance) */
     int slack = view_cut ? 4096 : -4096, fs = far_fs;
+    s32 reach = view;                                   /* (each building's, with view_cut) */
+    int cut = view_cut, patch = 0;
+    if (!view_cut && pl_cover && alt > pl_on && PATCH_CUT) {
+        /* Under the planet's patch the city's own view shrinks to nothing (above): there it goes by building, out to
+           as far as the sectors' middles would (view - 4096). A whole sector of 8 x 8 cells went at once, its
+           buildings and its streets in their tiles over the patch's flat colours, and seen from over it, diving
+           down onto a roof, that was the whole screen from one picture to the next */
+        cut = patch = 1;
+        slack = 0;
+        reach = view - 4096;                            /* (and the trees with them) */
+    }
     /* flat patches for distant sectors: only worth it from the air */
     if (vg_far && !pl_cover) {
         /* each sector's centre (and corner) in camera space, as r_cam_far gives them (>> 3 and
@@ -1374,19 +1394,19 @@ void world_draw(void)
                 int kind = *it >> 13, i = *it & 0x1fff;
                 switch (kind) {
                 case 0:
-                    if (!(view_cut && item_out((const u8 *)&world.box[i], view)) && first_visit(i)) draw_box(&world.box[i]);
+                    if (!(cut && item_out((const u8 *)&world.box[i], reach)) && first_visit(i)) draw_box(&world.box[i]);
                     break;
                 case 1:
-                    if (!(view_cut && item_out((const u8 *)&world.lot[i], view)) && first_visit(SEEN_LOT + i)) draw_lot(&world.lot[i]);
+                    if (!(cut && item_out((const u8 *)&world.lot[i], reach)) && first_visit(SEEN_LOT + i)) draw_lot(&world.lot[i]);
                     break;
                 case 2:
-                    if (!(view_cut && item_out((const u8 *)&world.ramp[i], view)) && first_visit(SEEN_RAMP + i)) draw_ramp(&world.ramp[i]);
+                    if (!(cut && item_out((const u8 *)&world.ramp[i], reach)) && first_visit(SEEN_RAMP + i)) draw_ramp(&world.ramp[i]);
                     break;
                 case 4:
                     if (first_visit(SEEN_LINE + i)) draw_line(&world.line[i]);
                     break;
                 case 5:
-                    if (first_visit(SEEN_TREE + i)) draw_tree(&world.tree[i], tree_detail);
+                    if (!(patch && tree_out(&world.tree[i], reach)) && first_visit(SEEN_TREE + i)) draw_tree(&world.tree[i], tree_detail);
                     break;
                 }
             }
