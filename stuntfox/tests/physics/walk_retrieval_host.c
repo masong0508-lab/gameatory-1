@@ -59,7 +59,7 @@ void s2_ev(int event, int a, int b) { (void)event; (void)a; (void)b; }
 int s2_put_player(V3 p, int heading, int mode) { (void)p; (void)heading; (void)mode; return 0; }
 int penetrate(V3 p, Hit *h) { (void)p; (void)h; return 0; }
 int station_ring_turn(void) { return 0; }
-int sg_ring_by(V3 p) { (void)p; return 0; }
+int sg_ring_by(V3 p, int reach, int *back) { (void)p; (void)reach; *back = 0; return 0; }
 int sg_ring_came(V3 from, V3 to, int first, Hit *h) { (void)from; (void)to; (void)first; (void)h; return 0; }
 int sg_spoke_side(V3 from, V3 to, int first, int reach, Hit *h) { (void)from; (void)to; (void)first; (void)reach; (void)h; return 0; }
 s32 space_factor(s32 height) { (void)height; return ONE; }

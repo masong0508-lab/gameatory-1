@@ -455,6 +455,28 @@ int sw_flies(Ship *s)
     return 1;
 }
 
+/* Fox Station's ring and its spokes against him, where this tick took him from was (fine units): they turn, and a
+   spoke's roof thins out to an edge, so each of his three points is asked for its way through the tick (spacegame.c's
+   sg_ring_came). One that came into the ring or a spoke on the way is put back on the wall it came in by, all the way;
+   one the ring has not let go of yet is pushed out the nearest way, 32 units a tick at most, as out of all else. And
+   first of all the line of his body against a spoke's edge, which would slip in between two of his points. back: how
+   far the ring turned in this tick (sg_ring_by said) */
+__attribute__((noinline)) static void ring_walk(V3 was, int back)
+{
+    for (int i = -1; i < 3; i++) {
+        V3 off = vscale(swk.u, (i - 1) * (PELV << FX));
+        Hit h;
+        int came = i < 0 ? 2 * sg_spoke_side(was, swk.p, back, PELV, &h) : sg_ring_came(vadd(was, off), vadd(swk.p, off), back, &h);
+        if (!came)
+            continue;
+        s32 d = h.dist > 8192 && came != 2 ? 8192 : h.dist;
+        swk.p = vadd(swk.p, vscale(h.n, d));
+        s32 vn = vdot(swk.v, h.n);
+        if (vn < 0)
+            swk.v = vsub(swk.v, vscale(h.n, vn));
+    }
+}
+
 /* one tick of him (k: the keys as held, hit: as pressed) */
 void sw_tick(u16 k, u16 hit)
 {
@@ -536,7 +558,6 @@ void sw_tick(u16 k, u16 hit)
             swk.v.y = -FALL_CAP;
     }
     swk.p = world_wrap_fine(vadd(swk.p, swk.v));
-    V3 was_p = vsub(swk.p, swk.v);  /* (where this tick took him from: for the station's ring, below) */
     /* the moon under his feet, and the rocks, the station and the rest all round him */
     pu = ctr(swk.p);
     dm = world_wrap_delta(vsub(pu, mc));
@@ -554,20 +575,17 @@ void sw_tick(u16 k, u16 hit)
             near = 1;
         }
     }
-    /* (the station's ring and its spokes turn, and a spoke's roof thins out to an edge: a point that came into one of them
-       this tick is put back on the wall it came in by, all the way, spacegame.c's sg_ring_came. All else he is in, and
-       what the ring has not let go of yet, pushes him out the nearest way, 32 units a tick at most) */
-    int back = station_ring_turn(), ring = sg_ring_by(swk.p);
-    for (int i = ring ? -1 : 0; i < 3; i++) {
-        V3 off = vscale(swk.u, (i - 1) * (PELV << FX)), q = vadd(swk.p, off);
+    /* (Fox Station's ring and spokes first, if he is by them at all: his points are PELV from his middle and came as far
+       as he drifts. Then all else he is in pushes him out the nearest way, 32 units a tick at most) */
+    int back, ring = sg_ring_by(swk.p, PELV + 24 + ((iabs(swk.v.x) + iabs(swk.v.y) + iabs(swk.v.z)) >> FX), &back);
+    if (ring)
+        ring_walk(vsub(swk.p, swk.v), back);
+    for (int i = 0; i < 3; i++) {
+        V3 q = vadd(swk.p, vscale(swk.u, (i - 1) * (PELV << FX)));
         Hit h;
-        /* (first of all the line of his body against a spoke's edge, which would slip in between two of his points) */
-        int came = !ring ? 0 : i < 0 ? sg_spoke_side(was_p, swk.p, back, PELV, &h) : sg_ring_came(vadd(was_p, off), q, back, &h);
-        if (i < 0 && !came)
+        if (!penetrate(q, &h))
             continue;
-        if (!came && !penetrate(q, &h))
-            continue;
-        s32 d = h.dist > 8192 && !came ? 8192 : h.dist;
+        s32 d = h.dist > 8192 ? 8192 : h.dist;
         swk.p = vadd(swk.p, vscale(h.n, d));
         s32 vn = vdot(swk.v, h.n);
         if (vn < 0)

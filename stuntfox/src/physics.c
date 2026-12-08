@@ -345,10 +345,10 @@ static COLD int space_hit(V3 p, Hit *h)
         return 1;
     }
 #ifdef MERGE
-    /* what stands out of the hub (the tower, the mast, the solar wings, the keel) and the ring with its spokes, for the
-       space walker. The Arwing's hull meets them in spacegame.c's station_parts, after its own step (a wing, the ring and
-       a spoke are thinner than a tick's flight or little more: each is met on the face it came to), and during a walk
-       the empty Arwing flies by itself and asks nothing here */
+    /* what stands out of the hub (the tower, the mast, the solar wings, the keel) for the space walker. The Arwing's hull
+       meets them in spacegame.c's station_parts, after its own step (a wing is thinner than a tick's flight: it is met
+       on the face it came to), and during a walk the empty Arwing flies by itself and asks nothing here. (The ring and
+       its spokes are not asked here either: they turn. The hull and the walker each ask their way through the tick.) */
     if (sw_on() && sg_station_hit(p, h))
         return 1;
 #endif

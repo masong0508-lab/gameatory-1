@@ -107,7 +107,8 @@ static void aim(Ship *s, V3 at, const double *dir, int speed)
 
 /* one tick as the game takes it; then nothing of the hull may be deep in the ring or a spoke, and nothing of it may have
    gone through one on the way (its way from the last tick's place is walked in small steps) */
-static double worst_depth;
+static double worst_depth, worst_any;
+static int hull_points = 11;                 /* (the ten corners and the middle; 10: the corners alone) */
 static int advance(Ship *s, u16 keys, const char *what)
 {
     double was[11][3], now[3];
@@ -118,17 +119,26 @@ static int advance(Ship *s, u16 keys, const char *what)
     M3 start_m = s->b.m;
     ship_update(s, keys);
     station_parts(s, start, &start_m);
-    for (int i = 0; i < 11; i++) {                /* (the ten corners and the middle) */
+    for (int i = 0; i < hull_points; i++) {
         hull_point(s, i, now);
+        double dip = -1e9, end = 0;
         for (int k = 1; k <= 24; k++) {
             double t = k / 24.0;
-            double d = depth(was[i][0] + (now[0] - was[i][0]) * t, was[i][1] + (now[1] - was[i][1]) * t, was[i][2] + (now[2] - was[i][2]) * t);
-            if (d > worst_depth)
-                worst_depth = d;
-            if (d > 30 && !bad) {
-                fail(what, i, d);
-                bad = 1;
-            }
+            end = depth(was[i][0] + (now[0] - was[i][0]) * t, was[i][1] + (now[1] - was[i][1]) * t, was[i][2] + (now[2] - was[i][2]) * t);
+            if (end > dip)
+                dip = end;
+        }
+        if (hull_points == 11 && dip > worst_depth)
+            worst_depth = dip;
+        if (hull_points == 10 && dip > worst_any)
+            worst_any = dip;
+        /* nose first, nothing of it goes in further than a put back leaves it. Lying any way (the corners alone), two
+           corners can close on a part from two sides as the hull turns, and one of them is left in it till the turning
+           has stopped: but none goes through the ring's wall (150 to its middle), and none through the thick of a
+           spoke (51 to its middle) and out the other side */
+        if (!bad && (hull_points == 11 ? dip > 30 : dip > 80 || (dip > 30 && end < -6 && depth(was[i][0], was[i][1], was[i][2]) < -4))) {
+            fail(what, i, dip);
+            bad = 1;
         }
     }
     return bad;
@@ -214,9 +224,117 @@ static void flights(void)
     }
 }
 
-/* ---- the space walker's question: is this point in something, how deep, which way out ---- */
+/* ---- a hull that lies any way to its flight (belly first, a wing tip first, tail first, turning as it goes): whatever
+   corner of it comes to the ring or a spoke is met there, and none goes in. (Only its corners are solid, as against all
+   else in the game: a spoke can pass between two of them, so its middle is not asked here) ---- */
 static u32 dice = 12345;
 static double rnd01(void) { dice = dice * 1664525 + 1013904223; return (dice >> 8) / 16777216.0; }
+
+static void tumbling(void)
+{
+    /* (not DOWN: with the nose up ship_update asks how high the ground is, and there is no city here) */
+    static const u16 keys[] = {0, KEY_A, KEY_LEFT, KEY_RIGHT, KEY_UP, KEY_A | KEY_LEFT, KEY_R, KEY_L};
+    int met = 0, tried = 0;
+    hull_points = 10;
+    for (int n = 0; n < 6000; n++) {
+        turn_ring((int)(rnd01() * 65536));
+        double x, y, z;                              /* a place in the ring's wall or in a spoke (the ring's frame) */
+        if (n & 1) {
+            double a = rnd01() * 2 * PI, r = 5500 + rnd01() * 1000;
+            x = r * cos(a), z = r * sin(a), y = ST_RING_Y0 + rnd01() * (ST_RING_Y1 - ST_RING_Y0);
+        } else {
+            double w = 1000 + rnd01() * 4800, t = (rnd01() - 0.5) * 180;
+            int arm = n >> 1 & 3;
+            double fl = ST_SPOKE_Y0 - (w - ST_SPOKE_R0) * (ST_SPOKE_Y0 - ST_SPOKE_Y1) / (double)(ST_RING_RI - ST_SPOKE_R0);
+            x = arm == 1 ? w : arm == 3 ? -w : t, z = arm == 0 ? w : arm == 2 ? -w : t, y = fl + rnd01() * 60;
+        }
+        /* flying at it from 600 to 900 off, from any side; lying any way */
+        double dir[3], u = rnd01() * 2 - 1, a = rnd01() * 2 * PI, h = sqrt(1 - u * u);
+        dir[0] = h * cos(a), dir[1] = u, dir[2] = h * sin(a);
+        int speed = n % 3 == 0 ? 245 : n % 3 == 1 ? 120 : 40, off = 600 + (int)(rnd01() * 300);
+        V3 to = from_ring(x, y, z);
+        Ship s = {0};
+        aim(&s, v3(to.x - (s32)lround(dir[0] * off), to.y - (s32)lround(dir[1] * off), to.z - (s32)lround(dir[2] * off)), dir, speed);
+        double fu = rnd01() * 2 - 1, fa = rnd01() * 2 * PI, fh = sqrt(1 - fu * fu), roll = rnd01() * 2 * PI;
+        V3 f = vnorm(v3((s32)lround(fh * cos(fa) * ONE), (s32)lround(fu * ONE), (s32)lround(fh * sin(fa) * ONE)));
+        V3 up = iabs(f.y) > 15000 ? v3(0, 0, ONE) : v3(0, ONE, 0);
+        V3 r0 = vnorm(vcross(up, f)), u0 = vcross(f, r0);
+        s.b.m.f = f;
+        s.b.m.r = vnorm(vadd(vscale(r0, (s32)lround(cos(roll) * ONE)), vscale(u0, (s32)lround(sin(roll) * ONE))));
+        s.b.m.u = vcross(s.b.m.f, s.b.m.r);
+        int clear = 1;
+        for (int i = 0; i < 10 && clear; i++) {
+            double o[3];
+            hull_point(&s, i, o);
+            clear = depth(o[0], o[1], o[2]) < -6;
+        }
+        if (!clear)
+            continue;                                /* (it would start in something) */
+        tried++;
+        int hit = 0;
+        for (int t = 0; t < 14; t++) {
+            if (advance(&s, keys[n % (sizeof keys / sizeof keys[0])], "a hull lying any way to its flight went into the ring or a spoke"))
+                break;
+            hit |= s.impact > 0;
+        }
+        met += hit;
+    }
+    hull_points = 11;
+    if (tried < 3000 || met < 800)
+        fail("the hulls lying any way did not try enough", tried, met);
+}
+
+/* ---- the cheap looks that spare the work: where one says "not by the ring", nothing within what it was asked about may
+   be in the ring or a spoke; and the hull's reach up and down holds every corner, however it lies ---- */
+static void looks(void)
+{
+    for (int n = 0; n < 300000; n++) {
+        double x = (rnd01() - 0.5) * 15000, z = (rnd01() - 0.5) * 15000, y = 200 + rnd01() * 1600;
+        if (n & 1) {                                 /* (half of them by a spoke) */
+            double r = 300 + rnd01() * 6000, t = (rnd01() - 0.5) * 900;
+            int arm = n >> 1 & 3;
+            x = arm == 1 ? r : arm == 3 ? -r : t, z = arm == 0 ? r : arm == 2 ? -r : t;
+        }
+        s32 m = (s32)(rnd01() * (n % 7 ? 120 : 900)), up = (s32)(rnd01() * (n % 5 ? 150 : 700)), dn = (s32)(rnd01() * (n % 5 ? 150 : 700));
+        V3 l = v3((s32)lround(x), (s32)lround(y), (s32)lround(z));
+        if (ring_near(l, m, up, dn))
+            continue;
+        for (int k = 0; k < 12; k++) {               /* (sideways no further than m, any way; up and down as far as said) */
+            double a = rnd01() * 2 * PI, r = (k < 4 ? 1 : rnd01()) * m, dy = k & 1 ? rnd01() * up : -rnd01() * dn;
+            if (k == 2) dy = up;
+            if (k == 3) dy = -dn;
+            double d = depth_in_ring(l.x + r * cos(a), l.y + dy, l.z + r * sin(a));
+            if (d > 0.5) {
+                printf("(at %d %d %d, %d sideways, %d up, %d down) ", l.x, l.y, l.z, m, up, dn);
+                fail("the cheap look says nothing is near, and something is", d, k);
+                return;
+            }
+        }
+    }
+    for (int n = 0; n < 20000; n++) {
+        double fu = rnd01() * 2 - 1, fa = rnd01() * 2 * PI, fh = sqrt(1 - fu * fu), roll = rnd01() * 2 * PI;
+        M3 m;
+        m.f = vnorm(v3((s32)lround(fh * cos(fa) * ONE), (s32)lround(fu * ONE), (s32)lround(fh * sin(fa) * ONE)));
+        V3 ref = iabs(m.f.y) > 15000 ? v3(0, 0, ONE) : v3(0, ONE, 0);
+        V3 r0 = vnorm(vcross(ref, m.f)), u0 = vcross(m.f, r0);
+        m.r = vnorm(vadd(vscale(r0, (s32)lround(cos(roll) * ONE)), vscale(u0, (s32)lround(sin(roll) * ONE))));
+        m.u = vcross(m.f, m.r);
+        s32 up, dn;
+        hull_reach(&m, &up, &dn);
+        for (int i = 0; i < 10; i++) {
+            V3 r = mlocal(&m, hull_at[i]);
+            if (r.y > up || r.y < -dn || (double)r.x * r.x + (double)r.z * r.z > 440.0 * 440.0) {
+                fail("a corner of the hull stands further out than its reach says", i, r.y);
+                return;
+            }
+        }
+    }
+}
+
+/* ---- the space walker's question: is this point in something, how deep, which way out ---- */
+/* (a point that stays where it is: in the ring or a spoke by the same question as his points' ways, else in the tower,
+   the mast, a wing or the keel) */
+static int felt(V3 fine, Hit *h) { return sg_ring_came(fine, fine, 0, h) || sg_station_hit(fine, h); }
 
 /* a point 10 inside a face (given in the ring's frame, with the way out of that face there): felt, 10 deep, that way out */
 static void a_face(const char *what, double x, double y, double z, double nx, double ny, double nz)
@@ -225,7 +343,7 @@ static void a_face(const char *what, double x, double y, double z, double nx, do
     dir_from_ring(nx, ny, nz, n);
     V3 w = from_ring(x - 10 * nx, y - 10 * ny, z - 10 * nz);
     Hit h;
-    if (!sg_station_hit(v3(w.x << FX, w.y << FX, w.z << FX), &h)) {
+    if (!felt(v3(w.x << FX, w.y << FX, w.z << FX), &h)) {
         fail(what, 0, 0);
         return;
     }
@@ -275,7 +393,7 @@ static void points(void)
         double d = depth(w.x, w.y, w.z);
         Hit h;
         V3 fine = v3(w.x << FX, w.y << FX, w.z << FX);
-        int got = sg_station_hit(fine, &h);
+        int got = felt(fine, &h);
         V3 rel = vsub(w, station_pos);
         if (iabs(rel.x) < 1100 && iabs(rel.z) < 1100 && rel.y < ST_MAST_Y)
             continue;                             /* (the tower and the mast: the mast test's) */
@@ -293,7 +411,7 @@ static void points(void)
                 s32 push = h.dist > 8192 ? 8192 : h.dist;
                 fine = vadd(fine, vscale(h.n, push));
                 went += push / 256.0;
-                got = sg_station_hit(fine, &h);
+                got = felt(fine, &h);
             }
             double left = depth(fine.x / 256.0, fine.y / 256.0, fine.z / 256.0);
             if ((got && h.dist) || left > 4)      /* (4: the same band as for felt or not; the game's flats are whole units) */
@@ -385,17 +503,17 @@ static void walk_at(const char *what, double x, double y, double z, double vx, d
                     to_ring(p.x / 256.0, p.y / 256.0 + (i - 1) * 100, p.z / 256.0, &before[i][0], &before[i][1], &before[i][2]);
             p = vadd(p, v);
             V3 was_p = vsub(p, v);
-            int back = station_ring_turn(), ring = sg_ring_by(p);
-            for (int i = ring ? -1 : 0; i < 3; i++) {   /* (sw_tick's own loop, with sg_station_hit for all that penetrate asks) */
-                V3 off = v3(0, (i - 1) * (100 << FX), 0), q = vadd(p, off);
+            /* (sw_tick's own two loops: spacewalk.c's ring_walk if he is by the ring, then sg_station_hit for all that
+               penetrate asks) */
+            int back, ring = sg_ring_by(p, 100 + 24 + ((iabs(v.x) + iabs(v.y) + iabs(v.z)) >> FX), &back);
+            for (int i = ring ? -1 : 3; i < 6; i++) {
+                V3 off = v3(0, (i % 3 - 1) * (100 << FX), 0), q = vadd(p, off);
                 Hit h;
-                int came = !ring ? 0 : i < 0 ? sg_spoke_side(was_p, p, back, 100, &h) : sg_ring_came(vadd(was_p, off), q, back, &h);
-                if (i < 0 && !came)
-                    continue;
-                if (!came && !sg_station_hit(q, &h))
+                int came = i >= 3 ? sg_station_hit(q, &h) : i < 0 ? 2 * sg_spoke_side(was_p, p, back, 100, &h) : sg_ring_came(vadd(was_p, off), q, back, &h);
+                if (!came)
                     continue;
                 touched = 1;
-                s32 d = h.dist > 8192 && !came ? 8192 : h.dist;
+                s32 d = h.dist > 8192 && came != 2 ? 8192 : h.dist;
                 p = vadd(p, vscale(h.n, d));
                 s32 vn = vdot(v, h.n);
                 if (vn < 0)
@@ -453,6 +571,11 @@ static void walker(void)
             }
         walk_at("the walker went into a spoke's roof, slanting", 3000, over_roof(3000, 0, 60), 20, 0, -12, -9, -1);
         walk_at("the walker went into a spoke's roof, along it", 2400, over_roof(2400, -70, 40), -70, 9, -12, 0, 1);
+        /* a spoke's inner end, over the tower's roof: down onto its roof there, and out from the middle at its end */
+        walk_at("the walker went into a spoke's roof at its inner end", 940, over_roof(940, -40, 30), -40, 0, -12, 0, 1);
+        walk_at("the walker went into a spoke's roof at its very end", 890, over_roof(890, -30, 30), -30, 0, -20, 0, -1);
+        for (int lead = -60; lead <= 60; lead += 30)
+            walk_at("the walker went into a spoke's inner end", 700, 1215, lead, 9, 0, 0, -1);
         /* up under a spoke */
         for (int speed = 8; speed <= 40; speed += 16)
             walk_at("the walker went into a spoke's underside", 3500, over_roof(3500, 200, -230), -40 - 8.05 * (30.0 / speed + 1), 0, speed, 0, 1);
@@ -519,11 +642,13 @@ int main(void)
         flights();
         points();
     }
+    looks();
     carried();
+    tumbling();
     walker();
     turn_ring(777);
     medal();
-    printf("deepest any hull point got on the way: %.1f; any of the walker's: %.1f\n", worst_depth, walker_deepest);
+    printf("deepest any hull point got on the way, nose first: %.1f; lying any way: %.1f; any of the walker's: %.1f\n", worst_depth, worst_any, walker_deepest);
     if (failures)
         printf("%d failures\n", failures);
     return failures != 0;
