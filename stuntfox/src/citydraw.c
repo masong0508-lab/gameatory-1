@@ -316,8 +316,32 @@ static void draw_box(const Box *b)
 #endif
         r_poly(top, 4, COLOR(m, 3, f), -1, 0);
     }
-    if (deck && cy < y0)                        /* under a deck: its underside, in shadow */
-        quad(c000, c100, c101, c001, COLOR(m, 0, f), 0);
+    if (deck && cy < y0) {                      /* under a deck: its underside, in shadow */
+        int under = COLOR(m, 0, f);
+        V3 un[4] = {c000, c100, c101, c001};
+#ifdef LOOK_UNDERSIDE
+        /* (the material's flat colour made the underside of a bridge blue and of a lawn on a deck green: a
+           material says what the top is to walk and drive on, not what the slab is built of. The darkest shade
+           of the tile its sides wear instead, or of the tile on top where the sides have none. And as the tops
+           above: side by side they left single pixels of the sky between them, so each grows by about a pixel) */
+#ifdef SPD_AB
+        if (!(spd_off & 1u << 29))
+#endif
+        if (tex_on && m != M_STUNT) {
+            int t = 0xffff;
+            for (int k = 0; k < 16 && t == 0xffff; k += 4)
+                t = bt[k] != 0xffff ? bt[k] : bt[k + 1];
+            if (t == 0xffff)
+                t = (world.lower_dtex && box_no < world.first_upper_box ? world.lower_dtex : world.dtex)[b->x0 * CITY + b->z0];
+            under = tile_color(t, 0, under);
+            s32 g = 6 + (centre.z > 0 ? centre.z >> 7 : 0);
+            if (g > 120) g = 120;
+            un[0] = cadd(c000, -g, 0, -g), un[1] = cadd(c100, g, 0, -g);
+            un[2] = cadd(c101, g, 0, g), un[3] = cadd(c001, -g, 0, g);
+        }
+#endif
+        r_poly(un, 4, under, -1, 0);
+    }
     int nx = b->x1 - b->x0, nz = b->z1 - b->z0;
     if (cx > x0 + w && !(hid & 1) && !(deck && buried(x0 + w + 8, mz, yt)))
         side((V3[4]){c100, c101, c110, c111}, az, d, y0, yt, side_cover(b->x1, b->z0, 0, 1, nz), m, 2, f, bt + 4);

@@ -52,12 +52,14 @@ void r_poly_tex(const V3 *v, int n, int color, int key, int bg, int type, const 
 /* The city's look (round 3): ONE switch for each change to the picture. On in the GBA game only: the PS1 disc keeps
    the picture it had until each is checked there (define it for the PS1 here; what each needs is said where it is
    used), and the tests that build this for the host check the old submissions. In an A/B build (-DSPD_AB) a bit of
-   spd_off turns a change off again: 0x10000 LOOK_ISLAND, 0x20000 LOOK_CORNERS, 1 << 28 LOOK_WALL_END (render.c's
-   list at spd_off still names 0x40000 for the last: that bit is no longer this work's). */
+   spd_off turns a change off again: 0x10000 LOOK_ISLAND, 0x20000 LOOK_CORNERS, 1 << 28 LOOK_WALL_END, 1 << 29
+   LOOK_UNDERSIDE (render.c's list at spd_off still names 0x40000 for the wall's end: that bit is no longer this
+   work's). */
 #if defined(MERGE) && defined(__arm__) && !defined(PS1)
 #define LOOK_ISLAND               /* the island's ground cut exactly at the screen's sides (r_ground; citydraw.c world_draw) */
 #define LOOK_CORNERS              /* a building's eight corners, each from one sum (citydraw.c draw_box, wall) */
 #define LOOK_WALL_END             /* a wall's end past the tiles' reach grown half a pixel (citydraw.c wall) */
+#define LOOK_UNDERSIDE            /* a deck's underside in the dark shade of its own tiles, not its material's (citydraw.c draw_box) */
 #endif
 #ifdef LOOK_ISLAND
 /* the level ground from (0, 0) to (e, e) at height 0 as a background floor polygon (type PT_FLOOR, info its TexFloor),
