@@ -7,7 +7,7 @@ usage: place.py NATDIR COLD_HOST OUT.ld OUT.h
 With sf3 and the PS1 ragdoll solver off (B2: Stunt Fox draws its own picture and runs its own ragdolls), their RAM holds native Stunt Fox:
   R3  the renderer region 0x80199000..0x801b0000 after the PPU code that lives there (-DPP_INSF): code only (no data: a guest read of a
       host address there would be folded into VRAM by rt.c vram_over)
-  R2  the ragdoll region 0x80165000..0x8017a000 (after the page cache), before the runtime's page-frame table (.dl.bss.pg_fr): code only
+  R2  the ragdoll region R2_LO..0x8017a000 (after the page cache), before the runtime's page-frame table (.dl.bss.pg_fr): code only
   R1  from SF_NAT_LO up to 0x80119000: the rest of the code, all read-only data, the entry table, the initial image of .data; it covers
       the renderer's world window and buffers (unused without sf3) and the top cold groups: SF_NAT_LO is a cold-group boundary and
       rt.c cold_find interprets every group that reaches it (never loads it over native code)
@@ -40,7 +40,15 @@ def main():
         n, t, size, al = line.split()
         secs.append((n, t, int(size), max(1, int(al))))
     ro = [s for s in secs if s[0].startswith(('.rodata', '.lit'))]
-    caps = {'R3': 0x801b0000 - 0x80199000 - 0x2400 - 0x1800, 'R2': 0x8017a000 - 0x80165000 - 0x1000 - 0x40}
+    # R2 starts where the ROM page cache ends (the physical-iso step: the cold table and the 61 resident pages from 0x8011c000, then
+    # 8 slots of 4 KiB): 0x80165000 when this was written, 0x80164000 on test discs 10 to 13, whose cold tables are smaller.  Counted
+    # from 0x80165000, the last 4 KiB of R2 stayed empty while R1 pushed native code a cold group lower (test disc 13: 2,146 bytes too
+    # many, one more 16 KiB of Payback's translated code interpreted).  A bigger cold table moves the cache and R2 up again: the
+    # linker script below then fails the build (R2 past 0x8017a000, or the cache past R2's start), and R2_LO=0x80165000 builds it.
+    r2_lo = int(os.environ.get('R2_LO', '0x80164000'), 0)
+    if r2_lo & 0xfff or not 0x80160000 <= r2_lo <= 0x80166000:
+        raise ValueError('R2_LO must be a 4 KiB boundary just after the page cache (0x80164000 or 0x80165000)')
+    caps = {'R3': 0x801b0000 - 0x80199000 - 0x2400 - 0x1800, 'R2': 0x8017a000 - r2_lo - 0x1000 - 0x40}
     if cache_sizes['r3'] or scalar_sets:
         caps['R3'] -= cache_sizes['r3'] + scalar_sets * 16 + 16
     where, used = pack_text(secs, caps)
@@ -177,7 +185,7 @@ SECTIONS{ . = 0x80010000;
  . = ALIGN(16); __dlbss_start = .; .dlbss : { *(.dl.bss*) *(.dl.sbss*) } __dlbss_end = .;
  . = ALIGN(16); .got : { *(.got*) } __native_got_end = .;
  ASSERT(__ps1_pcache_end <= __doll_start, "ROM page cache overlaps native Stunt Fox (R2)")
- ASSERT(. <= 0x8017a000, "native Stunt Fox (R2) overlaps PPU scratch")
+ ASSERT(. <= 0x8017a000, "native Stunt Fox (R2) overlaps PPU scratch (the page cache ends later than merged/place.py R2_LO)")
  . = 0x8017a000; .ppuscratch (NOLOAD) : {
    __ppu_start = .; . += 0x1000;
    __veneer_scratch = .; . += 0x1000;
