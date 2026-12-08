@@ -2,7 +2,7 @@
 @ and in space there is a lot of it (a hundred letters a frame in the hangar's menu). The same pixels
 @ as draw2d.c's glyph_ref, a pair at a time: VRAM takes halfwords.
     .syntax unified
-    .section .iwram, "ax"
+    .section .iwram4, "ax"
     .arm
 
 @ void glyph(u8 *at, const u32 *g, const u32 *lut)
