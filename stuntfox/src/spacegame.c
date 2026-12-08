@@ -464,7 +464,9 @@ V3 sg_pad(void) { return vadd(station_pos, v3(0, BAY_Y0 + 110, BAY_PAD_Z)); }
 
 static u8 menu, cursor, dock_stage, confirm;    /* confirm: 1 + the shipyard line a second A buys */
 static s32 st_t;                   /* ticks in this state */
-static s32 turn_from;
+static s32 turn_from;              /* the pad's turn; in the beam's first stage, not 0 once its way to the side is seen clear
+                                      (only 0 or 32768 is ever put in it: the compiler keeps it in one byte) */
+static int dock_line(V3 p, V3 w);
 
 void sg_init(void)
 {
@@ -526,7 +528,8 @@ int sg_select(Ship *s)
     if (dist(vsub(ship_at(s), station_pos)) > 12000)
         return 0;
     sg_state = SG_DOCKING;
-    dock_stage = ship_at(s).z - station_pos.z < HUB_HZ + 1200 ? 0 : 1;
+    V3 rel = vsub(ship_at(s), station_pos);      /* (in front of the mouth and nothing in the way: straight to it) */
+    dock_stage = rel.z >= HUB_HZ + 1200 && dock_line(rel, v3(0, (BAY_Y0 + BAY_Y1) / 2, HUB_HZ + 3000)) ? 1 : 0;
     st_t = 0;
     note("Tractor beam locked on. Docking...");
     return 1;
@@ -581,6 +584,8 @@ static int dock_under(V3 p)                      /* over or under the hub or a s
 static int dock_blocked(V3 p)
 {
     s32 ax = iabs(p.x), az = iabs(p.z), q = imax(imax(ax, az), (ax + az) * 11585 >> 14);
+    if (q >= 7000 || p.y <= ST_KEEL_Y - 400 || p.y >= ST_MAST_Y + 400)
+        return 0;                                /* (out past all of them) */
     return (q < 7000 && p.y > 300 && p.y < 1650)                                              /* the ring, the spokes */
         || (ax < HUB_HX + 400 && az < HUB_HZ + 400 && p.y > -HUB_HY - 400 && p.y < HUB_HY + 400)  /* the hub */
         || (ax < ST_WING_X + 400 && az < ST_WING_Z + 400 && p.y > ST_WING_Y0 - 400 && p.y < HUB_HY + 400)
@@ -588,12 +593,17 @@ static int dock_blocked(V3 p)
         || (q < ST_TOWER_R + 400 && p.y > 0 && p.y < ST_TOWER_Y + 400) || (q < 480 && p.y > 0 && p.y < ST_MAST_Y + 400);
 }
 
+static int dock_line(V3 p, V3 w)                 /* the straight way from p to w keeps out of them all */
+{
+    for (int i = 0; i <= 32; i++)
+        if (dock_blocked(v3(p.x + (w.x - p.x) * i / 32, p.y + (w.y - p.y) * i / 32, p.z + (w.z - p.z) * i / 32)))
+            return 0;
+    return 1;
+}
+
 static V3 dock_way(V3 p, V3 w)
 {
-    int clear = 1;
-    for (int i = 0; i <= 32 && clear; i++)
-        clear = !dock_blocked(v3(p.x + (w.x - p.x) * i / 32, p.y + (w.y - p.y) * i / 32, p.z + (w.z - p.z) * i / 32));
-    if (clear)
+    if (dock_line(p, w))
         return w;
     s32 ax = iabs(p.x), az = iabs(p.z), q = imax(imax(ax, az), (ax + az) * 11585 >> 14);
     if (q >= DOCK_OUT - 200)                     /* out past the ring: to the waypoint's height, then round to the side */
@@ -614,7 +624,11 @@ static void docking(Ship *s)
     V3 rel = vsub(ship_at(s), station_pos);
     V3 mouth = vadd(station_pos, v3(0, (BAY_Y0 + BAY_Y1) / 2, HUB_HZ + 3000));
     if (dock_stage == 0) {                       /* round the side, clear of the hub (and the ring, its spokes, the wings) */
-        V3 side = v3(rel.x >= 0 ? 4600 : -4600, -150, HUB_HZ + 3000), t = dock_way(rel, side), d = vsub(t, rel);
+        if (st_t == 1)
+            turn_from = 0;                       /* (the beam's first tick: its way not yet seen clear) */
+        V3 side = v3(rel.x >= 0 ? 4600 : -4600, -150, HUB_HZ + 3000), t = turn_from ? side : dock_way(rel, side), d = vsub(t, rel);
+        if (t.x == side.x && t.y == side.y && t.z == side.z)
+            turn_from = 32768;                   /* (seen clear: on along that line it stays clear, and is not looked at again) */
         if (iabs(d.y) > iabs(d.x) + iabs(d.z))  /* lifted or lowered: the nose stays level, toward the side (never straight up) */
             d = v3(side.x - rel.x, 0, side.z - rel.z);
         if (d.x | d.y | d.z)
