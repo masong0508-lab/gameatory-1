@@ -119,11 +119,13 @@ extern u32 spd_off, spd_off2;          /* (render.c: an A/B build's bits that tu
 #define CAM_ROOMY (!(spd_off2 & 128))  /* (the Arwing's camera kept clear of the buildings and the ground, cam_room) */
 #define CAM_HIDE (!(spd_off2 & 256))   /* (the Arwing left out with the camera in it, draw_ship) */
 #define DEAD_CAM (!(spd_off2 & 4096))  /* (the shot-down Arwing's camera eased and turned to the bay, camera_update) */
+#define TOW_HOLD (!(spd_off2 & 16384)) /* (the camera held over the roofs while the tow lifts a wreck up out of a street) */
 #else
 #define CAM_RULES 1
 #define CAM_ROOMY 1
 #define CAM_HIDE 1
 #define DEAD_CAM 1
+#define TOW_HOLD 1
 #endif
 #define CANARY 0x4b454550          /* "KEEP" */
 
@@ -1455,7 +1457,37 @@ static void camera_update(const u8 *me)
                 up = vnorm(vadd(up, v3(0, up.y >= ONE / 2 ? ONE : up.y > 0 ? 2 * up.y : 0, 0)));
                                                        /* and on over a loop, all of it (no flip at the top) */
         }
-        camera_look(vshr(ship.b.pos, FX), fwd, up, 950, height, 110, 250, turn >= 0 ? 2 : 1);
+        /* Shot down in a street, the tow lifted the wreck up past the walls with the camera close behind it, or pulled
+           in to it by the walls between: a few of their tiles over the whole picture, other ones every picture, lighter,
+           darker. Now the camera waits over the roofs where it will be when the wreck is up out of the street, looking
+           where it will look then, still, and the wreck comes up into the picture; then on with it from there */
+        V3 at = vshr(ship.b.pos, FX), from = at, c = at, rel = at;
+        s32 hy = 0;
+        if (turn >= 0 && TOW_HOLD && sg_tow_lift(&from)) {
+            for (int i = -1; i <= 1; i++)              /* (the roofs round the wreck and under the camera's place) */
+                for (int j = -1; j <= 2; j++) {
+                    s32 g = world_ground(from.x + i * CELL, from.z + j * CELL) + 300;
+                    if (g > hy)
+                        hy = g;
+                }
+            s32 z = cam_zoom < ZOOM_NEAR ? ZOOM_NEAR : cam_zoom;
+            rel = v3(0, 250 * z * z >> 16, 950 * z >> 8);     /* (camera_look's, by the bay's way: sg_tow_turn) */
+            c = vadd(v3(from.x, hy, from.z), rel);
+        }
+        int hold = hy - from.y >= 1000;
+        if (hold && at.y >= hy && cam.pos.x == c.x && cam.pos.y == c.y && cam.pos.z == c.z)
+            cam_off = vsub(c, at);                     /* (up: on from where it waited) */
+        camera_look(at, fwd, up, 950, height, 110, 250, turn >= 0 ? 2 : 1);
+        if (hold && at.y < hy) {
+            cam_off = vsub(c, at);
+            cam_sm = ONE;                              /* (from all the way out, then) */
+            V3 target = vadd(v3(from.x, hy + 110, from.z), vscale(vnorm(v3(0, 250 - rel.y, -rel.z)), 250));
+            cam.pos = c;
+            cam.m.f = vsub(target, c);
+            cam.m.u = level;
+            morth(&cam.m);
+            cam.m.r = v3(-cam.m.r.x, -cam.m.r.y, -cam.m.r.z);
+        }
     } else if (me) {
         M3 m;
         myaw(&m, entity_heading(me));

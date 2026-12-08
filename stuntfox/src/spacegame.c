@@ -2931,3 +2931,16 @@ s32 sg_tow_turn(void)
     tow_len = 0;                                 /* (past the mouth: a docking of the player's is not the tow's) */
     return -1;
 }
+
+/* For the camera (merge.c camera_update): 1 while the tow lifts the wreck up over the city's roofs, before it goes
+   along (tow_clear), with *from the place the beam took it up from */
+int sg_tow_lift(V3 *from)
+{
+    if (sg_state != SG_DEAD || st_t <= TUMBLE || tow_len < 90)
+        return 0;
+    V3 to = vadd(station_pos, v3(0, (BAY_Y0 + BAY_Y1) / 2, HUB_HZ + 4500));
+    if ((st_t - TUMBLE) * ONE / tow_len >= tow_clear(to.y - tow_from.y))
+        return 0;
+    *from = tow_from;
+    return 1;
+}
