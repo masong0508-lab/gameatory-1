@@ -329,6 +329,20 @@ int main(int argc, char **argv)
         fprintf(stderr, "%ld pixels where a border moved, in %ld views\n", borders, seen);
         return 1;
     }
+    /* Corona City by night (space.c sky_draw sets pl_night): the air's ring is the night's deep blue, by day the map's own */
+    pl_set(1);
+    cam.pos = (V3){65536, 9000, 65536};
+    look(0, -16000, 0);
+    for (int night = 0; night < 2; night++) {
+        pool_at = __pool_a;
+        npoly = nbg = 0;
+        pl_night = night;
+        if (!pl_begin(9000) || fr->lay[0].col != (night ? RING_NIGHT : pl_ring[1][0])) {
+            fprintf(stderr, "the air's ring by %s: colour %d\n", night ? "night" : "day", fr ? fr->lay[0].col : -1);
+            return 1;
+        }
+    }
+    pl_night = 0;
     return bad != 0;
 }
 '''

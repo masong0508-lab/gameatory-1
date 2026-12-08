@@ -21,8 +21,12 @@
 enum { K_NONE, K_BANDS, K_HEMI, K_RINGS };   /* the sky and planet: bands only; the sky's bands down to the horizon, the disc over them
                                                 (the atmosphere's cone is a hemisphere while PL_HA is not under us); the full rings */
 
-u8 pl_cover, pl_hide;
+u8 pl_cover, pl_hide, pl_night;
 u16 pl_on;                         /* this map's cover height (pl_set) */
+/* By night the air's ring (by day pl_ring's first, a pale blue between the sky and the disc) is the deep blue the night sky
+   meets space with (space.c: sky_ramp[sky_space[4]], 0,3,18 in the night palette): a faint glow over the night sky's own
+   horizon (0,2,15) low down, and no ring of day's blue round the planet from space. */
+#define RING_NIGHT 202
 
 typedef struct { s16 ca, sa; u16 col; } Layer;
 /* what one frame's planet needs, from pl_begin to pl_draw: in the polygon pool (r_scratch), not in the keep, which is nearly full */
@@ -153,7 +157,7 @@ int pl_begin(s32 alt)
     f->e1 = v3(cam.m.r.x, cam.m.u.x, cam.m.f.x);
     f->e2 = v3(cam.m.r.z, cam.m.u.z, cam.m.f.z);
     const u8 *rc = pl_ring[map_now];
-    f->lay[0] = (Layer){ca2, sa2, rc[0]};
+    f->lay[0] = (Layer){ca2, sa2, pl_night ? RING_NIGHT : rc[0]};
     f->lay[1] = (Layer){ca, sa, rc[2]};
     f->full = covers(&nd, ca) ? 1 : alt > PL_HA && covers(&nd, ca2) ? 2 : 0;
     f->kind = alt < ALT_B ? K_BANDS : alt <= PL_HA ? K_HEMI : K_RINGS;

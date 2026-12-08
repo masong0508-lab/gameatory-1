@@ -168,6 +168,7 @@ void sky_draw(s32 alt)
 #ifdef MERGE
     /* from a few thousand units up the planet takes over below the horizon: the sky above it, the
        planet's rings (planet.c) over that, the whole screen covered by one or the other */
+    pl_night = night;
     if (pl_begin(alt)) {
         pl_draw(cols, bounds);
         return;

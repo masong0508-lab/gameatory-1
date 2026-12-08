@@ -55,8 +55,9 @@ int main(void) {
 #include "gba.h"
 #define MERGE
 static int sky_step = -1, sky_pending = -1, planet, calls, by_night;
+static u8 pl_night;                 /* (planet.c: the planet's air ring by night) */
 #define NIGHT_SKY by_night
-static int pl_begin(s32 alt) { (void)alt; return planet; }
+static int pl_begin(s32 alt) { (void)alt; assert(pl_night == by_night); return planet; }
 static void r_sky(const u16 *c, const s32 *b, int n, int drawn) {
     const u16 sea[] = {0x100|194, 0x100|195, 0x100|197, 0x100|198};
     /* by night (Corona City): black overhead to a deep blue at the horizon, and the sea the black of its night water */

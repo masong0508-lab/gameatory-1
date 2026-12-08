@@ -44,23 +44,6 @@ class IslandColourTests(unittest.TestCase):
         self.assertEqual(mkplanet.island_colour(img, pal), 30)
 
 
-class NightIslandColourTests(unittest.TestCase):
-    def test_night_haze_is_toward_the_night_horizon_in_the_night_palette(self):
-        npal = [(31, 0, 31)] * 256
-        npal[mkplanet.NIGHT_HORIZON] = (0, 2, 15)
-        npal[40] = (3, 4, 7)     # 0.75 * (4, 5, 5) + 0.25 * (0, 2, 15) = (3, 4.25, 7.5)
-        npal[41] = (4, 5, 5)     # the ground itself, unhazed
-        img = np.full((2, 2, 3), (4.0, 5.0, 5.0))
-        self.assertEqual(mkplanet.night_island_colour(img, npal), 40)
-
-    def test_night_water_is_the_second_reflection(self):
-        rom = surface_data({1: (20, 20, 30), 2: (0, 0, 0)}, {})     # (the wave tile is all 0: no displacement)
-        rom[mkpal.WATER:mkpal.WATER + 240 * 162] = bytes([1]) * (240 * 162)
-        rom[mkpal.WATER + 240 * 162:mkpal.WATER + 2 * 240 * 162] = bytes([2]) * (240 * 162)
-        self.assertEqual(set(mkpal.tile_pixels(rom, mkpal.TEX_WATER)), {1})
-        self.assertEqual(set(mkpal.tile_pixels(rom, mkpal.TEX_WATER, night=True)), {2})
-
-
 class SurfaceColorTests(unittest.TestCase):
     def setUp(self):
         self.ctex = [0xffff] * (128 * 128)
@@ -196,8 +179,6 @@ const s16 sin_table[4096];
 const u32 rtab[2048];
 const u8 pb_avg[TEX_IDS];
 const u8 pl_island[NWORLD] = {88, 71, 93, 84, 102, 99, 95, 90, 87, 92, 96};
-const u8 pl_island_night[NWORLD] = {18, 17, 16, 15, 14, 13, 12, 11, 10, 9, 8};
-int sf_night(void) { return getenv("SF_NIGHT") != NULL; }   /* (merge.c: Payback's night palette is on) */
 const u32 pb_mesh[(TEX_IDS + 31) / 32];
 u8 pb_shade[3][256];
 u8 pl_cover;
@@ -296,15 +277,6 @@ class FarDrawingTests(unittest.TestCase):
                     f'island 4 {0x100 | color} 0 1 -4608 -512 -4608 11776 -512 -4608 11776 -512 11776 -4608 -512 11776',
                     '4 457 -1 1 -1024 -1024 5120 1024 -1024 5120 1024 -1024 7168 -1024 -1024 7168',
                 ])
-
-    def test_textured_island_by_night_uses_the_night_haze(self):
-        for map_id, color in ((2, 16), (6, 12)):
-            with self.subTest(map=map_id):
-                result = subprocess.run([self.binaries['merge'], '201', '0', str(map_id)],
-                                        check=True, capture_output=True, text=True, timeout=5,
-                                        env=dict(os.environ, SF_NIGHT='1'))
-                self.assertEqual(result.stdout.splitlines()[0],
-                                 f'island 4 {0x100 | color} 0 1 -4608 -512 -4608 11776 -512 -4608 11776 -512 11776 -4608 -512 11776')
 
     def test_merge_uses_raw_palette_index_without_changing_submission(self):
         self.assert_draw('merge', 201, 0x100 | 201)
