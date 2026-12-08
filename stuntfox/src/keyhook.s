@@ -44,7 +44,9 @@ sf_frame:
 
 @ In place of Payback's cap on the people and traffic it adds (at 0x080039fc, 0x08003b20, 0x08003b98:
 @ the list's last index under min(0x02001dfc + 8, 20)): that cap, moved by GAME SETTINGS'
-@ traffic (traffic_add, 8 = as it was; anything past 20, as in memory not ours yet, counts as 8).
+@ traffic (traffic_add, 8 = as it was; anything past 20, as in memory not ours yet, counts as 8),
+@ and 0 while the byte after it is set (merge.c: the player is in space, where nobody down there is
+@ seen: nobody is added, and those there go as they always do).
 @ Keeps r0 (the tries) and r2 (the count), returns the cap in r3, as the code it stands in for.
     .section .text.sf_hook_traffic, "ax"
     .global sf_hook_traffic
@@ -63,7 +65,12 @@ sf_hook_traffic:
     movs r1, #8
 2:  adds r3, r1
     subs r3, #8
-    bx lr
+    ldr r1, =traffic_add
+    ldrb r1, [r1, #1]
+    cmp r1, #0
+    beq 3f
+    movs r3, #0
+3:  bx lr
     .pool
 
 @ Payback's native actor step is capped at 19/120 s. A slower rendered frame

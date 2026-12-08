@@ -83,6 +83,14 @@ const u8 pl_cld[11][24] = {{0}};
 const s16 pl_sun[11][3] = {{0,0,1}, {0,0,1}};
 u8 opt_planet = 1, sp_map;
 static const s16 sun[3] = {0, 0, 1};
+/* The patch's scratch record: 692 bytes on target and 704 on 64-bit hosts as first delivered. The GBA's also carries
+   the marks of the tiles it leaves out (planet.c: sixteen rows, the disc's colour and the switch): 36 bytes more on
+   target, 32 on a 64-bit host. Independent constants, for the pool oracles below. */
+#ifdef PS1
+#define PATCH_BYTES (sizeof(void *) == 4 ? 692 : 704)
+#else
+#define PATCH_BYTES (sizeof(void *) == 4 ? 728 : 736)
+#endif
 static uint64_t geometry_hash = UINT64_C(1469598103934665603);
 static void capture_geometry(void);
 
@@ -513,7 +521,7 @@ static int foreground_pool_capacity(void)
     focal = FOCAL_NORMAL;
     map_now = 1;
     patch(&c);
-    int remaining = capacity - (sizeof(void *) == 4 ? 692 : 704);
+    int remaining = capacity - (int)PATCH_BYTES;
     for (int i = 0; i < nbg; i++)
         remaining -= 4 + 4 * polygon(i)->n;
     const int quad_bytes = 20;
@@ -540,9 +548,9 @@ static int foreground_pool_capacity(void)
 static int frame_pool_capacity(int high)
 {
     /* Valid initial free sizes in the production pool differ by 64 bytes per
-       modified-cell slot. The baseline patch consumes 692 bytes on target and
-       704 on 64-bit hosts. Use those independent constants for the oracle. */
-    const int patch_bytes = sizeof(void *) == 4 ? 692 : 704;
+       modified-cell slot. The patch consumes PATCH_BYTES (above): independent
+       constants for the oracle. */
+    const int patch_bytes = PATCH_BYTES;
     const int altitude = high ? 35000 : 14000;
     const u16 cols[7] = {1,2,3,4,5,6,7};
     const s32 bounds[6] = {12000,8000,4000,0,-4000,-8000};
