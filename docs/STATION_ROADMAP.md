@@ -131,3 +131,52 @@ collision and campaign data are unchanged. The host comparison exercises
 The contract and travel boards no longer advertise an unavailable A action,
 and the holo map still shows the space-walk page navigation when the campaign
 is inactive. New prompt combinations are checked for text width and actions.
+
+## December 8, round 3: the inside, a full tour
+
+A picture tour of all ten rooms (several spots and facings each), every talk screen, the crew files, the City Board,
+the save desk, the looks and the windows, on a dev build of main `95b69bb`, with a frame-by-frame scan for pictures that
+go A, B, A while standing and walking. All of it is emulator-only (mGBA through libmgba); nobody has looked on a phone.
+
+Fixed (stationdraw.c, station.c, stgeo.py, stwords.py; tests in `tests/content/test_station.py` and the station emulator test):
+- Flicker: the `A:` prompt bar popped up for one picture when the pilot brushed the reach of a thing, and dropped for one
+  picture between two things side by side. A thing is now offered after 8 ticks in reach and stays 20 ticks after; A only
+  does what the bar says while that thing is in reach. Worst walking A,B,A area 1,828 -> 67 pixels (workshop), 1,344 -> 34
+  (ops), 1,434 -> 94 (quarters). Crew turn to the pilot by degrees (a figure flipped between two headings for a pilot
+  walking along the turn line). Standing still: no picture changes in 120 frames in any room.
+- HUD: the credits and the room's name on tabs (grey credits on grey or tan walls could not be read, nor the orange name on
+  the trophy hall's tan or the quarters' grey, and the deck's stars ran into it); a screen's keys on a strip; no room labels while
+  a screen is open; medal boxes, act dots and the holo map's marks and frame drawn to the pixel (they ran into bars; six
+  medals a city); a chapter's brief laid out to fit its box (36 letters a row, three rows where two do not fit, the acts
+  two pixels lower under a third row); message and log previews end on a whole word.
+- Labels: crew names hang over each figure's own top (one height put names on the tall ones' heads); marks and labels kept
+  out of the row of the room's name; BRIEFING and the comms console's name moved off the planet's limb and the amber
+  screens; a name in reach rises over the pilot's head.
+- Rooms: side walls end a little behind the back wall (single pixels of the clear showed at a T junction in ops); the
+  trophy hall's upper wall and the quarters' left panel in their room's colour family.
+- Words: the Ace mode lines (Kestrel, Rook, Kestrel's log) now say what Ace mode does in the game (her board pays again,
+  300 a lap; nothing makes foes tougher); Kestrel's lap count agrees between her talk, log and file; the roster's count;
+  the old channel's tape (Juno does not know who pings it); the pilot's file (he did not join before the station was
+  bought); Quill's file (forty years of his ledgers, not of the station's); one spelling, one full stop, a console's name.
+  Nobody talks about their own ears, tail or fur (checked again).
+
+Speed, measured (dev builds, emulator only; walking right to the far end and back, a quarter of the time also in depth;
+game frames a second from the game's own frame counter): every room already walks at 30 or more, so nothing was changed for
+speed. Average / slowest second: HUB 34.2 / 31, OPS 32.4 / 31, WORKSHOP 34.3 / 31, NAV 34.0 / 32, LOUNGE 33.1 / 32,
+TROPHY 34.3 / 32, COMMS 35.7 / 35, QUARTERS 35.9 / 32, DECK 33.8 / 33. The slowest 250-unit stretches are 30.3 to 31
+(the middle of the hub, the trophy hall's east end). On one walk along each room that never leaves it, main `95b69bb` and
+this round's build agree within 0.1 frames a second in every room before the room's name got its tab; the tab costs 0.04 to
+0.2 frames a second (it is filled on every drawn picture). The station emulator test's own walking numbers (average /
+slowest second) on the final build: HUB 32.7 / 32, OPS 33.3 / 32, WORKSHOP 34.0 / 32, NAV 33.3 / 32, LOUNGE 33.7 / 32,
+TROPHY 33.0 / 32, COMMS 35.7 / 35, QUARTERS 33.0 / 32, DECK 34.7 / 33 (260 checks, 0 failed).
+
+Left as it is, and why:
+- The idle help line (`L: MENU ...`) stays on the floor without a strip: a strip there would hide the pilot's feet.
+- The workshop's Arwing fin looked drawn over the paint drum in a small picture; at full size the drum hides the fin's
+  foot correctly and only the fin's tip shows over it. Not a bug.
+- In the walking scan one picture showed the screen split at a row (the rows above from one picture, those below from the
+  next) for one video frame: the page changed in mid scan-out. The station draws into the back page and the flip is
+  timed outside its code; it is not a flash, and how often it happens was not measured.
+- Not checked: the PS1 station, a phone, audio.
+
+Next: the outside leftovers above, the phone check, and a reread of the talks by someone who has not read them before.
