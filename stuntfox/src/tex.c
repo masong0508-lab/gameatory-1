@@ -1536,7 +1536,9 @@ HOT void tex_wall(u8 *back, const s16 *xy, int n, const TexWall *t, int color)
     }
 }
 
-#ifdef LOOK_FAR
+#endif
+/* (MERGE's block ends right after tex_wall as it did: ps1/merged/sfwall.py copies tex_wall up to that #endif) */
+#if defined(MERGE) && defined(LOOK_FAR)
 /* The far ground (round 3). Past the tiles' reach the ground was the island polygon's one flat colour, with lots and
    far patches as flat rectangles on it: from the air the streets and blocks were gone. Now each 2 x 2 pixel block of
    the ground there takes its city cell's colour from the far map (tools/mkfarmap.py: per map four levels of cells,
@@ -2735,6 +2737,4 @@ void tex_far_ground(void)
 #undef FAR_G
 #undef FAR_GT
 }
-#endif
-
 #endif
