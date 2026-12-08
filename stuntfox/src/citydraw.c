@@ -58,12 +58,11 @@ extern u32 spd_off2;
 #endif
 #ifdef MERGE
 /* On the ground the city goes by sector (a whole 8-cell sector once its middle is within the reach less 4096), and with
-   GAME SETTINGS' Draw distance on Far or Max the tall buildings of the sectors not drawn come in too, within SIZE_FAR / 256
-   of their size (world_size, box_out): driving, a tall block no longer comes in filling half the screen from one picture
-   to the next (27 straight drives on 9 maps, emulator: the biggest such jump 48 % of the screen by sector, 3 % so), but
-   it costs about 15 % in the streets, so it is not the default. (The rules by building all round, world_even, and with
-   what is near, world_near, are kept for checks: each building at its own distance still had tall blocks come in late
-   and large, and the near ring hardly helped) */
+   GAME SETTINGS' Draw distance on Far or Max the tall buildings and ramps of the sectors not drawn come in too, within
+   SIZE_FAR / 256 of their size (world_size, size_out): driving down a street, a tall block no longer comes into the
+   picture all at once two to five cells ahead, but it costs about a tenth more, so Normal and Near go by sector alone.
+   (The rules by building all round, world_even, and with what is near, world_near, are kept for checks: each building
+   at its own distance still had tall blocks come in late and large, and the near ring hardly helped) */
 #define SIZE_FAR 1280
 #define SIZE_DEFAULT (draw_k > 256 ? SIZE_FAR : 0)
 #ifdef SPD_AB
@@ -114,18 +113,20 @@ static int item_out(const u8 *r, s32 reach)
 }
 
 #ifdef MERGE
-/* In a sector not drawn: is a building past both the reach near (each way) and its own reach by size, f / 256 of the larger
-   of its height and half its length (no further than cap)? A tall block or a long bridge then comes into the picture where
-   it is still small in it, not when its sector does */
-static int box_out(const Box *b, s32 near, s32 f, s32 cap)
+/* In a sector not drawn: is a building or a ramp (r: its cells x0, z0, x1, z1), s high, past both the reach near (each
+   way) and its own reach by size, f / 256 of the larger of s and half its length (no further than cap)? A tall block, a
+   long bridge, a deck high over a street or a high bank then comes into the picture where it is still small in it, not
+   when its sector does (s 0 or less: no higher than the street, nothing to see from afar) */
+static int size_out(const u8 *r, s32 s, s32 near, s32 f, s32 cap)
 {
-    s32 cx = (b->x0 + b->x1) * (CELL / 2) - cam.pos.x, cz = (b->z0 + b->z1) * (CELL / 2) - cam.pos.z;
-    s32 len = (b->x1 - b->x0 > b->z1 - b->z0 ? b->x1 - b->x0 : b->z1 - b->z0) * CELL;
+    s32 cx = (r[0] + r[2]) * (CELL / 2) - cam.pos.x, cz = (r[1] + r[3]) * (CELL / 2) - cam.pos.z;
+    s32 len = (r[2] - r[0] > r[3] - r[1] ? r[2] - r[0] : r[3] - r[1]) * CELL;
     cx = cx < 0 ? -cx : cx, cz = cz < 0 ? -cz : cz;
     s32 d = (cx > cz ? cx : cz) - (len >> 1);
     if (d <= near)
         return 0;
-    s32 s = b->h - b->base * 64;
+    if (s <= 0)
+        return 1;
     if (f < 0)
         f = -f;                                 /* (checks only: by its height alone) */
     else if (s < len >> 1)
@@ -1259,8 +1260,8 @@ int world_near(void)
     return NEAR_REACH * draw_k >> 8;
 }
 
-/* By sector on the ground: the buildings of the sectors not drawn within this / 256 of their size are drawn too (box_out),
-   0: none */
+/* By sector on the ground: the buildings and ramps of the sectors not drawn within this / 256 of their size are drawn
+   too (size_out), 0: none */
 static int world_size(void)
 {
     if (!SIZE_REACH || EVEN_REACH || view_cut || vg_far || vg_drawn <= 0 || (pl_cover && view_alt > pl_on && PATCH_CUT))
@@ -1491,7 +1492,7 @@ void world_draw(void)
             int scut = cut, spatch = patch, ring = 0, past = 0;
             s32 sreach = reach;
             if (near || sizef) {
-                /* (a sector past the reach by sector: only what is near, world_near, and the big buildings, world_size;
+                /* (a sector past the reach by sector: only what is near, world_near, and the big buildings and ramps, world_size;
                    not its road's centre lines, which without their road under them, textures off, would hang in the
                    air) */
                 s32 mx = sx * 8192 + 4096 - cam.pos.x, mz = sz * 8192 + 4096 - cam.pos.z;
@@ -1508,9 +1509,11 @@ void world_draw(void)
                        of this one's took the stack too deep, and the game stopped as the city came up) */
                     int out;
 #ifdef MERGE
-                    if (ring)
-                        out = box_out(&world.box[i], sreach, sizef, view);
-                    else
+                    if (ring) {
+                        /* (a deck over open air by its top: a bridge or a gate high over a street is seen from afar) */
+                        const Box *bx = &world.box[i];
+                        out = size_out((const u8 *)bx, bx->base > 0 ? bx->h : bx->h - bx->base * 64, sreach, sizef, view);
+                    } else
 #endif
                         out = scut && item_out((const u8 *)&world.box[i], sreach);
                     if (!out && first_visit(i)) draw_box(&world.box[i]);
@@ -1519,9 +1522,19 @@ void world_draw(void)
                 case 1:
                     if (!(scut && item_out((const u8 *)&world.lot[i], sreach)) && first_visit(SEEN_LOT + i)) draw_lot(&world.lot[i]);
                     break;
-                case 2:
-                    if (!(scut && item_out((const u8 *)&world.ramp[i], sreach)) && first_visit(SEEN_RAMP + i)) draw_ramp(&world.ramp[i]);
+                case 2: {
+                    /* (one call of draw_ramp too) */
+                    const Ramp *rp = &world.ramp[i];
+                    int out;
+#ifdef MERGE
+                    if (ring)
+                        out = size_out((const u8 *)rp, rp->h0 > rp->h1 ? rp->h0 : rp->h1, sreach, sizef, view);
+                    else
+#endif
+                        out = scut && item_out((const u8 *)rp, sreach);
+                    if (!out && first_visit(SEEN_RAMP + i)) draw_ramp(rp);
                     break;
+                }
                 case 4:
                     if (!past && first_visit(SEEN_LINE + i)) draw_line(&world.line[i]);
                     break;
