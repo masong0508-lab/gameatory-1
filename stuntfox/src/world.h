@@ -72,6 +72,16 @@ extern World world;
 extern u16 prop_k;            /* GAME SETTINGS' trees and lamps: out to this much of what follows, 256 = all */
 #define TREE_FAR (6000 * prop_k >> 8)         /* citydraw.c draws trees nearer than this (units, each way and deep), */
 #define PROP_FAR (4500 * prop_k >> 8)         /* ... benches and lamps nearer than this (each way) */
+/* What is in the player's way is left out (citydraw.c in_the_way; props.c drawn() for a bolt): a tree, lamp or
+   bench whose foot p (camera space) is right in front of the lens, or near the middle as far as a little past the
+   player (halfw: trees 360, lamps 140, benches and bins 0). This box grown by m: WAY_HOLD for one held out from the
+   picture before, 0 for the others. */
+#define WAY_HOLD 96
+static inline int way_box(V3 p, s32 halfw, s32 m)
+{
+    return p.z < 420 + m || (halfw && p.z < 760 + m && p.x < halfw + m && p.x > -halfw - m);
+}
+int way_held_at(s32 x, s32 z);      /* citydraw.c: is the tree, lamp or bench at (x, z) (units) held out now? */
 void world_select(int grid);
 extern u8 world_grid;         /* ... and the one loaded now */
 /* props.c: is one of the street objects it draws still in the cell under (x, z) (units) on

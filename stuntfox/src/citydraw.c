@@ -597,9 +597,56 @@ static void draw_ramp(const Ramp *r)
    people walk through its lamps and trees), are left out: a lamp post there was a grey bar
    down the middle of the screen, over the player. p: the object's foot in camera space. */
 #ifdef MERGE
-static inline int in_the_way(V3 p, s32 halfw)
+/* The box (way_box: world.h) is in camera space, and the camera swings as the man walks and
+   turns (and shakes on a hair when he walks into a wall), so an object at its edge was out of one
+   picture and back in the next, a flash (tree 873 out at (358, 714), back at (387, 652), three
+   times in 12 s of walking). So one left out stays out until it is WAY_HOLD past the box, never
+   drawn where the box alone would leave it out. way_held: the objects out, their index in
+   world.tree, | 0x8000 once out of this picture; one that finds it full goes by the box alone. */
+#define WAY_N 4
+static u16 way_held[WAY_N];
+static u8 way_n;
+static inline int in_the_way(V3 p, s32 halfw, const Tree *t)
 {
-    return p.z < 420 || (p.z < 760 && p.x < halfw && p.x > -halfw);
+#ifdef SPD_AB
+    if (spd_off & 1u << 30)
+        return way_box(p, halfw, 0);               /* (an A/B build: the box alone) */
+#endif
+    if (!way_box(p, halfw, WAY_HOLD))
+        return 0;
+    u32 id = t - world.tree;
+    int i = 0;
+    while (i < way_n && (way_held[i] & 0x7fff) != id)
+        i++;
+    if (i == way_n) {
+        if (!way_box(p, halfw, 0))
+            return 0;
+        if (i == WAY_N)
+            return 1;
+        way_n++;
+    }
+    way_held[i] = id | 0x8000;
+    return 1;
+}
+/* at a picture's start: what was out of the last stays held, the rest goes (a stale one after a
+   cut or a new level only holds out what is already near the box: never a flash) */
+static void way_frame(void)
+{
+    int n = 0;
+    for (int i = 0; i < way_n; i++)
+        if (way_held[i] & 0x8000)
+            way_held[n++] = way_held[i] & 0x7fff;
+    way_n = n;
+}
+int way_held_at(s32 x, s32 z)
+{
+    for (int i = 0; i < way_n; i++) {
+        const Tree *t = &world.tree[way_held[i] & 0x7fff];
+        s32 ex = (t->x << 2) - x, ez = (t->z << 2) - z;
+        if ((way_held[i] & 0x8000) && ex < 16 && ex > -16 && ez < 16 && ez > -16)
+            return 1;
+    }
+    return 0;
 }
 #else
 #define in_the_way(p, halfw) ((p).z < 64)
@@ -754,7 +801,7 @@ static void draw_prop(const Tree *t)
         return;
     V3 p = r_cam(v3(cx, y, cz));
     /* (benches and bins stop people, so they go only when right at the lens) */
-    if (in_the_way(p, t->kind == 8 ? 140 : 0) || !in_view(cadd(p, 0, 300, 0), 800))
+    if (!in_view(cadd(p, 0, 300, 0), 800) || in_the_way(p, t->kind == 8 ? 140 : 0, t))
         return;
     int f = fog_of(p.z);
     /* (Payback turns (x, y) to (c x + s y, c y - s x): the other way round from prop_box) */
@@ -790,7 +837,11 @@ static void draw_tree(const Tree *t, int cap)
     if (dx < -TREE_FAR || dx > TREE_FAR || dz < -TREE_FAR || dz > TREE_FAR)
         return;
     V3 p = r_cam(v3(x, TREE_BASE(t), z));
+#ifdef MERGE
+    if (p.z > TREE_FAR || !in_view(cadd(p, 0, h >> 1, 0), h) || in_the_way(p, 360, t))
+#else
     if (in_the_way(p, 360) || p.z > TREE_FAR || !in_view(cadd(p, 0, h >> 1, 0), h))
+#endif
         return;
     int f = fog_of(p.z);
     s32 r = h * 3 >> 3, tw = h >> 4;
@@ -960,6 +1011,9 @@ void world_draw(void)
     ax = v3(cam.m.r.x, cam.m.u.x, cam.m.f.x);
     ay = v3(cam.m.r.y, cam.m.u.y, cam.m.f.y);
     az = v3(cam.m.r.z, cam.m.u.z, cam.m.f.z);
+#ifdef MERGE
+    way_frame();
+#endif
     s32 ccx = cam.pos.x >> 13, ccz = cam.pos.z >> 13;    /* camera sector */
     /* the reach goes by the camera's height over the ground round it: on Real Park's raised
        plaza, 6400 up, you are in the streets (the sky's view there cost 14 fps). That ground is

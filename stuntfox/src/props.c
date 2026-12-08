@@ -385,7 +385,7 @@ static int drawn(u32 t, s32 cx, s32 cz, int k, s32 ox, s32 y, s32 oz)
         return 0;                  /* (its sector is not drawn) */
     s32 far = IS_TREE(t) ? TREE_FAR : PROP_FAR, halfw = IS_TREE(t) ? 360 : t == 2 || t == 33 || t == 36 ? 140 : 0;
     return d.x >= -far && d.x <= far && d.z >= -far && d.z <= far && (pz <= TREE_FAR || !IS_TREE(t)) &&
-           !(pz < 420 || (pz < 760 && px < halfw && px > -halfw));
+           !way_box(v3(px, 0, pz), halfw, way_held_at(ox, oz) ? WAY_HOLD : 0);
 }
 
 /* The bolt against the street objects of column c, cell (cx, cz): the nearest it meets of what
