@@ -124,6 +124,7 @@ extern u32 spd_off, spd_off2;          /* (render.c: an A/B build's bits that tu
 #define CAR_AHEAD (!(spd_off2 & 131072)) /* (a car in the air: its camera turned the way it flies only if that is ahead) */
 #define CAR_PITCH (!(spd_off2 & 524288)) /* (a car's camera no more than 30 degrees down or up, off a loop) */
 #define CAR_EASE (!(spd_off2 & 1048576)) /* (a car's camera out again from the walls over half a second, camera_look) */
+#define CAR_HOLD (!(spd_off2 & 2097152)) /* (a car's camera held at its height while the car goes steeply down, camera_look) */
 #else
 #define CAM_RULES 1
 #define CAM_ROOMY 1
@@ -134,6 +135,7 @@ extern u32 spd_off, spd_off2;          /* (render.c: an A/B build's bits that tu
 #define CAR_AHEAD 1
 #define CAR_PITCH 1
 #define CAR_EASE 1
+#define CAR_HOLD 1
 #endif
 #define CANARY 0x4b454550          /* "KEEP" */
 
@@ -1372,6 +1374,22 @@ static void camera_look(V3 pos, V3 fwd, V3 up, s32 dist, s32 height, s32 aim_up,
     V3 target = vadd(pos, vadd(vscale(up, aim_up), vscale(fwd, aim_fwd)));
     if (slow && !cut)                             /* (on from the eased camera, and from its eased up: no jump) */
         target = vadd(pos, vadd(vscale(cam_up, aim_up), vscale(vnorm(vsub(vscale(cam_up, 250), cam_off)), aim_fwd)));
+    /* Off a quay's edge and down its side to the water, 60 degrees and 2,000 down, the camera went down with the car: in
+       among the quay's dark walls, the car's roof over most of the picture, then out over the bright water as the car sank,
+       darker, lighter, in a quarter of a second (the GBA's drive check). A car going down that steeply (45 degrees or more,
+       off a loop) on its wheels or sinking has its camera wait at the height it was, looking on ahead as it did, and the
+       car goes down out of the picture; then the camera comes down to it, or to him swimming, an eighth of the way a
+       picture and 256 at least (a car or a swimmer only; in the air off a jump, down a ramp, or anywhere it comes down
+       less than 256 in a picture, it keeps up as before: the landing stays in the picture) */
+    if (CAR_HOLD && !cut && (mode == DRIVE || swimming)) {
+        s32 d = cam.pos.y - cw.y, rise = 0;
+        if (mode == DRIVE && !car.on_loop && (car.wheels || car.in_water) && car.b.m.f.y < -ONE * 7 / 10)
+            rise = d > 0 ? d : 0;
+        else if (d > 256)
+            rise = d - (d >> 3 > 256 ? d >> 3 : 256);
+        cw.y += rise;
+        target.y += rise;
+    }
     cam.pos = cw;
     cam.m.f = vsub(target, cw);
     cam.m.u = cam_up;
