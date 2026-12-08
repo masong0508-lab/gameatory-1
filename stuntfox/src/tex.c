@@ -731,45 +731,36 @@ int tex_far_able(void)
     return cam.pos.y >= 16 && cam.m.u.y >= 4096 && cam.m.r.y <= cam.m.u.y && -cam.m.r.y <= cam.m.u.y;
 }
 
-/* a far row: the row below's ends (to step from), and the walk along this one */
+/* (s32)(v >> k) for 0 < k < 32 */
+#define SHRS(v, k) ({ s64 v_ = (v); int k_ = (k); (s32)((u32)v_ >> k_ | (u32)(v_ >> 32) << (32 - k_)); })
+
+/* a far row: the row below's ends (to step from), this one's ground and its cells */
 typedef struct {
     s32 x0, z0, x1, z1;                     /* the ground under columns 0 and 119 of the row below (units * 256) */
-    s32 kx, nx, ex, sx;                     /* x: the cell under column 0 (at the row's level), the column (16.16) where
-                                               the next one begins, the columns a cell, the cells' step (+-1) */
-    s32 kz, nz, ez, sz;                     /* z: the same */
-} FarWalk;
+    s32 X, Z, dX, dZ;                       /* this row's under column 0, and its step a column */
+    int sh;                                 /* its cells: 2^sh (units * 256) */
+} FarRow;
 
-/* one axis of the walk: from X under column 0, stepping dX a column, over cells of 2^sh (units * 256); a cell edge
-   past 256 columns counts as never */
-static inline __attribute__((target("arm"), always_inline)) void far_axis(s32 *o, s32 X, s32 dX, int sh)
-{
-    s32 k = X >> sh, n = 1 << 24, ex = 1 << 24;
-    u32 a = dX < 0 ? -dX : dX;
-    if (a) {
-        u32 dist = dX < 0 ? (u32)(X - (s32)((u32)k << sh) + 1) : (u32)((s32)((u32)(k + 1) << sh) - X);  /* (1 .. 2^sh) */
-        int e;
-        u32 r = recip(a, &e);               /* 1 / a = r / 2^(31 + e), 15 + e >= 4 */
-        u64 q = ((u64)dist * r) >> (15 + e);
-        n = q > 1 << 24 ? 1 << 24 : (s32)q;
-        q = ((u64)r << sh) >> (15 + e);
-        ex = q > 1 << 24 ? 1 << 24 : (s32)q;
-    }
-    o[0] = k, o[1] = n, o[2] = ex, o[3] = dX < 0 ? -1 : 1;
-}
+/* the walk along one axis from a column: the cell there, the column (16.16, plus 0xffff: >> 16 rounds it up) where
+   the next one begins, the columns a cell, the cells' step (+-1); 128 columns and more count as never */
+typedef struct {
+    s32 k, n, e, s;
+} FarAxis;
 
-/* row of depth N (its rays A + (4c - 238) D for column c, D4 = 4 D): its ground, level (4: coarser than level 3's
-   cells, or beyond) and walk. ARM for the long multiplies (in ROM: once a row) */
-__attribute__((target("arm"), noinline)) static int far_setup(FarWalk *w, s32 N, s32 Ax, s32 Az, s32 Dx4, s32 Dz4)
+/* row of depth N (its rays A + (4c - 238) D for column c, D4 = 4 D): its ground and level (4: coarser than level 3's
+   cells, or beyond them). ARM for the long multiplies (in ROM: once a row) */
+__attribute__((target("arm"), noinline)) static int far_setup(FarRow *w, s32 N, s32 Ax, s32 Az, s32 Dx4, s32 Dz4)
 {
     int e;
-    u32 inv = recip(N, &e);                 /* 1 / N = inv / 2^(31 + e) */
+    u32 inv = recip(N, &e);                 /* 1 / N = inv / 2^(31 + e), 15 <= 18 + e < 32 */
     s32 t = (s32)(camh * (inv >> 5));       /* x camh * 256 / N = (x * t) >> (18 + e) */
     int sh = 18 + e;
-    s32 X = camx8 + SHR64((s64)Ax * t, sh), Z = camz8 + SHR64((s64)Az * t, sh);
-    s32 dX = SHR64((s64)Dx4 * t, sh), dZ = SHR64((s64)Dz4 * t, sh);
+    s32 X = camx8 + SHRS((s64)Ax * t, sh), Z = camz8 + SHRS((s64)Az * t, sh);
+    s32 dX = SHRS((s64)Dx4 * t, sh), dZ = SHRS((s64)Dz4 * t, sh);
     s32 adx = dX < 0 ? -dX : dX, adz = dZ < 0 ? -dZ : dZ, st = adx > adz ? adx : adz;
+    w->X = X, w->Z = Z, w->dX = dX, w->dZ = dZ;
     if (st > 1 << 21) {
-        w->x0 = X, w->z0 = Z;                 /* (too coarse: the walk stops here) */
+        w->x0 = X, w->z0 = Z;               /* (too coarse: the walk stops here) */
         return 4;
     }
     s32 X1 = X + 119 * dX, Z1 = Z + 119 * dZ;
@@ -782,11 +773,48 @@ __attribute__((target("arm"), noinline)) static int far_setup(FarWalk *w, s32 N,
     int L = 0;
     while (L < 4 && st > 1 << (18 + L))
         L++;
-    if (L < 4) {
-        far_axis(&w->kx, X, dX, 18 + L);
-        far_axis(&w->kz, Z, dZ, 18 + L);
-    }
+    w->sh = 18 + L;
     return L;
+}
+
+/* one axis of the walk from column c: X under column 0, stepping dX a column, over cells of 2^sh (ARM, in ROM) */
+__attribute__((target("arm"), noinline)) static void far_axis(FarAxis *o, s32 X, s32 dX, int sh, int c)
+{
+    X += c * dX;
+    s32 k = X >> sh, n = 1 << 23, ex = 1 << 23;
+    u32 a = dX < 0 ? -dX : dX;
+    if (a) {
+        u32 dist = dX < 0 ? (u32)(X - (s32)((u32)k << sh) + 1) : (u32)((s32)((u32)(k + 1) << sh) - X);  /* (1 .. 2^sh) */
+        int e;
+        u32 r = recip(a, &e);               /* 1 / a = r / 2^(31 + e), 15 + e >= 4 */
+        u64 q = ((u64)dist * r) >> (15 + e);
+        if (q < 1 << 23)
+            n = (s32)q;
+        q = ((u64)r << sh) >> (15 + e);
+        if (q < 1 << 23)
+            ex = (s32)q;
+    }
+    o->k = k, o->n = (c << 16) + n + 0xffff, o->e = ex, o->s = dX < 0 ? -1 : 1;
+}
+
+/* the columns from that axis' cell at its column to where it leaves the map's nn cells: [*in, *out) (128: never) */
+static void far_inside(const FarAxis *a, int nn, int *in, int *out)
+{
+    int k = a->k, cin, cout;
+    if ((unsigned)k < (unsigned)nn) {
+        cin = 0;
+        cout = a->s > 0 ? nn - 1 - k : k;     /* (cells to cross before leaving) */
+    } else {
+        cin = a->s > 0 ? -k - 1 : k - nn;     /* (cells to cross before coming in: negative if going away) */
+        if (cin < 0 || cin > 127) {
+            *in = *out = 128;
+            return;
+        }
+        cout = cin + nn;
+        cin = (a->n + cin * a->e) >> 16;
+    }
+    *out = cout > 127 ? 128 : (a->n + cout * a->e) >> 16;
+    if (cin > *in) *in = cin;
 }
 
 /* n blocks of one colour from d (an even address): on its row and the next */
@@ -798,11 +826,66 @@ static inline void far_fill(u8 *d, int n, u32 col)
     }
     u32 cc = col | col << 8;
     u16 *q = (u16 *)d;
-    do {
-        q[0] = cc;
-        q[120] = cc;
+    if (n & 1) {
+        q[0] = cc, q[120] = cc;
         q++;
-    } while (--n);
+    }
+    for (n >>= 1; n; n--) {
+        q[0] = cc, q[1] = cc, q[120] = cc, q[121] = cc;
+        q += 2;
+    }
+}
+
+/* the walk along a row from column c to ce, all of it inside the map and past the tiles: a run of blocks for each
+   cell, from d (the block row's column 0); banked, d moves a block row at each stair (st: the next one's column,
+   then the list's, 120 ends it; dd: +-480) */
+typedef struct {
+    s32 ex, ez, dx, dz;                     /* the walk's columns a cell, and the map's step to the next cell, x and z */
+} FarStep;
+
+static void far_walk(u8 *d, int c, int ce, s32 nx, s32 nz, const u8 *mp, const FarStep *k)
+{
+    for (;;) {
+        s32 nb = nx < nz ? nx : nz;
+        int e = nb >> 16;
+        if (e > ce)
+            e = ce;
+        if (e > c) {
+            far_fill(d + 2 * c, e - c, *mp);
+            c = e;
+        }
+        if (c >= ce)
+            return;
+        if (nx < nz)
+            nx += k->ex, mp += k->dx;
+        else
+            nz += k->ez, mp += k->dz;
+    }
+}
+
+static void far_walk_stairs(u8 *d, int c, int ce, s32 nx, s32 nz, const u8 *mp, const FarStep *k, const u8 *sl, int dd)
+{
+    int st = *sl++;
+    for (;;) {
+        s32 nb = nx < nz ? nx : nz;
+        int e = nb >> 16;
+        if (e > st)
+            e = st;
+        if (e > ce)
+            e = ce;
+        if (e > c) {
+            far_fill(d + 2 * c, e - c, *mp);
+            c = e;
+        }
+        if (c >= ce)
+            return;
+        if (c == st)
+            d += dd, st = *sl++;
+        else if (nx < nz)
+            nx += k->ex, mp += k->dx;
+        else
+            nz += k->ez, mp += k->dz;
+    }
 }
 
 void tex_far_ground(void)
@@ -816,36 +899,34 @@ void tex_far_ground(void)
     const s32 F2 = 2 * FOCAL;
     s32 s = divq(r.y, u.y, 16);               /* the rows' slope: block rows down a block column right (16.16) */
     int jl[SEGS];                             /* per piece: the block rows above this one are past the tiles */
-    for (int p = 0; p < SEGS; p++) {
+    for (int p = 0; p < (rolled ? SEGS : 1); p++) {
         int j = 0;
         while (j < 80 && !far_tiled(j, p))
             j++;
         jl[p] = j;
     }
-    /* Row v's block in column c is in block row j = v + off(c), off(c) = round((c - 59.5) s): a stair where off
-       changes. The events along a row, in order: each stair (bit 7) and, rolled, each piece's start; 120 ends them */
-    u8 ev[128];
-    int ne = 0;
+    /* Row v's block in column c is in block row j = v + off(c), off(c) = round((c - 59.5) s), changing by one at
+       each stair: the stairs' columns in order (120 ends them) */
+    u8 sl[121];
+    int ns = 0;
     const s32 acc0 = -119 * s + 65536;        /* (off(c) = (acc0 + 2 s c) >> 17) */
-    int off0 = acc0 >> 17, o = off0;
+    const int off0 = acc0 >> 17;
+    int offn = off0;
     {
         s32 acc = acc0;
-        for (int c = 1, pc = 1; c < 120; c++, pc++) {
+        for (int c = 1; c < 120; c++) {
             acc += 2 * s;
-            int o2 = acc >> 17, st = o2 != o;
-            o = o2;
-            if (pc == 20)
-                pc = 0;
-            if (st || (rolled && !pc))
-                ev[ne++] = c | st << 7;
+            if (acc >> 17 != offn)
+                offn = acc >> 17, sl[ns++] = c;
         }
-        ev[ne] = 120;
+        sl[ns] = 120;
     }
-    const int dj = s < 0 ? -1 : 1, dd = 480 * dj;
+    const int up = s >= 0, dd = up ? 480 : -480;
     /* the rows with a block past the tiles: from the one that reaches the top row to the lowest over a piece's top */
-    int lo = -(s < 0 ? off0 : o), hi = -80;
-    for (int p = 0; p < SEGS; p++) {
-        int lj = jl[p] - 1 - ((acc0 + 2 * s * (s < 0 ? 20 * p + 19 : 20 * p)) >> 17);
+    int lo = -(up ? offn : off0), hi = -80;
+    for (int p = 0; p < (rolled ? SEGS : 1); p++) {
+        int c = up ? (rolled ? 20 * p : 0) : (rolled ? 20 * p + 19 : 119);   /* (the piece's least off) */
+        int lj = jl[p] - 1 - ((acc0 + 2 * s * c) >> 17);
         if (lj > hi) hi = lj;
     }
     /* Row v's ground is taken where its own line (at the middle column's row v) crosses each column's middle: its ray
@@ -856,7 +937,7 @@ void tex_far_ground(void)
     s32 N = -(158 * u.y + F2 * f.y) + 4 * u.y * v;
     s32 Ax = u.x * (158 - 4 * v) + F2 * f.x - 238 * Dx, Az = u.z * (158 - 4 * v) + F2 * f.z - 238 * Dz;
     const s32 nmin = (FOCAL * camh) >> 3;     /* (a row further ahead than 2^18 units is past the map) */
-    FarWalk w;
+    FarRow w;
     w.x0 = w.z0 = w.x1 = w.z1 = 0;
     for (; v >= lo; v--, N -= 4 * u.y, Ax += 4 * u.x, Az += 4 * u.z) {   /* (from the row below the nearest, for its step) */
         if (N < nmin)
@@ -867,33 +948,58 @@ void tex_far_ground(void)
         if (L == 4)
             break;                            /* (the rows above step further still: the island's colour) */
         const u8 *m = map + far_lv[L];
-        const int wz = 7 - L;
-        const u32 nn = 128 >> L;
-        s32 kx = w.kx, nx = w.nx, kz = w.kz, nz = w.nz;
-        const s32 ex = w.ex, ez = w.ez, sx = w.sx, sz = w.sz;
-        int j = v + off0, c = 0, q = 0, ce = ev[0] & 127;
-        u8 *d = back + 480 * j;
-        int ok = (unsigned)j < (unsigned)jl[0];
-        for (;;) {
-            s32 nb = nx < nz ? nx : nz;
-            int e = (nb + 0xffff) >> 16, stop = e >= ce;
-            if (stop)
-                e = ce;
-            if (e > c && ok && (u32)(kx | kz) < nn)
-                far_fill(d + 2 * c, e - c, m[(kx << wz) + kz]);
-            c = e;
-            if (stop) {
-                if (c >= 120)
-                    break;
-                if (ev[q++] & 128)
-                    j += dj, d += dd;
-                ok = (unsigned)j < (unsigned)jl[(c * 3277) >> 16];
-                ce = ev[q] & 127;
-            } else if (nx <= nz) {
-                kx += sx, nx += ex;
-            } else {
-                kz += sz, nz += ez;
+        const int wz = 7 - L, nn = 128 >> L;
+        /* the columns past the tiles, piece by piece: v + off(c) in 0 .. jl[p] - 1 (off is monotonic: the stairs list
+           gives where it reaches a value), runs of pieces joined */
+        int ia = 0, ib = 0;
+        for (int p = 0; p <= (rolled ? SEGS : 1); p++) {
+            int a = 120, b = 120;
+            if (p < (rolled ? SEGS : 1)) {
+                int lk = -v, hk = jl[p] - v, ca, cb;
+                if (up) {
+                    ca = lk <= off0 ? 0 : lk > offn ? 120 : sl[lk - off0 - 1];
+                    cb = hk <= off0 ? 0 : hk > offn ? 120 : sl[hk - off0 - 1];
+                } else {
+                    cb = lk > off0 ? 0 : lk <= offn ? 120 : sl[off0 - lk];
+                    ca = hk > off0 ? 0 : hk <= offn ? 120 : sl[off0 - hk];
+                }
+                int c0 = rolled ? 20 * p : 0, c1 = rolled ? c0 + 20 : 120;
+                a = ca > c0 ? ca : c0, b = cb < c1 ? cb : c1;
+                if (a >= b)
+                    a = b = 120;
+                if (a == ib && a < 120) {
+                    ib = b;                   /* (joined to the last) */
+                    continue;
+                }
             }
+            /* the last interval [ia, ib): its part inside the map, its walk */
+            while (ia < ib) {
+                FarAxis ax, az;
+                far_axis(&ax, w.X, w.dX, w.sh, ia);
+                far_axis(&az, w.Z, w.dZ, w.sh, ia);
+                int in = ia, ox, oz;
+                far_inside(&ax, nn, &in, &ox);
+                far_inside(&az, nn, &in, &oz);
+                if (in > ia || (unsigned)ax.k >= (unsigned)nn || (unsigned)az.k >= (unsigned)nn) {
+                    ia = in > ia ? in : ia + 1;   /* (it comes in further on: the walk again from there) */
+                    continue;
+                }
+                int end = ox < oz ? ox : oz;
+                if (end > ib)
+                    end = ib;
+                if (end > ia) {
+                    FarStep k = {ax.e, az.e, ax.s << wz, az.s};
+                    int j = v + ((acc0 + 2 * s * ia) >> 17);
+                    u8 *d = back + 480 * j;
+                    const u8 *mp = m + (ax.k << wz) + az.k;
+                    if (ns)
+                        far_walk_stairs(d, ia, end, ax.n, az.n, mp, &k, sl + (j - v - off0) * (up ? 1 : -1), dd);
+                    else
+                        far_walk(d, ia, end, ax.n, az.n, mp, &k);
+                }
+                break;
+            }
+            ia = a, ib = b;
         }
     }
 }
