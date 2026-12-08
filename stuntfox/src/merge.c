@@ -121,6 +121,7 @@ extern u32 spd_off, spd_off2;          /* (render.c: an A/B build's bits that tu
 #define DEAD_CAM (!(spd_off2 & 4096))  /* (the shot-down Arwing's camera eased and turned to the bay, camera_update) */
 #define TOW_HOLD (!(spd_off2 & 16384)) /* (the camera held over the roofs while the tow lifts a wreck up out of a street) */
 #define DEAD_UP (!(spd_off2 & 32768))  /* (the shot-down Arwing's camera turned back up round by its side, camera_look) */
+#define CAR_AHEAD (!(spd_off2 & 131072)) /* (a car in the air: its camera turned the way it flies only if that is ahead) */
 #else
 #define CAM_RULES 1
 #define CAM_ROOMY 1
@@ -128,6 +129,7 @@ extern u32 spd_off, spd_off2;          /* (render.c: an A/B build's bits that tu
 #define DEAD_CAM 1
 #define TOW_HOLD 1
 #define DEAD_UP 1
+#define CAR_AHEAD 1
 #endif
 #define CANARY 0x4b454550          /* "KEEP" */
 
@@ -1459,7 +1461,10 @@ static void camera_update(const u8 *me)
     } else if (mode == DRIVE) {
         V3 fwd = car.b.m.f, up = car.b.m.u;
         if (!car.wheels) {
-            if (vlen(car.b.vel) > 4000)
+            /* (the way it flies, if on ahead of it: thrown back off a wall, it flew back past the camera, and the camera
+               turned round to its front for a picture as it went over 4000 and back as it slowed: light, dark, light) */
+            s32 v = vlen(car.b.vel);
+            if (v > 4000 && (!CAR_AHEAD || vdot(car.b.vel, fwd) * 2 > v))
                 fwd = vnorm(v3(car.b.vel.x, car.b.vel.y >> 1, car.b.vel.z));
             up = level;                                /* airborne: keep the horizon level */
         }
