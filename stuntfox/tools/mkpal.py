@@ -117,17 +117,30 @@ def tables(rom):
     shade = []
     for s in SHADE:
         shade.append([i if i in free else near(*(c * s for c in pal[i])) for i in range(256)])
+    meshes = mesh_tiles(rom, pal) - {WATER_ID}
     avg = []
     for t in range(TILE_IDS):
-        px = [p for p in tile_pixels(rom, t) if p]
-        if not px:
-            avg.append(0)
-            continue
-        avg.append(near(*(sum(pal[p][k] for p in px) / len(px) for k in range(3))))
+        rgb = far_rgb(tile_pixels(rom, t), pal, t in meshes)
+        avg.append(near(*rgb) if rgb else 0)
     mesh = [0] * ((TILE_IDS + 31) // 32)
-    for t in mesh_tiles(rom, pal) - {WATER_ID}:
+    for t in meshes:
         mesh[t >> 5] |= 1 << (t & 31)
     return pmap, shade, pmap[:16], avg, free, mesh
+
+
+def far_rgb(px, pal, mesh=False):
+    """The colour a tile is drawn in when it is too far off to texture (pb_avg): the average of
+    what its texels show. Walls, roofs and the ground draw every texel, colour 0 (Payback's black)
+    too, and mkmip.py's levels and mkfar.py's sectors count it, so it counts here: a building far
+    off is as dark as its tiles, and does not turn darker as they come in. A mesh (a fence, drawn
+    flat at any distance) keeps its wire's colour: its holes would only darken it. None when the
+    tile has nothing but colour 0."""
+    shown = [p for p in px if p]
+    if not shown:
+        return None
+    if not mesh:
+        shown = list(px)
+    return tuple(sum(pal[p][k] for p in shown) / len(shown) for k in range(3))
 
 
 def main(rom_path, out):

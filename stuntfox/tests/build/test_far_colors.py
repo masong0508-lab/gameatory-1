@@ -130,6 +130,24 @@ class SurfaceColorTests(unittest.TestCase):
         self.assertEqual(colors[0], 43)
 
 
+class TileFarColourTests(unittest.TestCase):
+    """pb_avg: a wall, roof or ground tile too far off to texture is drawn in the average of what
+    its texels show, so it does not turn darker as its tiles come in."""
+    PAL = [(0, 0, 0)] + [(31, 31, 31)] * 255
+
+    def test_counts_zero_index_texels_as_drawn(self):
+        # Half Payback's black (0), half white: what the wall shows averages to mid grey.
+        self.assertEqual(mkpal.far_rgb(bytes([0, 9]) * 512, self.PAL), (15.5, 15.5, 15.5))
+
+    def test_a_mesh_keeps_its_wires_colour(self):
+        # A fence's holes are not drawn on it (it is drawn flat, in its wire's colour).
+        self.assertEqual(mkpal.far_rgb(bytes([0, 9]) * 512, self.PAL, mesh=True), (31, 31, 31))
+
+    def test_a_tile_of_nothing_but_zero_has_no_far_colour(self):
+        self.assertIsNone(mkpal.far_rgb(bytes(1024), self.PAL))
+        self.assertIsNone(mkpal.far_rgb(bytes(1024), self.PAL, mesh=True))
+
+
 class SyntheticMap:
     """Map columns supplied to the real SFW4 builder without loading a cartridge."""
     def __init__(self):
