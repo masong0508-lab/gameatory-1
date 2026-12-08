@@ -1545,7 +1545,8 @@ HOT void tex_wall(u8 *back, const s16 *xy, int n, const TexWall *t, int color)
    ground. The blocks go in rows parallel to the horizon: along such a row the ground is everywhere as far ahead, so
    its point moves on in equal steps, with one division a row, banked too. A row takes the finest level whose cells
    are no smaller than its step from the next row and from block to block, so no cell is skipped (none shimmers as
-   the camera moves); a row that steps further than level 3's cells keeps the island's colour. */
+   the camera moves); a row that steps further than level 3's cells keeps the island's colour. Along a row the walk
+   goes from cell edge to cell edge (as tex_walk does over the tiles), a run of blocks of one colour at a time. */
 extern const u8 far_map[][21760], far_night[21760];
 u8 far_on;
 static const u16 far_lv[4] = {0, 16384, 20480, 21504};
@@ -1575,10 +1576,85 @@ int tex_far_able(void)
     return cam.pos.y >= 16 && cam.m.u.y >= 4096 && cam.m.r.y <= cam.m.u.y && -cam.m.r.y <= cam.m.u.y;
 }
 
+/* a far row: the row below's ends (to step from), and the walk along this one */
+typedef struct {
+    s32 x0, z0, x1, z1;                     /* the ground under columns 0 and 119 of the row below (units * 256) */
+    s32 kx, nx, ex, sx;                     /* x: the cell under column 0 (at the row's level), the column (16.16) where
+                                               the next one begins, the columns a cell, the cells' step (+-1) */
+    s32 kz, nz, ez, sz;                     /* z: the same */
+} FarWalk;
+
+/* one axis of the walk: from X under column 0, stepping dX a column, over cells of 2^sh (units * 256); a cell edge
+   past 256 columns counts as never */
+static inline __attribute__((target("arm"), always_inline)) void far_axis(s32 *o, s32 X, s32 dX, int sh)
+{
+    s32 k = X >> sh, n = 1 << 24, ex = 1 << 24;
+    u32 a = dX < 0 ? -dX : dX;
+    if (a) {
+        u32 dist = dX < 0 ? (u32)(X - (s32)((u32)k << sh) + 1) : (u32)((s32)((u32)(k + 1) << sh) - X);  /* (1 .. 2^sh) */
+        int e;
+        u32 r = recip(a, &e);               /* 1 / a = r / 2^(31 + e), 15 + e >= 4 */
+        u64 q = ((u64)dist * r) >> (15 + e);
+        n = q > 1 << 24 ? 1 << 24 : (s32)q;
+        q = ((u64)r << sh) >> (15 + e);
+        ex = q > 1 << 24 ? 1 << 24 : (s32)q;
+    }
+    o[0] = k, o[1] = n, o[2] = ex, o[3] = dX < 0 ? -1 : 1;
+}
+
+/* row of depth N (its rays A + (4c - 238) D for column c, D4 = 4 D): its ground, level (4: coarser than level 3's
+   cells, or beyond) and walk. ARM for the long multiplies (in ROM: once a row) */
+__attribute__((target("arm"), noinline)) static int far_setup(FarWalk *w, s32 N, s32 Ax, s32 Az, s32 Dx4, s32 Dz4)
+{
+    int e;
+    u32 inv = recip(N, &e);                 /* 1 / N = inv / 2^(31 + e) */
+    s32 t = (s32)(camh * (inv >> 5));       /* x camh * 256 / N = (x * t) >> (18 + e) */
+    int sh = 18 + e;
+    s32 X = camx8 + SHR64((s64)Ax * t, sh), Z = camz8 + SHR64((s64)Az * t, sh);
+    s32 dX = SHR64((s64)Dx4 * t, sh), dZ = SHR64((s64)Dz4 * t, sh);
+    s32 adx = dX < 0 ? -dX : dX, adz = dZ < 0 ? -dZ : dZ, st = adx > adz ? adx : adz;
+    if (st > 1 << 21) {
+        w->x0 = X, w->z0 = Z;                 /* (too coarse: the walk stops here) */
+        return 4;
+    }
+    s32 X1 = X + 119 * dX, Z1 = Z + 119 * dZ;
+    s32 d[4] = {X - w->x0, Z - w->z0, X1 - w->x1, Z1 - w->z1};
+    for (int i = 0; i < 4; i++) {
+        s32 a = d[i] < 0 ? -d[i] : d[i];
+        if (a > st) st = a;
+    }
+    w->x0 = X, w->z0 = Z, w->x1 = X1, w->z1 = Z1;
+    int L = 0;
+    while (L < 4 && st > 1 << (18 + L))
+        L++;
+    if (L < 4) {
+        far_axis(&w->kx, X, dX, 18 + L);
+        far_axis(&w->kz, Z, dZ, 18 + L);
+    }
+    return L;
+}
+
+/* n blocks of one colour from d (an even address): on its row and the next */
+static inline void far_fill(u8 *d, int n, u32 col)
+{
+    if (n >= 8) {
+        fill_trap(d, 2, 0, 0, n << 17, 0, col * 0x01010101u);
+        return;
+    }
+    u32 cc = col | col << 8;
+    u16 *q = (u16 *)d;
+    do {
+        q[0] = cc;
+        q[120] = cc;
+        q++;
+    } while (--n);
+}
+
 void tex_far_ground(void)
 {
     if (!far_on)
         return;
+    far_on = 0;                               /* (world_draw sets it again for the next frame that has it) */
     const V3 r = cam.m.r, u = cam.m.u, f = cam.m.f;
     const u8 *map = world_grid == 2 && *(volatile u8 *)0x02002c4c == 1 ? far_night : far_map[world_grid];
     u8 *back = r_target();
@@ -1591,61 +1667,78 @@ void tex_far_ground(void)
             j++;
         jl[p] = j;
     }
-    /* Row v's block in column c is in block row j = v + off(c), off(c) = round((c - 59.5) s). The ground there is
-       taken where the row's own line (at the middle column's row v) crosses the column's middle: its ray (in doubled
-       pixels, as tex_frame's) is d = B(v) + (4c - 238) D, with B(v) = u (158 - 4v) + 2 FOCAL f and D = r - s u, so
+    /* Row v's block in column c is in block row j = v + off(c), off(c) = round((c - 59.5) s): a stair where off
+       changes. The events along a row, in order: each stair (bit 7) and, rolled, each piece's start; 120 ends them */
+    u8 ev[128];
+    int ne = 0;
+    const s32 acc0 = -119 * s + 65536;        /* (off(c) = (acc0 + 2 s c) >> 17) */
+    int off0 = acc0 >> 17, o = off0;
+    {
+        s32 acc = acc0;
+        for (int c = 1, pc = 1; c < 120; c++, pc++) {
+            acc += 2 * s;
+            int o2 = acc >> 17, st = o2 != o;
+            o = o2;
+            if (pc == 20)
+                pc = 0;
+            if (st || (rolled && !pc))
+                ev[ne++] = c | st << 7;
+        }
+        ev[ne] = 120;
+    }
+    const int dj = s < 0 ? -1 : 1, dd = 480 * dj;
+    /* the rows with a block past the tiles: from the one that reaches the top row to the lowest over a piece's top */
+    int lo = -(s < 0 ? off0 : o), hi = -80;
+    for (int p = 0; p < SEGS; p++) {
+        int lj = jl[p] - 1 - ((acc0 + 2 * s * (s < 0 ? 20 * p + 19 : 20 * p)) >> 17);
+        if (lj > hi) hi = lj;
+    }
+    /* Row v's ground is taken where its own line (at the middle column's row v) crosses each column's middle: its ray
+       (in doubled pixels, as tex_frame's) is A(v) + 4c D, A(v) = u (158 - 4v) + 2 FOCAL f - 238 D, D = r - s u, so
        d.y = -N(v) all along it, N(v) = N0 + 4 u.y v, and the ground is at the camera + d camh / N(v). */
     s32 Dx = r.x - (s32)(((s64)u.x * s) >> 16), Dz = r.z - (s32)(((s64)u.z * s) >> 16);
-    int lo = 80, hi = -80;                    /* the rows that have a block past the tiles */
-    s32 acc = -119 * s + 65536;
-    for (int c = 0; c < 120; c++, acc += 2 * s) {
-        int o = acc >> 17, top = -o, bot = jl[(c * 3277) >> 16] - 1 - o;
-        if (top < lo) lo = top;
-        if (bot > hi) hi = bot;
-    }
-    const s32 N0 = -(158 * u.y + F2 * f.y), cx8 = cam.pos.x << 8, cz8 = cam.pos.z << 8, lim = CITY * CELL << 8;
+    int v = hi + 1;
+    s32 N = -(158 * u.y + F2 * f.y) + 4 * u.y * v;
+    s32 Ax = u.x * (158 - 4 * v) + F2 * f.x - 238 * Dx, Az = u.z * (158 - 4 * v) + F2 * f.z - 238 * Dz;
     const s32 nmin = (FOCAL * camh) >> 3;     /* (a row further ahead than 2^18 units is past the map) */
-    s32 bx0 = 0, bz0 = 0, bx1 = 0, bz1 = 0;   /* the row below's ends (units * 256) */
-    for (int v = hi + 1; v >= lo; v--) {      /* (from the row below the nearest, for its step) */
-        s32 N = N0 + 4 * u.y * v;
+    FarWalk w;
+    w.x0 = w.z0 = w.x1 = w.z1 = 0;
+    for (; v >= lo; v--, N -= 4 * u.y, Ax += 4 * u.x, Az += 4 * u.z) {   /* (from the row below the nearest, for its step) */
         if (N < nmin)
             break;                            /* (and so are the rows above it) */
-        int e;
-        u32 inv = recip(N, &e);               /* 1 / N = inv / 2^(31 + e) */
-        s64 q = (s64)camh * inv;
-        int sh = 23 + e;                      /* (x camh * 256 / N = (x * q) >> sh) */
-        s32 Bx = u.x * (158 - 4 * v) + F2 * f.x, Bz = u.z * (158 - 4 * v) + F2 * f.z;
-        s32 X = cx8 + SHR64((s64)(Bx - 238 * Dx) * q, sh), Z = cz8 + SHR64((s64)(Bz - 238 * Dz) * q, sh);
-        s32 dX = SHR64((s64)(4 * Dx) * q, sh), dZ = SHR64((s64)(4 * Dz) * q, sh);
-        s32 X1 = X + 119 * dX, Z1 = Z + 119 * dZ;
-        s32 a0 = X - bx0, a1 = Z - bz0, a2 = X1 - bx1, a3 = Z1 - bz1;
-        bx0 = X, bz0 = Z, bx1 = X1, bz1 = Z1;
+        int L = far_setup(&w, N, Ax, Az, 4 * Dx, 4 * Dz);
         if (v > hi)
             continue;
-        /* the step: from the row below at either end, and from block to block (units * 256) */
-        s32 st = dX < 0 ? -dX : dX;
-        if ((dZ < 0 ? -dZ : dZ) > st) st = dZ < 0 ? -dZ : dZ;
-        if ((a0 < 0 ? -a0 : a0) > st) st = a0 < 0 ? -a0 : a0;
-        if ((a1 < 0 ? -a1 : a1) > st) st = a1 < 0 ? -a1 : a1;
-        if ((a2 < 0 ? -a2 : a2) > st) st = a2 < 0 ? -a2 : a2;
-        if ((a3 < 0 ? -a3 : a3) > st) st = a3 < 0 ? -a3 : a3;
-        int L = 0;
-        while (L < 4 && st > (CELL << 8 << L))
-            L++;
         if (L == 4)
             break;                            /* (the rows above step further still: the island's colour) */
         const u8 *m = map + far_lv[L];
-        const int sx = 18 + L, wz = 7 - L;
-        acc = -119 * s + 65536;
-        for (int c = 0; c < 120; c++, X += dX, Z += dZ, acc += 2 * s) {
-            int j = v + (acc >> 17);
-            if (j < 0 || j >= jl[(c * 3277) >> 16] || (u32)X >= (u32)lim || (u32)Z >= (u32)lim)
-                continue;
-            u32 col = m[((X >> sx) << wz) | (Z >> sx)];
-            col |= col << 8;
-            u16 *d = (u16 *)(back + 480 * j + 2 * c);
-            d[0] = col;
-            d[120] = col;
+        const int wz = 7 - L;
+        const u32 nn = 128 >> L;
+        s32 kx = w.kx, nx = w.nx, kz = w.kz, nz = w.nz;
+        const s32 ex = w.ex, ez = w.ez, sx = w.sx, sz = w.sz;
+        int j = v + off0, c = 0, q = 0, ce = ev[0] & 127;
+        u8 *d = back + 480 * j;
+        int ok = (unsigned)j < (unsigned)jl[0];
+        for (;;) {
+            s32 nb = nx < nz ? nx : nz;
+            int e = (nb + 0xffff) >> 16, stop = e >= ce;
+            if (stop)
+                e = ce;
+            if (e > c && ok && (u32)(kx | kz) < nn)
+                far_fill(d + 2 * c, e - c, m[(kx << wz) + kz]);
+            c = e;
+            if (stop) {
+                if (c >= 120)
+                    break;
+                if (ev[q++] & 128)
+                    j += dj, d += dd;
+                ok = (unsigned)j < (unsigned)jl[(c * 3277) >> 16];
+                ce = ev[q] & 127;
+            } else if (nx <= nz) {
+                kx += sx, nx += ex;
+            } else {
+                kz += sz, nz += ez;
+            }
         }
     }
 }
