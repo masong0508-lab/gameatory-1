@@ -9,7 +9,9 @@ The December 3 Fox Station disc includes the new station interior and
 the boosted Arwing mast collision fix. See the [Fox Station test results](../docs/STATION_ROADMAP.md#december-3-fox-station-build)
 and the [stock city frame rates](../stuntfox/docs/star-coast-main-game.md#december-3-waterfront-checks).
 The December 7 stock-speed work (wait before a level 95 s to 6 s, walking 6.3 to 16.0 pictures a second on
-SwanStation, emulator only) is in [B3 at stock speed](#b3-at-stock-speed-2026-12-07).
+SwanStation, emulator only) is in [B3 at stock speed](#b3-at-stock-speed-2026-12-07). Its round 6 (December 8, test
+disc 7: the sharp 256-pixel picture, the sky drawn by the GPU, Payback's traffic held in space, new page lists) is in
+[round 6](#b3-at-stock-speed-round-6-the-sharp-picture-the-sky-by-the-gpu-traffic-held-in-space-new-page-lists-2026-12-08).
 
 The repository now has a reproducible, ROM-free assembly of the **stage16 runtime
 plus stage17 models/trees, stage18 model refinements and the stage19
@@ -1347,6 +1349,88 @@ Still open: nothing but the station hub reaches 24 pictures a second. Next lever
 replay): the sprite layer (`pp_obj_spr` 4.7 %), the wall and polygon paths (`sfn_sf_fast_wall` 4.5 %, `sfn_poly` 4.5 %,
 `sfn_sf_fast_fill_trap` 3.4 %, `sfn_model_draw` 3.1 %), CD waits (`clk_poll` and `cd_waitint` 3.8 %, the long holds), the
 block's guest reads (`ip_rd` from inside the block, 1.3 %) and Payback's `0x08019b80` interpreted (1.3 %).
+
+### B3 at stock speed, round 6: the sharp picture, the sky by the GPU, traffic held in space, new page lists (2026-12-08)
+
+Test disc 7 is build t13H of `wip/r3-ps1city` at 5e709b5: GBA round 3 (`wip/r3-int` 406d04a, the tree of main's v12.34)
+with the tractor beam's capped turn and the chase camera's rules (`wip/r3-beamcam` 48de7ca and 45ecdaa), built with page
+lists from a profile run of its own ROM (private, not in the repository). "Test 6's code" is a full `build_b3.py` of 0799762
+(#73) with this round's private inputs: not byte for byte test disc 6 (the recovered inputs lay the disc out differently),
+but built and measured the same way as test 7. Pictures per second in emulated time at stock settings, at each core's own
+frame rate, emulator only (no phone or hardware run).
+
+| | SwanStation, test 6's code | SwanStation, test 7 | Beetle, test 6's code | Beetle, test 7 |
+| --- | --- | --- | --- | --- |
+| Standing (six places, 10 s each) | 17.36 | 18.31 | 12.74 | 12.45 |
+| Walking (six places, 10 s each) | 16.48 | 16.37 | 12.20 | 11.70 |
+| Six fixed lines over the city (y 6,000, 10 s each) | 14.84 | 16.40 | 11.39 | 11.17 |
+| (sectors read, longest hold) | 260, 1,688 ms | 200, 1,053 ms | 230, 968 ms | 218, 801 ms |
+| Flying low straight on from the boarding place, 20 s | 16.50 | 16.05 | 11.44 | 10.09 |
+| (sectors read, longest hold) | 30, 485 ms | 48, 886 ms | 26, 767 ms | 36, 1,235 ms |
+| Space, 30 s | 16.62 | 21.47 | 12.69 | 16.32 |
+| Beside Fox Station, 40 s | 17.62 | 20.94 | 13.14 | 15.38 |
+| Hangar (station plan, 10 s) | 15.35 | 15.35 | 11.99 | 11.79 |
+| Hub (station plan, 15 s) | 13.03 | 12.63 | 9.99 | 9.32 |
+| Boarding: longest hold (sectors read) | 3.26 s (191) | 2.83 s (174) | 2.75 s (201) | 2.49 s (176) |
+
+The six-spot flying and driving scenes are not compared: each build flies or drives its own pad plan from its own boarding
+place or car, and they end in other places (on test 6's code the drive ended against a wall, a car standing still).
+
+What changed:
+
+- The picture (`stage19/ps1rt/ppu12.h`, `rt.c`; `stuntfox/src/render.c`, `render.h` and `draw2d.c` under `PS1 && MERGE`).
+  On the Star-FlyBack disc the picture is 256 pixels wide by default, one PS1 column for each GBA column with black edges,
+  and no backdrop rectangle. L2+R2 (neither is a GBA key) switches to the 320-pixel picture; the video mode changes with the
+  flip of the first picture drawn for the new width, never before. The sky: `r_sky` hands its bands to the runtime
+  (`sf_sky_page`, `sf_sky_open`, `sf_sky_band`, in `natbuild.py`'s `RUNTIME`), the page carries palette index
+  `SF_SKY_MARK` (224) where the sky shows, and the PS1 draws the sky as its own smooth strips under the page; any other colour
+  that would come out as 224 is drawn as its twin 168 (`SF_SKY_KEEP`). The runtime code behind the native code grew to 8,232
+  bytes: `RT_SPILL` 0x2400 (`place.py`). Host test `tests/test_b3_ppusky.py` with `tests/ppu_sky_native.c`.
+- Payback's traffic held in space: `rt.c`'s `hk_traffic`, the MIPS twin of the GBA's `sf_hook_traffic` (round 3), honours
+  the hold byte. Host test `tests/test_hk_traffic.py`.
+- `planet.c`'s `hq_clip` (main's 95b69bb, after test disc 6) is native in set 1. A static helper with a unique name stays
+  interpreted behind a guest stub unless `natbuild.py` names it, and interpreted it took 64 % of every frame in space over
+  the city. With the traffic hold: space 16.6 to 21.5 on SwanStation and 12.7 to 16.3 on Beetle.
+- Page lists. Test 6's lists, recovered from its disc, no longer fitted the grown ROM: with them, flying low read 48 and 58
+  sectors (SwanStation, Beetle) where test 6's code read 30 and 26, and boarding held 4.21 and 3.34 s. The new lists come from
+  a profile of the final ROM on SwanStation (57,010 frames: walks and drives from the start and elsewhere, flights from the
+  boarding place and far from it, space and Fox Station, including the play the table measures; the six fixed lines are in
+  no profile): LEVEL 300 and SPACE 189 pages coldest first, LOAD 250 in first-read order, and FLIGHT the 238 pages read in 8
+  or more of the 12 profiled flight stretches (not the 300 hottest). Picked by a rule written down before the last two
+  candidates were measured: a SwanStation boarding hold no longer than test 6's code's, the six lines at least as fast, then
+  the best low flight. Sets 1/2/3 are 79,683 / 52,791 / 45,215 bytes in a 79,872-byte slot; R1 is 281,786 bytes, with cold
+  groups from 35 interpreted as before.
+
+Checked on test disc 7: the station plan (`s_soak.py PLAN=station`: docking by the beam from the GBA fixture's pose, the
+hangar, the hub, rooms 2 to 9 and back, the hangar again) with every per-frame check, 11 of 11 on both cores. Random play, 3
+minutes each, seeds 1 and 2 on both cores and seed 3 on SwanStation: 10 of 10 checks, except check 10 (sky colour) on one
+frame each of SwanStation seed 3 and Beetle seed 2, where Payback's phone icon (an OBJ sprite) stands over the sky and the
+check's OAM mask did not yet hold it (the artefact seen before on round 3 builds). Check 7 (flicker runs) is 0 in every run:
+neither the chase camera under the ship nor the Arwing's fins across the picture, both seen on earlier round 3 builds, shows.
+The width switch on both cores (no odd frames). `tools/check.py` (all gates) and `tools/check.py --suite ps1` at 5e709b5.
+The four audio tracks are byte for byte test disc 6's; Payback's song 3 is not on the disc. The CHD unpacks to the tested
+image byte for byte. Delivered as `builds/ps1/Star-FlyBack-PS1-stock-test7-US.chd` in the project files (not in the
+repository).
+
+Traps found on the way:
+
+- Page lists go stale when the ROM grows, even where most pages keep their bytes (236 of the old FLIGHT list's 290 pages):
+  make them again from a profile of the ROM that ships.
+- The flight block should hold only what most flights read. It is read when flight starts, through the RAM frames into the
+  L2 store (316 pages together); each page it names that the boarding place does not already hold costs boarding time and
+  pushes out the oldest page, which is the boarding place's own city: flying low there reads it again. The 300 hottest
+  flight pages gave a 4.36 s boarding hold and 90 sectors of low flight on SwanStation.
+- The six-spot scenes do not compare across builds (a faster or slower build turns at other moments; one spot ended at x
+  118,705 on one build and 8,480 on another). Six fixed straight lines do: their end points agree within about 3,000 units.
+- Turning the city's `LOOK_*` switches on for the PS1 adds 6,096 bytes of resident native code, past R1's room: cold group
+  34 runs interpreted and a soak's longest hold grew from 4.48 to 5.37 s. They stay off on the PS1.
+
+Still open: below 24 pictures a second in the city, in flight, in space, in the hangar and in the hub. Flying low still stops
+for the disc (the table): on Beetle, 18 pages in 20 s, none in the FLIGHT list, each read in 2 to 7 of the 12 profiled
+flight stretches; a FLIGHT list of the pages read in 7 or more (275) would hold 10 of them, at the cost of boarding time and
+the boarding place's own pages. On Beetle the work per picture is a little higher than on test 6's code: standing -2 % and
+walking -4 % at 0 to 4 sectors; over the city, with an earlier set of lists at close sector counts, -2 % on a line ending at
+y 7,355 and -10 % on one ending at y 12,647. Not pinned down.
 
 ## What the existing stages actually contain
 
