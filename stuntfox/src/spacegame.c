@@ -2607,7 +2607,8 @@ static void menu_draw(void)
     /* narrow where the Arwing should show (main menu, paint), wide for the lists (and clear of
        Payback's map) */
     int w = menu == MN_JOBS || menu == MN_YARD ? 152 : 120;
-    int more = menu == MN_MAIN && job && sw_pack ? 10 : 0;   /* (a job's line and the pack's: one row more) */
+    /* (one row more: a job's line and the pack's, or OPTIONS' help line under its six lines) */
+    int more = (menu == MN_MAIN && job && sw_pack) || menu == MN_OPT ? 10 : 0;
     d_fill(x - 4, y0 - 3, w, menu == MN_YARD ? 90 : 86 + more, PANEL);
     d_hline(x - 4, x + w - 5, y0 + 9, DIM);
     static const char *const titles[] = {"FOX STATION HANGAR", "JOB BOARD", "SHIPYARD", "PAINT SHOP", "OPTIONS"};
@@ -2696,8 +2697,8 @@ static void menu_draw(void)
         else
             d_text(x, y0 + 67, what[cursor], HELP);
     }
-    if (menu == MN_OPT)
-        d_text(x, y0 + 64, "A CHANGES IT", HELP);
+    if (menu == MN_OPT)   /* (under the sixth line: at y0 + 64 it lay over GAME SETTINGS, v12.44 and before) */
+        d_text(x, y0 + 74, cursor == 5 ? "A OPENS IT" : "A CHANGES IT", HELP);
 }
 
 int sg_hud(const Ship *s)
