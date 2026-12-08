@@ -14,7 +14,8 @@ extern u8 rag_grav_k, rag_bounce;      /* ragdoll.c */
 extern u16 draw_k;                     /* citydraw.c: the city's reach, 256 = as built */
 extern u8 view_cut, far_fs;           /* citydraw.c: the reach goes by building, not by sector; sectors of flat patches seen from the air */
 extern u16 ent_far;                    /* merge.c: how far people and cars are drawn */
-u8 traffic_add = 8;                    /* keyhook.s: Payback's cap on the people and cars it adds, + this - 8 */
+u8 traffic_add[2] = {8, 0};            /* keyhook.s: Payback's cap on the people and cars it adds, + [0] - 8; [1]: it adds nobody
+                                          (merge.c: the player is in space, where none of them is seen) */
 extern u16 car_accel_k, car_steer_k, car_boost_k;   /* car.c, 256 = as built */
 extern u16 car_drift_mu;               /* car.c: the rear grip at the full slide (175 as built) */
 extern u8 car_grav_k, car_boost_inf;   /* car.c: gravity in quarters (4 as built); the jet never runs dry */
@@ -186,7 +187,7 @@ static void speed_set(int lv)
     int t = sp_tr - l->cars;
     draw_k = sp_dk * l->view >> 8;
     prop_k = sp_pk * l->prop >> 8;
-    traffic_add = t < 0 ? 0 : t;
+    traffic_add[0] = t < 0 ? 0 : t;
     tex_wall_far = l->wall;
     tex_floor_far = lv ? l->roof : 1 << 30;
     tex_far = l->far;
