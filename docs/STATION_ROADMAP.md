@@ -155,6 +155,18 @@ Closed:
   the ring solid, the box made the band come and go as the Arwing bumped the ring's wall.
 - The space-walk emulator test writes the walker's start again if the game's own frame put him back. A
   write between video frames can land mid game frame.
+- **The tractor beam's way in keeps out of the station.** It used to fly straight to a waypoint beside the
+  mouth, or straight to the mouth when the ship was in front. From behind, over or high in front, that line
+  went through the ring and the spokes (and near a solar wing). The camera behind the ship then went through
+  a spoke or the ring's wall: two or three frames of gray over the whole screen. Now the straight way is
+  taken only when it keeps 400 clear of every part. Otherwise the ship goes round: over or under the ring's
+  band, under the keel, out past the ring, down to the waypoint's height, round to the side. While it is lifted
+  or lowered, its nose stays level. The beam was checked from 13 starting places all round the station, and
+  it docked from each. Before the change, the ship's middle went into the ring's band from six of them. From
+  four of them, a quarter of the screen or more jumped in brightness from one frame to the next. After the change,
+  the ship stayed out of the band from all 13. The only jump left is the camera going in through the mouth,
+  which changes the picture once. The way in is up to 129 video frames (about 2 seconds) longer. That is the
+  start high in front of the ring, which now goes round by the side.
 
 Cost: away from the ring, a flight tick costs about 0.13 % of a 24 fps frame more. Pressed against the
 ring, it costs up to about 3 % more: nose into the outer wall at 30 a tick, 2.5 ticks a frame. That is the
@@ -164,15 +176,11 @@ same is saved in the old box's corners. The lowest stack point over whole frames
 bytes over the floor, and memguard headroom is 924.
 
 Still open (found in the round 3 play check; main's build behaves the same):
-- The tractor beam started from behind the station flies straight to its side waypoint (`docking()`
-  stage 0). On the way it passes through a spoke, a solar wing and sometimes a rock. The camera passes
-  through the spoke, giving 2 to 3 frames of light-gray screen (one flash). Next: a stage-0 route that keeps
-  out of the spokes' and ring's band (heights 600 to 1300 inside radius 7000), checked from behind, above,
-  under and beside the station.
 - Flying into the bay by hand, low and nose first, the Arwing reaches the back wall before it can land.
   There it sinks through the 80-unit bay floor, because the hub box pushes a corner in the slab's lower half
   out downward. The camera then sees under the floor. SELECT still docks it. Next: sweep the hull's
   corners against the bay's floor and back wall, as for the ring.
 - Bolts fly through the ring, spokes, tower, mast, wings and keel; only the hub's box stops them.
-- The tractor beam, tow and launch autopilots move the ship without collision. The beam from in front of
-  the mouth (the usual case) was checked and is clean.
+- The tow after a crash and the launch still move the ship without collision. From behind the station the tow
+  probably passes through the hub, as the beam did (reasoned from the code, not run). The beam's way check does
+  not know the rocks (none was hit from the 14 starting places).
