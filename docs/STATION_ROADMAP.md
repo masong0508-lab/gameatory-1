@@ -172,8 +172,10 @@ Cost: away from the ring, a flight tick costs about 0.13 % of a 24 fps frame mor
 ring, it costs up to about 3 % more: nose into the outer wall at 30 a tick, 2.5 ticks a frame. That is the
 same level as touching the tower, which was solid before. A walker standing on the ring or a spoke costs
 1.5 to 1.7 % more. The band of windows costs about 6,100 cycles (0.9 %) in frames that now draw it, and the
-same is saved in the old box's corners. The lowest stack point over whole frames is unchanged at 544
-bytes over the floor, and memguard headroom is 924.
+same is saved in the old box's corners. In the tractor beam, a tick that looks at the way costs 1,400 to
+2,500 cycles more while the way is blocked (up to 0.9 % of a frame). The one tick that finds it clear costs about
+10,100 more, once a beam. After that the way is not looked at again (+257 a tick). The lowest stack point over whole
+frames is unchanged at 544 bytes over the floor (584 in the beam, as before), and memguard headroom is 924.
 
 Still open (found in the round 3 play check; main's build behaves the same):
 - Flying into the bay by hand, low and nose first, the Arwing reaches the back wall before it can land.
@@ -183,4 +185,4 @@ Still open (found in the round 3 play check; main's build behaves the same):
 - Bolts fly through the ring, spokes, tower, mast, wings and keel; only the hub's box stops them.
 - The tow after a crash and the launch still move the ship without collision. From behind the station the tow
   probably passes through the hub, as the beam did (reasoned from the code, not run). The beam's way check does
-  not know the rocks (none was hit from the 14 starting places).
+  not know the rocks (none was hit from the 13 starting places).
