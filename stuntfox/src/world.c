@@ -1,5 +1,6 @@
 /* The city data: built at build time from the player's Payback ROM (tools/mkworld.py). */
 #include "world.h"
+#include "render.h"                /* (LOOK_SUNK) */
 
 World world;
 
@@ -65,6 +66,9 @@ static void world_load(const u32 *h)
     world.bank_faces = world.bank_offsets ? (const ShoreFace *)(banks + world.nramp + 1) : 0;
     world.first_deck_box = world.first_upper_box = -1;
     world.lower_dtex = 0;
+#ifdef LOOK_SUNK
+    world.sunk_set = 0;
+#endif
     if (world.bank_offsets) {
         const u16 *layers = (const u16 *)(world.bank_faces + banks[world.nramp]);
         if ((const u8 *)(layers + 4) <= base + h[21] && layers[0] == 0x5544) {
@@ -72,6 +76,11 @@ static void world_load(const u32 *h)
             world.first_upper_box = layers[2];
             if (layers[3])
                 world.lower_dtex = layers + 4;
+#ifdef LOOK_SUNK
+            const u16 *sunk = layers + 4 + (layers[3] ? CITY * CITY : 0);    /* (tools/sunkwall.py) */
+            if ((const u8 *)(sunk + 2) <= base + h[21] && sunk[0] == 0x5355)
+                world.sunk_set = (const u8 *)(sunk + 2);
+#endif
         }
     }
 #endif
