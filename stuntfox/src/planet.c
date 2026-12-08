@@ -613,10 +613,13 @@ static void surround_mark(Lat *L, const s32 *X, const s32 *Z)
         /* (a side beyond the nadir comes nearest at the smaller factor, one short of it at the larger) */
         s32 xa = c->cx + ((x0 * (x0 > 0 ? k : k + 1)) >> 3), xb = c->cx + ((x1 * (x1 > 0 ? k + 1 : k) + 7) >> 3);
         s32 za = c->cz + ((z0 * (z0 > 0 ? k : k + 1)) >> 3), zb = c->cz + ((z1 * (z1 > 0 ? k + 1 : k) + 7) >> 3);
-        if (xb < 0 || zb < 0 || xa > 131071 || za > 131071)
+        /* (a tile of the map at its edge is seen up to a square off the map, toward a nadir out there: what is
+           within a square of the map marks the squares at its edge) */
+        const s32 sq = 1 << shift;
+        if (xb < -sq || zb < -sq || xa >= 131072 + sq || za >= 131072 + sq)
             continue;
-        int i0 = xa < 0 ? 0 : xa >> shift, i1 = (xb > 131071 ? 131071 : xb) >> shift;
-        int j0 = za < 0 ? 0 : za >> shift, j1 = (zb > 131071 ? 131071 : zb) >> shift;
+        int i0 = xa < 0 ? 0 : xa > 131071 ? 131071 >> shift : xa >> shift, i1 = xb < 0 ? 0 : (xb > 131071 ? 131071 : xb) >> shift;
+        int j0 = za < 0 ? 0 : za > 131071 ? 131071 >> shift : za >> shift, j1 = zb < 0 ? 0 : (zb > 131071 ? 131071 : zb) >> shift;
         u32 m = (2u << i1) - (1u << i0);
         for (int j = j0; j <= j1; j++)
             L->dirty[j] |= m;
