@@ -15,6 +15,9 @@
 #include "planet.h"
 #include "settings.h"
 extern const u8 pl_island[NWORLD];               /* fixed per-map distant ground haze, mkplanet.py */
+#if defined(SPD_AB) && defined(__arm__) && !defined(PS1)
+extern u32 spd_off;                              /* (render.c: an A/B build's bits that turn speedups off, to check them by) */
+#endif
 static TexFloor ground = {65536, 65536, 0};      /* (the tiles: this map's, world_draw) */
 /* Payback's own colour for a tile seen from afar (light 0..3), as a raw palette index */
 static int tile_color(int id, int l, int fallback)
@@ -932,11 +935,21 @@ void world_draw(void)
         s32 ex = (x0 * 8192 - cam.pos.x) >> 2, ey = (0 - cam.pos.y) >> 2, ez = (z0 * 8192 - cam.pos.z) >> 2;
         V3 c0 = v3(r.x * dx + r.y * dy + r.z * dz, u.x * dx + u.y * dy + u.z * dz, f.x * dx + f.y * dy + f.z * dz);
         V3 p0 = v3(r.x * ex + r.y * ey + r.z * ez, u.x * ex + u.y * ey + u.z * ez, f.x * ex + f.y * ey + f.z * ez);
+        /* (on the GBA the steps along a row of sectors are taken only for a sector that is a patch: k of them at once, which
+           is the same sum; most sectors are road, or near enough to be drawn in full, and stepped six sums each for nothing) */
+#if !defined(__arm__) || defined(PS1)
+        enum { lazy = 0 };
+#elif defined(SPD_AB)
+        const int lazy = !(spd_off & (1u << 19));
+#else
+        enum { lazy = 1 };
+#endif
         for (int sx = x0; sx <= x1; sx++, c0 = vadd(c0, v3(r.x << 10, u.x << 10, f.x << 10)),
                                           p0 = vadd(p0, v3(r.x << 11, u.x << 11, f.x << 11))) {
             V3 c = c0, p = p0;
-            for (int sz = z0; sz <= z1; sz++, c = vadd(c, v3(r.z << 10, u.z << 10, f.z << 10)),
-                                              p = vadd(p, v3(r.z << 11, u.z << 11, f.z << 11))) {
+            for (int sz = z0; sz <= z1; sz++) {
+                if (!lazy && sz > z0)
+                    c = vadd(c, v3(r.z << 10, u.z << 10, f.z << 10)), p = vadd(p, v3(r.z << 11, u.z << 11, f.z << 11));
                 int far = world.far[2 * (sx * 16 + sz)];
                 int m = far & 0xff;
                 if (!m || m == M_ROAD)
@@ -945,6 +958,11 @@ void world_draw(void)
                 s32 adx = ddx < 0 ? -ddx : ddx, adz = ddz < 0 ? -ddz : ddz;
                 if ((adx > adz ? adx : adz) <= view + slack)
                     continue;
+                if (lazy) {
+                    s32 k = sz - z0;
+                    c = v3(c0.x + k * (r.z << 10), c0.y + k * (u.z << 10), c0.z + k * (f.z << 10));
+                    p = v3(p0.x + k * (r.z << 11), p0.y + k * (u.z << 11), p0.z + k * (f.z << 11));
+                }
                 s32 cx = c.x >> 14, cy = c.y >> 14, cz = c.z >> 14;
                 const s32 rad = 750;                    /* sector half diagonal / 8 */
                 if (cz < -rad || FOCAL * cx - 121 * cz > rad * FRX || -FOCAL * cx - 121 * cz > rad * FRX ||

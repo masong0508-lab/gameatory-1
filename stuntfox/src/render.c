@@ -488,6 +488,9 @@ void r_polyn(V3 *v, u8 *oc, int n, int color, int bg)
 #endif
 
 #ifdef MERGE
+#if defined(SPD_AB) && defined(__arm__) && !defined(PS1)
+extern u32 spd_off;
+#endif
 void r_poly_tex(const V3 *v, int n, int color, int key, int bg, int type, const void *info)
 {
     if (type != PT_WALL && (cam.pos.y > TEX_TOP
@@ -502,6 +505,25 @@ void r_poly_tex(const V3 *v, int n, int color, int key, int bg, int type, const 
         if (z > tex_floor_far)
             type = 0;
     }
+#if defined(__arm__) && !defined(PS1)
+    /* A lot's polygon (PT_GROUND, in the background) paints only its rows too far for tiles: the ground under it has
+       the tiles of the near ones. With every row near it paints nothing, and raster and tex_rows went down its rows for
+       that: it is left out of the list (its record stays in the pool, so the pool fills as before). */
+    if (type == PT_GROUND && bg
+#ifdef SPD_AB
+        && !(spd_off & 32768)
+#endif
+        ) {
+        int nb = nbg;
+        poly(v, n, color, key, bg, type, info, sizeof(TexFloor));
+        if (nbg == nb + 1) {
+            const Poly *p = PPTR(bglist[nb]);
+            if (tex_ground_none(p->xy, p->n & 0x3f))
+                nbg = nb;
+        }
+        return;
+    }
+#endif
     poly(v, n, color, key, bg, type, info, type == PT_WALL ? sizeof(TexWall) : type ? sizeof(TexFloor) : 0);
 }
 #endif
@@ -794,6 +816,23 @@ static void occlude(void)
     for (int i = 0; i < nwl; i++) {
         Poly *p = PPTR(wl[i] & 0xffff);
         int n = p->n & 0x3f;
+#if defined(SPD_AB) && defined(SPD_COVER)
+        /* PROPOSAL (cityspeed; a measuring build only, -DSPD_AB -DSPD_COVER): a wall under so many rows tall casts no
+           cover. Bits 16..18 of spd_off choose the height (0: every wall, as released). NOT the same picture: where a
+           span of ground starts decides how its cells round, so a block of pixels here and there differs */
+        static const u8 hmin[8] = {0, 16, 24, 32, 48, 64, 96, 161};
+        int hm = hmin[spd_off >> 16 & 7];
+        if (hm) {
+            s32 ylo = p->xy[1], yhi = ylo;
+            for (int k = 1; k < n; k++) {
+                s32 y = p->xy[2 * k + 1];
+                if (y < ylo) ylo = y;
+                if (y > yhi) yhi = y;
+            }
+            if (((yhi + 7) >> 4) - ((ylo + 7) >> 4) < hm)
+                continue;
+        }
+#endif
         tex_occlude(p->xy, n, (TexWall *)&p->xy[2 * n]);
     }
     tex_cover_done();

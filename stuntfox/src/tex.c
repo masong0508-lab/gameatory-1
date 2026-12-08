@@ -29,7 +29,11 @@ void tex_vrun4(u8 *dst, int n, u32 uv, u32 duv, const u8 *tile, const u8 *lut);
 
 /* per pair of screen rows: the ground under the left pixel (units * 256), its step per pixel,
    2^30 / the step per texel (two pixels), and how far the rows reach (units, 0: no ground) */
+#if defined(__arm__) && !defined(PS1)
+#define ROWS_MEMO                           /* (the GBA game: a frame may keep the last one's, see tex_frame) */
+#else
 static u32 gix[80] SCRATCH2, giz[80] SCRATCH2;
+#endif
 static s32 gfar[80] EWRAM_BSS;
 static s32 camx8, camz8;
 s32 tex_camy;                               /* (read by tex_walk, texrun.s) */
@@ -43,13 +47,25 @@ static s32 camh;
 /* when rolled: the ground at each piece's ends, units from the camera (NOGROUND: none) */
 /* (a frame uses one set or the other) */
 static union {
-    struct { s32 x[80], z[80], dx[80], dz[80]; } level;
+    struct {
+        s32 x[80], z[80], dx[80], dz[80];
+#ifdef ROWS_MEMO
+        u32 ix[80], iz[80];                 /* (here, not in a frame's scratch: they are kept too) */
+        s32 key[12];                        /* the camera they were worked out for: its turn, height, the lens, 1 */
+#endif
+    } level;
     struct { s16 x[80][SEGS + 1], z[80][SEGS + 1]; } rolled;
 } gt EWRAM_BSS;
 #define gx gt.level.x
 #define gz gt.level.z
 #define gdx gt.level.dx
 #define gdz gt.level.dz
+#ifdef ROWS_MEMO
+#define gix gt.level.ix
+#define giz gt.level.iz
+#define gkey gt.level.key
+_Static_assert(sizeof gt == sizeof gt.rolled, "the level set with its key fits in the rolled set's room");
+#endif
 #define sgx gt.rolled.x
 #define sgz gt.rolled.z
 static int rolled;
@@ -146,6 +162,10 @@ __attribute__((noinline)) static void water_frame(void)
 }
 #endif
 
+#ifdef ROWS_MEMO
+HOT4 static void rows_frame(void)
+{
+#else
 HOT4 void tex_frame(void)
 {
 #ifndef PS1
@@ -155,6 +175,7 @@ HOT4 void tex_frame(void)
     camz8 = cam.pos.z << 8;
     camy = cam.pos.y;
     camh = camy >= 16 ? camy : 1024;
+#endif
     V3 r = cam.m.r, u = cam.m.u, f = cam.m.f;
     int on = tex_on && camy <= TEX_TOP;
     rolled = r.y > 600 || r.y < -600;      /* (two degrees: below that a row barely changes depth) */
@@ -238,6 +259,76 @@ HOT4 void tex_frame(void)
             gfar[j] = a;
     }
 }
+
+#ifdef ROWS_MEMO
+#ifdef SPD_AB
+extern u32 spd_off;                 /* (render.c: an A/B build's bits that turn speedups off, to check them by) */
+#endif
+/* The rows' tables go by the camera's turn, its height and the lens, not by where it is over the map (gx and gz
+   apart, which move along with it). So a frame with the same ones as the frame before, walking straight on or
+   standing, keeps that frame's tables: about half the frames on foot, 40 000 cycles each. They are a level frame's,
+   kept in gt with their key; a rolled frame's take their place there (the frame after one works them out anew, as
+   does the frame after one without tiles). */
+void tex_frame(void)
+{
+    water_frame();
+    u32 mx = ((u32)cam.pos.x << 8) - (u32)camx8, mz = ((u32)cam.pos.z << 8) - (u32)camz8;
+    int was = rolled;                           /* (the last frame's) */
+    camx8 = cam.pos.x << 8;
+    camz8 = cam.pos.z << 8;
+    camy = cam.pos.y;
+    camh = camy >= 16 ? camy : 1024;
+    const s32 *m = &cam.m.r.x;                  /* (r, u, f: nine words) */
+    int level = tex_on && camy <= TEX_TOP && !(cam.m.r.y > 600 || cam.m.r.y < -600);
+    if (level && !was && gkey[11] == 1 && gkey[9] == camy && gkey[10] == focal
+#ifdef SPD_AB
+        && !(spd_off & 8192)
+#endif
+        ) {
+        int i = 0;
+        while (i < 9 && gkey[i] == m[i])
+            i++;
+        if (i == 9) {
+            if (mx | mz)
+                for (int j = 0; j < 80; j++)
+                    gx[j] += mx, gz[j] += mz;
+            return;
+        }
+    }
+    rows_frame();
+    if (level) {
+        for (int i = 0; i < 9; i++)
+            gkey[i] = m[i];
+        gkey[9] = camy, gkey[10] = focal, gkey[11] = 1;
+    } else if (!rolled)
+        gkey[11] = 0;                           /* (no tiles: the tables are empty) */
+}
+#endif
+
+#if defined(__arm__) && !defined(PS1)
+/* Does a PT_GROUND polygon with these corners (screen 28.4) paint nothing? It paints only the rows too far for the
+   ground's tiles, flat (tex_rows, whose test this is, for the ground's plane): none, if every row raster would go
+   down is near. (First a look at the first corner's row: far, in most polygons that have a far row at all, and
+   those are kept without more ado.) */
+#define ROW_FAR(j) (!gfar[j] || ((s32)((u32)gfar[j] << 16) >> 16) >= tex_far)   /* ((far * 65536) >> 16 >= tex_far) */
+int tex_ground_none(const s16 *xy, int n)
+{
+    s32 ymin = xy[1], ymax = ymin;
+    int y = (ymin + 7) >> 4;
+    if (y > 159) y = 159;
+    if (ROW_FAR(y >> 1))
+        return 0;
+    for (int i = 1; i < n; i++) {
+        s32 v = xy[2 * i + 1];
+        if (v < ymin) ymin = v;
+        if (v > ymax) ymax = v;
+    }
+    for (int j = ((ymin + 7) >> 4) >> 1, e = (((ymax + 7) >> 4) - 1) >> 1; j <= e; j++)
+        if (ROW_FAR(j))
+            return 0;
+    return 1;
+}
+#endif
 
 void tex_floor(TexFloor *fl, s32 h)
 {
@@ -561,16 +652,34 @@ HOT11 __attribute__((minsize)) void tex_cover_done(void)
 /* how many rows a column's pieces are, so that none puts the texture out by more than a pixel:
    a straight run is out by about (the texture's run down the column, ds or dt, in texels) times (the
    share w changes by, dw / w0) over 4, in texels of 2 pixels; half the rows is a fourth of it */
+#define WALL_SPLIT_BODY \
+    if (ds < 0) ds = -ds; \
+    if (dt < 0) dt = -dt; \
+    s64 err = (s64)(ds > dt ? ds : dt) * (dw < 0 ? -dw : dw), lim = (s64)w0 << 17; \
+    int j = 0; \
+    while (j < 3 && err > lim) \
+        j++, lim <<= 2; \
+    return (rows + (1 << j) - 1) >> j;
+#if defined(__arm__) && !defined(PS1)
+/* (ARM code in fast RAM beside tex_wall, whose every tall column near by asks: as Thumb code in ROM, reached through
+   a veneer and multiplying through another, it took 180 cycles a call, 10 000 a frame) */
+HOT3 static int wall_split(int rows, s32 ds, s32 dt, s32 w0, s32 dw)
+{
+    WALL_SPLIT_BODY
+}
+#ifdef SPD_AB
+__attribute__((noinline)) static int wall_split_rom(int rows, s32 ds, s32 dt, s32 w0, s32 dw)
+{
+    WALL_SPLIT_BODY
+}
+#define wall_split(r, s, t, w, d) (spd_off & 16384 ? wall_split_rom(r, s, t, w, d) : wall_split(r, s, t, w, d))
+#endif
+#else
 __attribute__((noinline)) static int wall_split(int rows, s32 ds, s32 dt, s32 w0, s32 dw)
 {
-    if (ds < 0) ds = -ds;
-    if (dt < 0) dt = -dt;
-    s64 err = (s64)(ds > dt ? ds : dt) * (dw < 0 ? -dw : dw), lim = (s64)w0 << 17;
-    int j = 0;
-    while (j < 3 && err > lim)
-        j++, lim <<= 2;
-    return (rows + (1 << j) - 1) >> j;
+    WALL_SPLIT_BODY
 }
+#endif
 
 #if defined(PS1) && defined(SFNAT_GPU_FRAME) && !defined(SFNAT_PROJECTIVE_WALL)
 /* Test an eight-column block against the original column coverage and
