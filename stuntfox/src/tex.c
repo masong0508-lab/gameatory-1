@@ -1413,9 +1413,9 @@ __asm__(".section " VCOL_SECTION ",\"ax\",%progbits\n"
 /* Far along a street a wall runs nearly edge on, and a column two pixels wide steps over several texels of its tile
    from the last: a texel picked for each column shimmers as the view moves (half the wall's columns down a narrow
    street, from a cell and a half off). Where columns step 3 texels or more, a column is drawn from a column of the
-   tile's averages across 4 texels, 8 from 6 texels, all 32 from 12 (pb_wstrip, by tools/mkwallmip.py: the tile's
-   rows, a wall's floors and windows, stay). The columns of averages lie as a tile's rows do, 32 texels each: the
-   texture position goes in with its row as the column and the column 0 (wswap). */
+   tile's averages across 8 texels, across all 32 from 12 (pb_wstrip, by tools/mkwallmip.py: the tile's rows, a
+   wall's floors and windows, stay). The columns of averages lie as a tile's rows do, 32 texels each: the texture
+   position goes in with its row as the column and the column 0 (wswap). */
 extern const u8 pb_wstrip[][32];
 extern const u16 pb_wmipof[TEX_IDS];
 extern const u32 pb_wtiles;               /* tile 0's texels: Payback keeps its tiles 1024 bytes apart, by id */
@@ -1434,7 +1434,7 @@ HOT static const u8 *wall_avg(const u8 *tile, u32 g, u32 w3, s32 s)
     if (!k)
         return 0;
     int c = (s >> 16) & 31;
-    return pb_wstrip[k - 1 + (g << 9 < w3 ? c >> 2 : g << 8 < w3 ? 8 + (c >> 3) : 12)];
+    return pb_wstrip[k - 1 + (g << 8 < w3 ? c >> 3 : 4)];
 }
 #endif
 HOT void tex_wall(u8 *back, const s16 *xy, int n, const TexWall *t, int color)

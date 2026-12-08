@@ -3,14 +3,15 @@
 Far along a street a wall runs nearly edge on: a column of it two pixels wide steps over several
 texels of a 32 x 32 tile from the last, and a texel picked for each column shimmers as the view
 moves (src/tex.c, tex_wall). There the game draws a column of the tile's averages instead, across
-4 texels, 8, or all 32 of a row (each matched to the nearest of Payback's colours, as
-tools/mkmip.py does): the tile's rows (a wall's floors and windows) stay, its columns blur. Only
-the tiles on the sides of the buildings (each world's btex: every map's, since tile ids are
-global) get them.
+8 texels or all 32 of a row (each matched to the nearest of Payback's colours, as tools/mkmip.py
+does): the tile's rows (a wall's floors and windows) stay, its columns blur. (Across 4 as well
+took 208 KiB of ROM, not 80, and shimmered as much: emulator, a street on foot.) Only the tiles
+on the sides of the buildings (each world's btex: every map's, since tile ids are global) get
+them.
 
 Output: C source with
-    pb_wstrip[n][32]     columns of 32 texels, top to bottom: per tile, 8 across 4 texels each,
-                         4 across 8, then 1 across the whole tile
+    pb_wstrip[n][32]     columns of 32 texels, top to bottom: per tile, 4 across 8 texels each,
+                         then 1 across the whole tile
     pb_wmipof[TILE_IDS]  tile id -> 1 + its first column in pb_wstrip, 0: none
     pb_wtiles            where Payback keeps tile 0's texels (its tiles are 1024 bytes each, by id)
 Pure Python, like the other build tools.
@@ -21,7 +22,7 @@ import sys
 import mkpal
 
 BTEX = 11                           # the world's sections (tools/mkworld.py): the tiles of the boxes' sides
-WIDTHS = (4, 8, 32)                 # texels averaged across, for each set of columns
+WIDTHS = (8, 32)                 # texels averaged across, for each set of columns
 STRIPS = sum(32 // w for w in WIDTHS)
 
 
