@@ -93,7 +93,26 @@ extern int nrocks;
 #define ST_KEEL_Y (-780)              /* ... down to here */
 #define ST_KEEL_Z0 (-1500)            /* ... from here */
 #define ST_KEEL_Z1 (-980)             /* ... to here */
+/* the ring round the hub and its four spokes (models.c builds them from these; spacegame.c makes them solid too): */
+#define ST_RING_RO 6600               /* the ring's outer wall: its eight corners this far from the middle (its flats 6097) */
+#define ST_RING_RI 5900               /* ... its inner wall's (flats 5450) */
+#define ST_RING_Y0 700                /* ... its floor */
+#define ST_RING_Y1 1000               /* ... its roof */
+#define ST_SPOKE_R0 880               /* a spoke: from this far out (over the tower's roof) to the inner wall's corners' reach */
+#define ST_SPOKE_W 110                /* ... this wide either way at its underside */
+#define ST_SPOKE_H 130                /* ... its ridge this far over its underside */
+#define ST_SPOKE_Y0 (ST_TOWER_Y + 10) /* ... its underside at its inner end */
+#define ST_SPOKE_Y1 (ST_RING_Y1 - 150)   /* ... and at its outer end */
+extern M3 station_ring;            /* the ring's and the spokes' own frame, as far as they have turned (space.c turns it) */
+extern u16 station_ring_a;         /* ... how far that is (65536 a turn) */
+extern u8 station_ring_step;       /* ... and the turn the last frame left it to make (space.c's space_tick) */
+int station_ring_turn(void);       /* makes that turn, and says how far it was: the first tick of a frame that has to do with the ring */
 /* p (fine) inside one of those parts: the depth (fine) and the way out, as for the hub's box (spacegame.c) */
 int sg_station_hit(V3 p, Hit *h);
+/* ... and the ring and its spokes, which turn and are thin (spacegame.c): the space walker's questions, once a tick and
+   then of each of his points' way through it */
+int sg_ring_by(V3 p, int reach, int *back);
+int sg_ring_came(V3 from, V3 to, int back, Hit *h);
+int sg_spoke_side(V3 from, V3 to, int back, int reach, Hit *h);
 
 #endif

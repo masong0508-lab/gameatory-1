@@ -325,10 +325,10 @@ static const MFace case_f[] = {
    start-up ran at build time, on this computer (tools/mkconst.py, the host build marked NORMALS_HOST): the
    ring's and the race gate's corners and faces are ROM const there, bit for bit what the code gives. */
 #define RING_N 8
-#define RING_RO 6600               /* its outer wall's corners, from the middle */
-#define RING_RI 5900               /* its inner wall's */
-#define RING_Y0 700                /* its floor */
-#define RING_Y1 1000               /* its roof */
+#define RING_RO ST_RING_RO         /* its outer wall's corners, from the middle (physics.h has the sizes: it is solid) */
+#define RING_RI ST_RING_RI         /* its inner wall's */
+#define RING_Y0 ST_RING_Y0         /* its floor */
+#define RING_Y1 ST_RING_Y1         /* its roof */
 #define RING_NV (RING_N * 4 + 24)
 #define RING_NF (RING_N * 4 + 12)
 #if defined(MERGE) && !defined(NORMALS_HOST)
@@ -571,8 +571,8 @@ static void tables_init(void)
     for (int k = 0; k < 4; k++) {
         s32 a = k * 16384, c = fcos(a), s = fsin(a);
         static const s16 at[6][3] = {          /* (from the middle, across, up) */
-            {880, -110, ST_TOWER_Y + 10}, {880, 110, ST_TOWER_Y + 10}, {RING_RI, 110, RING_Y1 - 150},
-            {RING_RI, -110, RING_Y1 - 150}, {880, 0, ST_TOWER_Y + 140}, {RING_RI, 0, RING_Y1 - 20},
+            {ST_SPOKE_R0, -ST_SPOKE_W, ST_SPOKE_Y0}, {ST_SPOKE_R0, ST_SPOKE_W, ST_SPOKE_Y0}, {RING_RI, ST_SPOKE_W, ST_SPOKE_Y1},
+            {RING_RI, -ST_SPOKE_W, ST_SPOKE_Y1}, {ST_SPOKE_R0, 0, ST_SPOKE_Y0 + ST_SPOKE_H}, {RING_RI, 0, ST_SPOKE_Y1 + ST_SPOKE_H},
         };
         for (int n = 0; n < 6; n++)
             ring_v[nv + n] = (MVert){(s16)((s * at[n][0] + c * at[n][1]) >> 14), at[n][2],
