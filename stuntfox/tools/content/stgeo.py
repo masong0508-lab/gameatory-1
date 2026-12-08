@@ -283,10 +283,14 @@ class Mesh:
             piece(x, hx, ya, yb)
 
     def side_walls(self, hx, z0, hz, bands, flags=0):
-        """The left and right walls from z0 (toward the camera: behind it, so that the view never sees round their ends) to hz."""
+        """The left and right walls from z0 (toward the camera: behind it, so that the view never sees round their ends) to
+        CORNER behind the back wall. A side wall that ended exactly at hz shared the corner's line with the ends of the back
+        wall's bands, which are cut at other heights: the same line cut into pixels twice, and here and there a pixel of the
+        clear between the two (a dot of the upper wall's colour on the panelling; beside a window, of the sky)."""
+        zb = hz + CORNER
         for (ya, yb, slot) in bands:
-            self.quad([(-hx, ya, z0), (-hx, yb, z0), (-hx, yb, hz), (-hx, ya, hz)], slot, RIGHT, MF_BACK | MF_IN | flags, O_SHELL)
-            self.quad([(hx, ya, hz), (hx, yb, hz), (hx, yb, z0), (hx, ya, z0)], slot, LEFT, MF_BACK | MF_IN | flags, O_SHELL)
+            self.quad([(-hx, ya, z0), (-hx, yb, z0), (-hx, yb, zb), (-hx, ya, zb)], slot, RIGHT, MF_BACK | MF_IN | flags, O_SHELL)
+            self.quad([(hx, ya, zb), (hx, yb, zb), (hx, yb, z0), (hx, ya, z0)], slot, LEFT, MF_BACK | MF_IN | flags, O_SHELL)
 
     def floor(self, hx, z0, hz, slot, flags=0):
         """The floor from z0 back to the wall (nearer than z0 the clear's lower half is the floor: Room.floor_c)."""
@@ -402,6 +406,7 @@ NOTCH = 96                           # the notch's half width (the pilot's middl
 RUG = FL - 75                        # a rug in the lane ends here: behind the pilot's heels at the lane's back, before the crew's toes
 OUT = ZF - 44                        # he is through the way out once he is nearer than this
 SIDE_Z0 = -700                       # the side walls start here (nearer, no picture ever shows them)
+CORNER = 12                          # ... and end this far behind the back wall (a pixel and a half: Mesh.side_walls)
 
 
 def follow_for(hx, depth=790, edge=85):
@@ -631,7 +636,7 @@ def hub():
     for i in range(3):
         m.wall_mark(1190, 1290 - 20 * (i % 2), 520 - 70 * i, 532 - 70 * i, pier - 8, c.dark, 0, O_TOP)
     r.look('hub_roster', 1240, -90, r=100, ly=640)
-    r.look('hub_window', 1800, -170, r=100, ly=760)
+    r.look('hub_window', 1800, -170, r=100, ly=700)           # (under the row of the room's name and the credits, as every mark)
     # where he cannot go: the piers, each with what stands before it
     for (x0, x1, z0) in ((-hx - 200, -2260, pier), (-1900, -1700, -60), (-1340, -1140, -80), (-780, -580, pier), (-220, 130, -60),
                          (130, 450, pier), (450, 780, -60), (1140, 1340, pier), (1700, 1900, -60), (2260, hx + 200, pier)):
@@ -677,16 +682,16 @@ def ops():
     r.person(W.ROOK, -420, ZC, cond=W.NOT(W.FF))
     r.term(T_CONTRACT, -1040, UZ, 'CONTRACTS', r=124, ly=600)
     r.term(T_TRAVEL, 1050, UZ, 'TRAVEL', r=124, ly=600)
-    r.term(T_BRIEF, 490, UZ, 'BRIEFING', r=160, ly=420)
+    r.term(T_BRIEF, 490, UZ, 'BRIEFING', r=160, ly=475)             # (on the wall over the strip of light, not across it)
     r.look('ops_tea', -760, UZ, r=100, ly=520)
     r.look('ops_chair', 800, UZ, r=100, ly=580)
-    r.look('ops_wall', 40, UZ, r=140, ly=700)
+    r.look('ops_wall', 40, UZ, r=140, ly=670)
     return r
 
 
 def workshop():
     """The workshop, the biggest room: warm tan over grey, the pilot's own Arwing on its service stand behind the hazard
-    stripes, Pip's bench and tool board, her pit pass in its frame, the paint console; Dusty's place before the ship."""
+    stripes, Pip's bench and tool board, his pit pass in its frame, the paint console; Dusty's place before the ship."""
     c = Slots('workshop', wall=(213, 172, 123), panel=(172, 172, 172), floor=(140, 131, 115), dark=(57, 49, 41), lamp=LAMP,
               orange=(255, 131, 0), yellow=(255, 213, 65), black=(41, 41, 41), red=(197, 49, 24), amber=(255, 180, 65),
               paper=(255, 246, 205), board=(123, 123, 123), steel=(197, 197, 197), blue=(74, 115, 222), frame=(110, 90, 70))
@@ -725,7 +730,7 @@ def workshop():
     r.person(W.DUSTY, 800, ZC, cond=W.CUR(6))
     r.term(T_SHOP, -1240, UZ, 'UPGRADES', r=120, ly=600)
     r.term(T_PAINT, 1250, UZ, 'PAINT', r=112, ly=600)
-    r.look('ws_bench', -960, UZ, r=100, ly=720)
+    r.look('ws_bench', -960, UZ, r=100, ly=670)               # (720 put its mark in the room's name)
     r.look('ws_pass', -70, UZ, r=100, ly=640)
     r.look('ws_arwing', 350, UZ, r=140, ly=330)
     return r
@@ -824,7 +829,7 @@ def lounge():
     m.box(880, 1080, 0, 560, FL, FL + D, top=c.wood, front=c.dark, side=c.wood)
     r.person(W.DUSTY, -380, ZC, cond=W.NOT(W.CUR(6)))
     r.term(T_RECAP, -1040, UZ, 'RECAP', r=124, ly=600)
-    r.look('lounge_bets', -740, UZ, r=100, ly=720)
+    r.look('lounge_bets', -740, UZ, r=100, ly=670)
     r.look('lounge_window', 60, UZ, r=120, ly=640)
     r.look('lounge_plate', 620, UZ, r=140, ly=640)            # (over the plate's top from the right end too, not over its 7)
     r.look('lounge_snacks', 980, UZ, r=112, ly=640)
@@ -833,8 +838,9 @@ def lounge():
 
 def trophy():
     """The trophy hall: cream stone and gold light, the ledger on its lectern, a row of plinths (the first one waits), the
-    medals' case, the stone from Real Park."""
-    c = Slots('trophy', wall=(238, 222, 180), panel=(205, 180, 131), floor=(180, 164, 131), dark=(90, 74, 57), lamp=LAMP,
+    medals' case, the stone from Real Park. (The wall's cream is one the screen's palette has among its tans at the back
+    wall's light: a yellower cream came out an olive grey there, over tan panelling and beside tan side walls.)"""
+    c = Slots('trophy', wall=(255, 225, 190), panel=(205, 180, 131), floor=(180, 164, 131), dark=(90, 74, 57), lamp=LAMP,
               gold=(255, 213, 65), hang=(123, 24, 24), red=(164, 41, 41), stone=(148, 148, 139), wood=(123, 82, 57),
               paper=(255, 255, 238), glass=(213, 222, 255), black=(41, 41, 41))
     hx, hz = 1200, 600
@@ -913,8 +919,8 @@ def comms():
     m.box(1040, 1060, 0, 500, FL + 60, FL + 80, front=c.steel, side=c.steel)
     r.person(W.JUNO, -260, ZC)
     r.term(T_MSGS, -700, UZ, 'MESSAGES', r=124, ly=600)
-    r.term(T_COMMS, 330, UZ, 'COMMS', r=160, ly=600)
-    r.look('comms_cards', -1000, UZ, r=112, ly=700)
+    r.term(T_COMMS, 330, UZ, 'COMMS', r=160, ly=460)                # (on the dark wall under the screens: cream on their amber did not read)
+    r.look('comms_cards', -1000, UZ, r=112, ly=670)
     r.look('comms_dial', 700, UZ, r=100, ly=520)
     r.look('comms_bell', 1000, UZ, r=112, ly=600)
     return r
@@ -922,8 +928,9 @@ def comms():
 
 def quarters():
     """Kestrel's quarters: small and neat under a low ceiling, the log console, the desk of lap sheets, the shelf (the
-    scarf at the back of it), the porthole, the bunk made tight."""
-    c = Slots('quarters', wall=(213, 205, 189), panel=(180, 172, 156), floor=(139, 123, 106), dark=(74, 65, 57), lamp=LAMP,
+    scarf at the back of it), the porthole, the bunk made tight. (The panelling's grey is near enough neutral to stay a grey
+    at every light: a warmer one came out khaki on the left wall, beside the grey of the back wall.)"""
+    c = Slots('quarters', wall=(213, 205, 189), panel=(180, 176, 170), floor=(139, 123, 106), dark=(74, 65, 57), lamp=LAMP,
               blanket=(139, 32, 32), sheet=(255, 255, 238), wood=(164, 115, 74), steel=(148, 148, 148), screen=(98, 131, 230),
               black=(24, 24, 24), blue=(41, 90, 222), yellow=(255, 213, 65))
     hx, hz = 1100, 530
@@ -959,9 +966,9 @@ def quarters():
     m.box(430, 860, 0, 110, FL, FL + 230, front=c.wood, side=c.wood)
     m.box(860, 880, 0, 330, FL, FL + 230, top=c.wood, front=c.wood, side=c.wood)
     r.person(W.KESTREL, 140, ZC)
-    r.term(T_LOG, -660, UZ, 'KESTREL LOG', r=100, ly=560)
+    r.term(T_LOG, -660, UZ, "KESTREL'S LOG", r=100, ly=560)        # (as its screen is headed)
     r.look('q_laps', -430, UZ, r=100, ly=400)
-    r.look('q_scarf', -230, UZ, r=100, ly=760)
+    r.look('q_scarf', -230, UZ, r=100, ly=670)                # (760 was over the picture's top: its mark never showed)
     r.look('q_bunk', 640, UZ, r=112, ly=330)
     return r
 
@@ -1260,6 +1267,17 @@ def _text(img, x, y, s, rgb, shadow=(18, 18, 26)):
         x += 6
 
 
+NAME_UP = 56                         # stationdraw.c's: a name hangs this far over the top of its figure
+
+
+def name_height(fig):
+    """How high a crew member's name hangs (stationdraw.c's name_y): over the figure's radius, which is measured from its
+    feet (the packer's: every pose, the room versions too)."""
+    rad = max(int(math.sqrt(x * x + y * y + z * z)) + 1
+              for pose in list(fig['poses']) + list(fig.get('room') or ()) for vs, fs in pose for (x, y, z) in vs)
+    return (rad * (fig['scale'] * PSCALE >> 8) >> 8) + NAME_UP
+
+
 def _tag(img, frame, w, s, rgb):
     """A name over a place (stationdraw.c's tag)."""
     c = frame.to_cam(w)
@@ -1366,7 +1384,7 @@ def render(room, cam_i=None, walker=None, now=(), panel=False, sky_map=None, sho
                 _tag(img, fr, (u[2], u[8], u[3]), u[7], shown(*(HI if on else INK)))
         for i, (c, x, z, yaw, cond) in enumerate(room.crew):
             if holds(cond, now):
-                _tag(img, fr, (x, int(figs[c]['scale'] * PSCALE * 250 / 65536), z), W.NAMES[c], shown(*(HI if sel == ('crew', i) else HELP)))
+                _tag(img, fr, (x, name_height(figs[c]), z), W.NAMES[c], shown(*(HI if sel == ('crew', i) else HELP)))
         if hud:
             _text(img, 8, 6, room.title, shown(*TITLE))
             _text(img, 234 - 6 * 6, 6, 'CR 300', shown(*HELP))
