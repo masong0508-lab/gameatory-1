@@ -385,11 +385,11 @@ static void walk_at(const char *what, double x, double y, double z, double vx, d
                     to_ring(p.x / 256.0, p.y / 256.0 + (i - 1) * 100, p.z / 256.0, &before[i][0], &before[i][1], &before[i][2]);
             p = vadd(p, v);
             V3 was_p = vsub(p, v);
-            int back = station_ring_turn();
-            for (int i = -1; i < 3; i++) {         /* (sw_tick's own loop, with sg_station_hit for all that penetrate asks) */
+            int back = station_ring_turn(), ring = sg_ring_by(p);
+            for (int i = ring ? -1 : 0; i < 3; i++) {   /* (sw_tick's own loop, with sg_station_hit for all that penetrate asks) */
                 V3 off = v3(0, (i - 1) * (100 << FX), 0), q = vadd(p, off);
                 Hit h;
-                int came = i < 0 ? sg_spoke_side(was_p, p, back, 100, &h) : sg_ring_came(vadd(was_p, off), q, back, &h);
+                int came = !ring ? 0 : i < 0 ? sg_spoke_side(was_p, p, back, 100, &h) : sg_ring_came(vadd(was_p, off), q, back, &h);
                 if (i < 0 && !came)
                     continue;
                 if (!came && !sg_station_hit(q, &h))

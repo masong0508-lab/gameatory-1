@@ -1128,12 +1128,15 @@ static const Wall spoke_walls[5] = {                       /* u: across, v: over
 
 /* from a to b (u, v, w): -1 if that way keeps clear of the part. Else the wall met and *deep, how far b lies behind it
    (units); *came: the point came in through that wall on the way (else it was inside at a: the wall is b's nearest).
-   A point that starts on a wall or a hair behind it (where the last tick's meeting left it) comes in through that wall */
+   A point that starts on a wall or a hair behind it (where the last tick's meeting left it) comes in through that wall.
+   (All in 32 bits, this runs for every corner of the hull by the ring: the way is no longer than WAY_MAX in any measure,
+   ring_meet sees to that, so a wall's sum changes by 37000 at most along it and two such multiply to under 2^31) */
 #define WALL_SKIN 4
+#define WAY_MAX 1500
 static int walls_meet(const Wall *w, int n, const s32 *a, const s32 *b, s32 *deep, int *came)
 {
     s32 s1[5];
-    s64 tn = -1, td = 1, xn = 1, xd = 1;         /* in at tn / td of the way (not yet), out again at xn / xd */
+    s32 tn = -1, td = 1, xn = 1, xd = 1;         /* in at tn / td of the way (not yet), out again at xn / xd */
     int in = -1, out = 0;
     for (int j = 0; j < n; j++) {
         s32 s0 = w[j].a * a[0] + w[j].b * a[1] + w[j].c * a[2] - w[j].d + (w[j].slant ? WALL_SKIN * 17 : WALL_SKIN);
@@ -1147,7 +1150,7 @@ static int walls_meet(const Wall *w, int n, const s32 *a, const s32 *b, s32 *dee
         } else if (s1[j] > 0) {                  /* out through it: the first one crossed */
             s32 d = s1[j] - s0;
             out = 1;
-            if (-(s64)s0 * xd < xn * d)
+            if (-s0 * xd < xn * d)
                 xn = -s0, xd = d;
         }
     }
@@ -1189,6 +1192,27 @@ static s32 ring_out(V3 l, V3 *n)
     return ax >= az ? ax : az;
 }
 
+static s32 apart(V3 a, V3 b) { return iabs(a.x - b.x) + iabs(a.y - b.y) + iabs(a.z - b.z); }   /* (no less than how far apart) */
+
+/* is l (in the ring's frame, as it stands now) within m of the ring's walls or of a spoke's? Else a way of m or less that
+   ends there has met neither: the cheap look before a point's way is worked out (ring_meet) */
+static int ring_near(V3 l, s32 m)
+{
+    if (l.y <= ST_RING_Y0 - m || l.y >= SPOKE_TOP + m)
+        return 0;
+    s32 ax = iabs(l.x), az = iabs(l.z), dg = (ax + az) * 11585 >> 14, q = ax > az ? ax : az;
+    if (dg > q)
+        q = dg;
+    if (q >= RING_AO + m)
+        return 0;
+    if (q > RING_AI - m && l.y < ST_RING_Y1 + m)
+        return 1;
+    s32 across = ax < az ? ax : az, along = ax < az ? az : ax;
+    /* (the spoke it is nearer to; by the middle the other one's inner end can be as near: its underside is higher up,
+       so this one's is the lower bound for both. The underside slopes: a sixteenth of the way more) */
+    return across < ST_SPOKE_W + m && l.y > SPOKE_FLOOR(along < ST_SPOKE_R0 ? ST_SPOKE_R0 : along) - m - (m >> 4) - 2;
+}
+
 /* a point's way through a tick, from a to b (units from the station's middle; a is b to ask where it is now), against the
    ring and the spoke on b's side: 0 if clear. Else h->n, the way out, and h->dist, how far (fine); 2 if it came in from
    outside on the way (to be put back all of that: it may be through the part already), 1 if it was inside before.
@@ -1196,24 +1220,37 @@ static s32 ring_out(V3 l, V3 *n)
    The way is taken in the ring's own frame, and the ring turns (once a frame, 14 units a tick at its rim): back says a
    stood in the frame from that much of a turn ago (what physics.c's station_ring_turn said, in the tick that made the
    turn). So a wall that turned into a point that hung still is met as any other: the point is put back on it, pushed
-   along, however thin the part is there (a spoke's roof runs out to an edge) */
-static int ring_meet(V3 a, V3 b, int back, Hit *h)
+   along, however thin the part is there (a spoke's roof runs out to an edge). lb is b in the ring's frame already;
+   a is null to ask only where the point is now */
+static int ring_meet(const V3 *a, V3 lb, int back, Hit *h)
 {
-    if ((a.y >= SPOKE_TOP && b.y >= SPOKE_TOP) || (a.y <= ST_RING_Y0 && b.y <= ST_RING_Y0))
-        return 0;
-    V3 la = ring_frame(a, back), lb = ring_frame(b, 0), n, ns;
+    V3 la = a ? ring_frame(*a, back) : lb, n, ns;
     s32 A[3], B[3], deep = -1, ds;
     int came = 0, cs, k;
-    A[0] = ring_out(la, &n), A[1] = a.y, A[2] = 0;
-    B[0] = ring_out(lb, &n), B[1] = b.y, B[2] = 0;       /* (n: the flat b is at) */
-    k = walls_meet(ring_walls, 4, A, B, &deep, &came);
+    if (iabs(la.x - lb.x) > WAY_MAX || iabs(la.z - lb.z) > WAY_MAX || iabs(la.y - lb.y) > WAY_MAX)
+        la = lb;                                         /* (no tick's flight: it was put here. Only where it is now) */
+    if ((la.y >= SPOKE_TOP && lb.y >= SPOKE_TOP) || (la.y <= ST_RING_Y0 && lb.y <= ST_RING_Y0))
+        return 0;
+    /* (before either part's walls are gone through: outside one wall of it all the way is clear of it, which is what
+       walls_meet finds first too, at more cost; nearly every corner of a hull that is by the ring is) */
+    A[0] = ring_out(la, &n), A[1] = la.y, A[2] = 0;
+    B[0] = ring_out(lb, &n), B[1] = lb.y, B[2] = 0;      /* (n: the flat b is at) */
+    k = -1;
+    if (!((A[0] > RING_AO - WALL_SKIN && B[0] > RING_AO) || (A[0] < RING_AI + WALL_SKIN && B[0] < RING_AI)
+          || (la.y > ST_RING_Y1 - WALL_SKIN && lb.y > ST_RING_Y1) || (la.y < ST_RING_Y0 + WALL_SKIN && lb.y < ST_RING_Y0)))
+        k = walls_meet(ring_walls, 4, A, B, &deep, &came);
     if (k > 0)
         n = k == 1 ? v3(-n.x, 0, -n.z) : v3(0, k == 2 ? ONE : -ONE, 0);
-    int zs = iabs(lb.x) < iabs(lb.z);                     /* the spokes lie along the frame's x and z, either way */
+    int zs = iabs(lb.x) < iabs(lb.z), j = -1;             /* the spokes lie along the frame's x and z, either way */
     s32 sg = (zs ? lb.z : lb.x) < 0 ? -1 : 1;
-    A[0] = zs ? la.x : la.z, A[2] = (zs ? la.z : la.x) * sg, A[1] = a.y - SPOKE_FLOOR(A[2]);
-    B[0] = zs ? lb.x : lb.z, B[2] = (zs ? lb.z : lb.x) * sg, B[1] = b.y - SPOKE_FLOOR(B[2]);
-    int j = walls_meet(spoke_walls, 5, A, B, &ds, &cs);
+    A[0] = zs ? la.x : la.z, A[2] = (zs ? la.z : la.x) * sg;
+    B[0] = zs ? lb.x : lb.z, B[2] = (zs ? lb.z : lb.x) * sg;
+    if (!((A[0] >= ST_SPOKE_W && B[0] >= ST_SPOKE_W) || (A[0] <= -ST_SPOKE_W && B[0] <= -ST_SPOKE_W)
+          || (A[2] < ST_SPOKE_R0 + WALL_SKIN && B[2] < ST_SPOKE_R0) || (A[2] > ST_RING_RI - WALL_SKIN && B[2] > ST_RING_RI))) {
+        A[1] = la.y - SPOKE_FLOOR(A[2]), B[1] = lb.y - SPOKE_FLOOR(B[2]);
+        if (!((A[1] < WALL_SKIN && B[1] < 0) || (A[1] >= ST_SPOKE_H && B[1] >= ST_SPOKE_H)))
+            j = walls_meet(spoke_walls, 5, A, B, &ds, &cs);
+    }
     if (j >= 0 && ds > deep) {
         s32 nu = j == 1 ? SLANT_U : j == 2 ? -SLANT_U : 0, nw = j == 3 ? -sg * ONE : j == 4 ? sg * ONE : 0;
         ns = v3(zs ? nu : nw, j == 0 ? -ONE : j < 3 ? SLANT_V : 0, zs ? nw : nu);
@@ -1287,9 +1324,19 @@ static int hub_parts_hit(s32 dx, s32 dy, s32 dz, Hit *h)
 int sg_station_hit(V3 p, Hit *h)
 {
     V3 d = vsub(vshr(p, FX), station_pos);
-    if (d.y > ST_RING_Y0 && d.y < SPOKE_TOP && iabs(d.x) < ST_RING_RO && iabs(d.z) < ST_RING_RO && ring_meet(d, d, 0, h))
-        return 1;
+    if (d.y > ST_RING_Y0 && d.y < SPOKE_TOP && iabs(d.x) < ST_RING_RO && iabs(d.z) < ST_RING_RO) {
+        V3 l = ring_frame(d, 0);
+        if (ring_near(l, 0) && ring_meet(0, l, 0, h))
+            return 1;
+    }
     return hub_parts_hit(d.x, d.y, d.z, h);
+}
+
+/* ... is he (fine units) by the ring at all: spacewalk.c asks this once a tick before it asks the two below of his points */
+int sg_ring_by(V3 p)
+{
+    V3 d = vsub(vshr(p, FX), station_pos);
+    return d.y > ST_RING_Y0 - 400 && d.y < SPOKE_TOP + 400 && iabs(d.x) < ST_RING_RO + 400 && iabs(d.z) < ST_RING_RO + 400;
 }
 
 /* ... and one of his points on its way through a tick, from one place to the other (fine units): 1 if it came into the
@@ -1300,9 +1347,11 @@ int sg_station_hit(V3 p, Hit *h)
 int sg_ring_came(V3 from, V3 to, int back, Hit *h)
 {
     V3 a = vsub(vshr(from, FX), station_pos), b = vsub(vshr(to, FX), station_pos);
-    if (b.y <= ST_RING_Y0 - 200 || b.y >= SPOKE_TOP + 200 || iabs(b.x) >= ST_RING_RO + 200 || iabs(b.z) >= ST_RING_RO + 200)
+    V3 lb = ring_frame(b, 0);
+    /* (his way is that long at most in the ring's frame: his own drift and the ring's turn at its rim) */
+    if (!ring_near(lb, apart(a, b) + back + 8))
         return 0;
-    return ring_meet(a, b, back, h) == 2;
+    return ring_meet(&a, lb, back, h) == 2;
 }
 
 /* ... and the line of his body, `reach` either way of his middle (which went from one place to the other this tick), up
@@ -1315,16 +1364,17 @@ int sg_spoke_side(V3 from, V3 to, int back, int reach, Hit *h)
     V3 a = vsub(vshr(from, FX), station_pos), b = vsub(vshr(to, FX), station_pos);
     if (b.y <= ST_SPOKE_Y1 - reach || b.y >= SPOKE_TOP + reach || iabs(b.x) >= ST_RING_RI || iabs(b.z) >= ST_RING_RI)
         return 0;
-    V3 la = ring_frame(a, back), lb = ring_frame(b, 0);
+    V3 lb = ring_frame(b, 0);
     int zs = iabs(lb.x) < iabs(lb.z);                     /* (the spoke on his side, as in ring_meet) */
-    s32 sg = (zs ? lb.z : lb.x) < 0 ? -1 : 1, w = (zs ? lb.z : lb.x) * sg;
-    s32 ua = zs ? la.x : la.z, ub = zs ? lb.x : lb.z, side = ua < 0 ? -1 : 1, over = b.y - SPOKE_FLOOR(w);
+    s32 sg = (zs ? lb.z : lb.x) < 0 ? -1 : 1, w = (zs ? lb.z : lb.x) * sg, ub = zs ? lb.x : lb.z, over = b.y - SPOKE_FLOOR(w);
     /* (his feet under the underside, or so little over it that their own way in would be taken for one through the
        underside, walls_meet's skin; and his head over it) */
-    if (w <= ST_SPOKE_R0 || w >= ST_RING_RI || over <= -reach || over >= reach + 2 * WALL_SKIN)
-        return 0;
-    if (iabs(ub) >= ST_SPOKE_W || iabs(ua) < ST_SPOKE_W - WALL_SKIN)
-        return 0;                                         /* (beside it still; or he was over or under it before: its roof and underside have him) */
+    if (iabs(ub) >= ST_SPOKE_W || w <= ST_SPOKE_R0 || w >= ST_RING_RI || over <= -reach || over >= reach + 2 * WALL_SKIN)
+        return 0;                                         /* (beside it still, or not by one at all) */
+    V3 la = ring_frame(a, back);
+    s32 ua = zs ? la.x : la.z, side = ua < 0 ? -1 : 1;
+    if (iabs(ua) < ST_SPOKE_W - WALL_SKIN)
+        return 0;                                         /* (he was over or under it before: its roof and underside have him) */
     const M3 *m = &station_ring;
     h->kind = SURF_DECK;
     h->n = zs ? v3(m->r.x * side, 0, m->r.z * side) : v3(m->f.x * side, 0, m->f.z * side);
@@ -1401,28 +1451,35 @@ static int mast_sweep(Body *body, V3 a, V3 b, Hit *h)
 static void ring_parts(Ship *s, V3 start, const M3 *start_m)
 {
     Body *b = &s->b;
-    V3 d = vsub(ship_at(s), station_pos), n;
     int back = station_ring_turn();              /* (the ring's turn, if this is the frame's first tick: where the hull was is taken in the frame from before it) */
-    /* only by the ring or a spoke: within the hull's reach and a tick's flight (430 and 300) of the ring's wall or a spoke's line */
-    if (d.y <= ST_RING_Y0 - 800 || d.y >= SPOKE_TOP + 800 || iabs(d.x) >= ST_RING_RO + 800 || iabs(d.z) >= ST_RING_RO + 800)
+    V3 d = vsub(ship_at(s), station_pos), mv = vshr(vsub(b->pos, start), FX);
+    /* how far a corner can have gone this tick, in the ring's frame: the hull's flight, its own turning (no corner is
+       more than 400 out along any of its axes, each of which moved by what its row of the matrix changed) and the ring's
+       turn at its rim (0.67 of the angle's units, 7000 out). Only a hull within that and its own reach of the ring or a
+       spoke is looked at, and of its corners only those within that of one have their way worked out */
+    s32 turned = apart(b->m.r, start_m->r) + apart(b->m.u, start_m->u) + apart(b->m.f, start_m->f);
+    s32 way = iabs(mv.x) + iabs(mv.y) + iabs(mv.z) + (turned * 400 >> 14) + (back * 11 >> 4) + 6, reach = way + 440;
+    if (d.y <= ST_RING_Y0 - reach || d.y >= SPOKE_TOP + reach || iabs(d.x) >= ST_RING_RO + reach || iabs(d.z) >= ST_RING_RO + reach)
         return;
-    V3 l = ring_frame(d, 0);
-    s32 q = ring_out(l, &n);
-    if (q >= RING_AO + 800 || (q <= RING_AI - 800 && iabs(l.x) >= ST_SPOKE_W + 800 && iabs(l.z) >= ST_SPOKE_W + 800))
+    if (!ring_near(ring_frame(d, 0), reach))
         return;
-    /* (a second time round where one was met: putting a corner back on its wall moves the others, and one of them may be
-       in a spoke only since) */
-    for (int pass = 0, met = 1; pass < 2 && met; pass++) {
-        met = 0;
+    /* (a second time round where a corner was put back on its wall: that moves the others, and one of them may be in a
+       spoke only since) */
+    for (int pass = 0, again = 1; pass < 2 && again; pass++) {
+        again = 0;
         for (int i = 0; i < 10; i++) {
-            V3 r = mlocal(&b->m, hull_at[i]), r0 = mlocal(start_m, hull_at[i]);
+            V3 r = mlocal(&b->m, hull_at[i]), lb = ring_frame(vsub(vadd(vshr(b->pos, FX), r), station_pos), 0);
+            if (!ring_near(lb, way))
+                continue;
+            V3 r0 = mlocal(start_m, hull_at[i]), a = vsub(vadd(vshr(start, FX), r0), station_pos);
             Hit h;
-            int k = ring_meet(vsub(vadd(vshr(start, FX), r0), station_pos), vsub(vadd(vshr(b->pos, FX), r), station_pos), back, &h);
+            int k = ring_meet(&a, lb, back, &h);
             if (!k)
                 continue;
-            met = 1;
-            if (k == 2)                          /* (it came in this tick: back onto the wall it came in by, to meet it there) */
+            if (k == 2) {                        /* (it came in this tick: back onto the wall it came in by, to meet it there) */
+                again |= h.dist > 8 << FX;
                 b->pos = vadd(b->pos, vscale(h.n, h.dist)), h.dist = 0;
+            }
             s32 imp = body_contact(b, r, &h, 60, 120);
             if (imp > s->impact)
                 s->impact = imp;

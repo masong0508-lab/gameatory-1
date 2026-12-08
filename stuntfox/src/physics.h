@@ -109,6 +109,7 @@ extern u8 station_ring_step;       /* ... and the turn the last frame left it to
 int station_ring_turn(void);       /* makes that turn, and says how far it was: the first tick of a frame that has to do with the ring */
 /* p (fine) inside one of those parts: the depth (fine) and the way out, as for the hub's box (spacegame.c) */
 int sg_station_hit(V3 p, Hit *h);
+int sg_ring_by(V3 p);                                  /* (the space walker: is he by the ring at all) */
 int sg_ring_came(V3 from, V3 to, int back, Hit *h);    /* (a point's way through a tick, into the ring or a spoke) */
 int sg_spoke_side(V3 from, V3 to, int back, int reach, Hit *h);   /* (the space walker's body, over a spoke's edge) */
 
