@@ -422,8 +422,11 @@ static V3 medal_at[NMEDAL];
 
 static void medals_init(void)
 {
+    /* the first hangs over Fox Station as the city's hang over their towers: 900 clear of the highest thing under it, the
+       beacon's top (it was hung over the bare deck; the tower, the mast and the beacon then grew up into it, so that the
+       coin cut into the beacon and flying through it meant flying into the mast) */
     static const s16 sp[6][3] = {
-        {0, 2600, 0}, {-6200, -2200, 6200}, {9000, 4000, -9000}, {-14000, 1000, -2000},
+        {0, ST_MAST_Y + 900, 0}, {-6200, -2200, 6200}, {9000, 4000, -9000}, {-14000, 1000, -2000},
         {3000, -5000, 15000}, {17000, 6000, 8000},
     };
     for (int i = 0; i < 6; i++)
@@ -1096,11 +1099,131 @@ static void crash(Ship *s)
 
 #define ST_FLAT 866                       /* the tower's six walls stand this far out (ST_TOWER_R * cos 30): flats front and back */
 
-/* p (fine units) in the tower, the mast, a solar wing or the keel: how deep and the way out, as space_hit (physics.c)
-   answers for the hub's box. (The ring and its spokes are not solid: they never were.) */
-int sg_station_hit(V3 p, Hit *h)
+/* ---- the ring and its spokes: solid too (models.c builds them from physics.h's sizes, space.c turns them: station_ring) ----
+
+   Each is a flat-walled outline taken along a line: the ring an oblong (how far out by the wall's flats, how high) taken
+   round the middle, a spoke a triangle (across it, over its underside) taken out along its arm. So one test does both, in
+   the outline's two measures and a third along it: a point's way through the tick, against the walls. A point that came in
+   from outside meets the wall it came in by: the ring is 300 thick and a spoke 130, a boosted tick is 245, so where the
+   point is now does not say where it came from, and it may be out the far side already. A point that was inside before
+   (the ring turned into it, or it is not pushed all the way out yet) goes out the nearest way, as out of the hub. */
+typedef struct { s8 a, b, c, slant; s16 d; } Wall;        /* inside it: a u + b v + c w <= d (slant: (a, b) is 17.03 long, not 1) */
+
+#define RING_AO (ST_RING_RO * 15137 >> 14)                 /* the ring's flats from the middle: its corners' reach x cos 22.5 */
+#define RING_AI (ST_RING_RI * 15137 >> 14)
+#define SPOKE_TOP (ST_SPOKE_Y0 + ST_SPOKE_H)               /* the highest a spoke reaches: its ridge at the inner end */
+/* a spoke's underside falls from its inner end to its outer: how high it is, w along the arm */
+#define SPOKE_FLOOR(w) (ST_SPOKE_Y0 - (((w) - ST_SPOKE_R0) * (((ST_SPOKE_Y0 - ST_SPOKE_Y1) * 65536 + (ST_RING_RI - ST_SPOKE_R0) / 2) / (ST_RING_RI - ST_SPOKE_R0)) >> 16))
+#define SLANT_U 12507                                      /* a spoke's roof faces this way: (13, 11) / 17.03 across and up, 1.14 */
+#define SLANT_V 10583
+#define SLANT_DEEP 3848                                    /* 65536 / 17.03 */
+_Static_assert(ST_SPOKE_W == 110 && ST_SPOKE_H == 130 && ST_RING_RO > ST_RING_RI && ST_SPOKE_Y0 > ST_SPOKE_Y1,
+               "the spoke's roof walls below are (13, 11): a ridge 130 over a 110 half width");
+static const Wall ring_walls[4] = {                        /* u: out by the flats, v: up */
+    {1, 0, 0, 0, RING_AO}, {-1, 0, 0, 0, -RING_AI}, {0, 1, 0, 0, ST_RING_Y1}, {0, -1, 0, 0, -ST_RING_Y0},
+};
+static const Wall spoke_walls[5] = {                       /* u: across, v: over the underside, w: out along the arm */
+    {0, -1, 0, 0, 0}, {13, 11, 0, 1, 1430}, {-13, 11, 0, 1, 1430}, {0, 0, -1, 0, -ST_SPOKE_R0}, {0, 0, 1, 0, ST_RING_RI},
+};
+
+/* from a to b (u, v, w): -1 if that way keeps clear of the part. Else the wall met and *deep, how far b lies behind it
+   (units); *came: the point came in through that wall on the way (else it was inside at a: the wall is b's nearest).
+   A point that starts on a wall or a hair behind it (where the last tick's meeting left it) comes in through that wall */
+#define WALL_SKIN 4
+static int walls_meet(const Wall *w, int n, const s32 *a, const s32 *b, s32 *deep, int *came)
 {
-    s32 dx = (p.x >> FX) - station_pos.x, dy = (p.y >> FX) - station_pos.y, dz = (p.z >> FX) - station_pos.z;
+    s32 s1[5];
+    s64 tn = -1, td = 1, xn = 1, xd = 1;         /* in at tn / td of the way (not yet), out again at xn / xd */
+    int in = -1, out = 0;
+    for (int j = 0; j < n; j++) {
+        s32 s0 = w[j].a * a[0] + w[j].b * a[1] + w[j].c * a[2] - w[j].d + (w[j].slant ? WALL_SKIN * 17 : WALL_SKIN);
+        s1[j] = w[j].a * b[0] + w[j].b * b[1] + w[j].c * b[2] - w[j].d;
+        if (s0 > 0 && s1[j] > 0)
+            return -1;                           /* (outside this wall all the way) */
+        if (s0 > 0) {                            /* in through it, s0 / (s0 - s1) of the way along: the last one crossed is the one met */
+            s32 d = s0 - s1[j];
+            if (s0 * td > tn * d)
+                tn = s0, td = d, in = j;
+        } else if (s1[j] > 0) {                  /* out through it: the first one crossed */
+            s32 d = s1[j] - s0;
+            out = 1;
+            if (-(s64)s0 * xd < xn * d)
+                xn = -s0, xd = d;
+        }
+    }
+    if (in >= 0 ? tn * xd > xn * td : out)
+        return -1;                               /* (out past a corner before it was in; or from inside it, leaving) */
+    *came = in >= 0;
+    int met = in, j = in >= 0 ? in : 0, end = in >= 0 ? in + 1 : n;
+    s32 best = 0x7fffffff;
+    for (; j < end; j++) {
+        s32 d = w[j].slant ? -s1[j] * SLANT_DEEP >> 16 : -s1[j];
+        if (d < best)
+            best = d, met = j;
+    }
+    *deep = best;
+    return met;
+}
+
+static V3 ring_frame(V3 d)                       /* d, from the station's middle, in the ring's own frame as it has turned */
+{
+    const M3 *m = &station_ring;
+    return v3((m->r.x * d.x + m->r.z * d.z) >> 14, d.y, (m->f.x * d.x + m->f.z * d.z) >> 14);
+}
+
+/* how far out l (in the ring's frame) lies by the ring's flats: its walls' corners stand at 22.5 degrees and every 45 from
+   there, so their flats face along the frame's x and z and half way between. *n: that flat's way out */
+static s32 ring_out(V3 l, V3 *n)
+{
+    s32 ax = iabs(l.x), az = iabs(l.z), dg = (ax + az) * 11585 >> 14;
+    s32 sx = l.x < 0 ? -1 : 1, sz = l.z < 0 ? -1 : 1;
+    if (dg >= ax && dg >= az) {
+        *n = v3(sx * 11585, 0, sz * 11585);
+        return dg;
+    }
+    *n = ax >= az ? v3(sx * ONE, 0, 0) : v3(0, 0, sz * ONE);
+    return ax >= az ? ax : az;
+}
+
+/* a point's way through a tick, from a to b (units from the station's middle; a is b to ask where it is now), against the
+   ring and the spoke on b's side: 0 if clear. Else h->n, the way out, and h->dist, how far (fine); 2 if it came in from
+   outside on the way (to be put back all of that: it may be through the part already), 1 if it was inside before.
+   Where a spoke runs into the ring a point can be in both: the one it is deeper in answers (the other the tick after) */
+static int ring_meet(V3 a, V3 b, Hit *h)
+{
+    if ((a.y >= SPOKE_TOP && b.y >= SPOKE_TOP) || (a.y <= ST_RING_Y0 && b.y <= ST_RING_Y0))
+        return 0;
+    V3 la = ring_frame(a), lb = ring_frame(b), n, ns;
+    s32 A[3], B[3], deep = -1, ds;
+    int came = 0, cs, k;
+    A[0] = ring_out(la, &n), A[1] = a.y, A[2] = 0;
+    B[0] = ring_out(lb, &n), B[1] = b.y, B[2] = 0;       /* (n: the flat b is at) */
+    k = walls_meet(ring_walls, 4, A, B, &deep, &came);
+    if (k > 0)
+        n = k == 1 ? v3(-n.x, 0, -n.z) : v3(0, k == 2 ? ONE : -ONE, 0);
+    int zs = iabs(lb.x) < iabs(lb.z);                     /* the spokes lie along the frame's x and z, either way */
+    s32 sg = (zs ? lb.z : lb.x) < 0 ? -1 : 1;
+    A[0] = zs ? la.x : la.z, A[2] = (zs ? la.z : la.x) * sg, A[1] = a.y - SPOKE_FLOOR(A[2]);
+    B[0] = zs ? lb.x : lb.z, B[2] = (zs ? lb.z : lb.x) * sg, B[1] = b.y - SPOKE_FLOOR(B[2]);
+    int j = walls_meet(spoke_walls, 5, A, B, &ds, &cs);
+    if (j >= 0 && ds > deep) {
+        s32 nu = j == 1 ? SLANT_U : j == 2 ? -SLANT_U : 0, nw = j == 3 ? -sg * ONE : j == 4 ? sg * ONE : 0;
+        ns = v3(zs ? nu : nw, j == 0 ? -ONE : j < 3 ? SLANT_V : 0, zs ? nw : nu);
+        n = ns, deep = ds, came = cs, k = j;
+    }
+    if (k < 0)
+        return 0;
+    const M3 *m = &station_ring;
+    h->kind = SURF_DECK;
+    h->n = v3((m->r.x * n.x + m->f.x * n.z) >> 14, n.y, (m->r.z * n.x + m->f.z * n.z) >> 14);
+    h->dist = (deep > 400 ? 400 : deep + !came) << FX;
+    return 1 + came;
+}
+
+/* p (units from the station's middle) in the tower, the mast, a solar wing or the keel: how deep and the way out, as
+   space_hit (physics.c) answers for the hub's box */
+static int hub_parts_hit(s32 dx, s32 dy, s32 dz, Hit *h)
+{
     s32 ax = iabs(dx), az = iabs(dz), best;
     V3 n;
     if (ax >= ST_WING_X || az >= HUB_HZ || dy >= ST_MAST_Y || dy <= ST_KEEL_Y)
@@ -1150,6 +1273,15 @@ int sg_station_hit(V3 p, Hit *h)
     h->n = n;
     h->dist = (best + 1) << FX;
     return 1;
+}
+
+/* p (fine units) in any of that, or in the ring or a spoke: for the space walker (physics.c's space_hit; he is slow) */
+int sg_station_hit(V3 p, Hit *h)
+{
+    V3 d = vsub(vshr(p, FX), station_pos);
+    if (d.y > ST_RING_Y0 && d.y < SPOKE_TOP && iabs(d.x) < ST_RING_RO && iabs(d.z) < ST_RING_RO && ring_meet(d, d, h))
+        return 1;
+    return hub_parts_hit(d.x, d.y, d.z, h);
 }
 
 /* the Arwing's hull (ship.c's corners) against those parts, after ship_update has held it against everything else:
@@ -1217,9 +1349,42 @@ static int mast_sweep(Body *body, V3 a, V3 b, Hit *h)
     return 0;                             /* the mast's foot joins the solid tower */
 }
 
+/* ... and against the ring and the spokes: each corner's way through the tick (ring_meet) */
+static void ring_parts(Ship *s, V3 start, const M3 *start_m)
+{
+    Body *b = &s->b;
+    V3 d = vsub(ship_at(s), station_pos), n;
+    /* only by the ring or a spoke: within the hull's reach and a tick's flight (430 and 300) of the ring's wall or a spoke's line */
+    if (d.y <= ST_RING_Y0 - 800 || d.y >= SPOKE_TOP + 800 || iabs(d.x) >= ST_RING_RO + 800 || iabs(d.z) >= ST_RING_RO + 800)
+        return;
+    V3 l = ring_frame(d);
+    s32 q = ring_out(l, &n);
+    if (q >= RING_AO + 800 || (q <= RING_AI - 800 && iabs(l.x) >= ST_SPOKE_W + 800 && iabs(l.z) >= ST_SPOKE_W + 800))
+        return;
+    /* (a second time round where one was met: putting a corner back on its wall moves the others, and one of them may be
+       in a spoke only since) */
+    for (int pass = 0, met = 1; pass < 2 && met; pass++) {
+        met = 0;
+        for (int i = 0; i < 10; i++) {
+            V3 r = mlocal(&b->m, hull_at[i]), r0 = mlocal(start_m, hull_at[i]);
+            Hit h;
+            int k = ring_meet(vsub(vadd(vshr(start, FX), r0), station_pos), vsub(vadd(vshr(b->pos, FX), r), station_pos), &h);
+            if (!k)
+                continue;
+            met = 1;
+            if (k == 2)                          /* (it came in this tick: back onto the wall it came in by, to meet it there) */
+                b->pos = vadd(b->pos, vscale(h.n, h.dist)), h.dist = 0;
+            s32 imp = body_contact(b, r, &h, 60, 120);
+            if (imp > s->impact)
+                s->impact = imp;
+        }
+    }
+}
+
 static void station_parts(Ship *s, V3 start, const M3 *start_m)
 {
     Body *b = &s->b;
+    ring_parts(s, start, start_m);
     V3 d = vsub(ship_at(s), station_pos);
     if (iabs(d.x) > ST_WING_X + 500 || iabs(d.y) > ST_MAST_Y + 500 || iabs(d.z) > HUB_HZ + 500)
         return;
@@ -1250,7 +1415,7 @@ static void station_parts(Ship *s, V3 start, const M3 *start_m)
                 V3 p0 = vadd(start, v3(r0.x * (1 << FX), r0.y * (1 << FX), r0.z * (1 << FX)));
                 swept = mast_sweep(b, p0, p, &h);
             }
-            if (!swept && !sg_station_hit(p, &h))
+            if (!swept && !hub_parts_hit((p.x >> FX) - station_pos.x, y, (p.z >> FX) - station_pos.z, &h))
                 continue;
         }
         s32 imp = body_contact(b, r, &h, 60, 120);
@@ -2242,7 +2407,9 @@ int sg_hud(const Ship *s)
     p = d_cat(p, " MSL ");
     d_num(p, missiles);
     d_text(16, 29, b, INK);
-    if ((s->b.pos.y >> FX) > SPACE_LO || job || sgx_foes())
+    /* (not during the launch: the Arwing is large in the middle then, its wing under the panel; Payback's map waits as well,
+       station.c's st_view) */
+    if (sg_state != SG_LAUNCH && ((s->b.pos.y >> FX) > SPACE_LO || job || sgx_foes()))
         radar(s, !job && (s->b.pos.y >> FX) <= SPACE_LO);     /* (not over the streets: Payback has its map; over them a mission's pirates get it bare) */
     /* the gunsight: on the first thing the nose line meets (the street, a roof, a deck, a
        person, a car), so what is under it is what the bolts reach; SIGHT out over nothing (the
@@ -2339,7 +2506,7 @@ int sg_hud(const Ship *s)
     default:
         if (sgx_boss_text(b))
             break;
-        if (s->b.pos.y >> FX > SPACE_LO) {
+        if (s->b.pos.y >> FX > SPACE_LO && sg_state != SG_LAUNCH) {   /* (on the way out it is no use, and its panel lay over a wing tip) */
             d_cat(p, "HOLD SELECT NEAR STATION");
             docking = 1;
             if (!near_cam(station_pos, 12000))

@@ -4,6 +4,7 @@
 #include "world.h"
 
 V3 station_pos;
+M3 station_ring;
 Rock rocks[NROCK];
 int nrocks;
 /* the rocks space_hit might meet near where it last looked, in order: any other is more than its radius and ROCK_REACH
@@ -326,9 +327,10 @@ static COLD int space_hit(V3 p, Hit *h)
         return 1;
     }
 #ifdef MERGE
-    /* what stands out of the hub (the tower, the mast, the solar wings, the keel) for the space walker. The Arwing's hull
-       meets them in spacegame.c's station_parts, after its own step (a wing is thinner than a tick's flight: it is met
-       on the face it came to), and during a walk the empty Arwing flies by itself and asks nothing here */
+    /* what stands out of the hub (the tower, the mast, the solar wings, the keel) and the ring with its spokes, for the
+       space walker. The Arwing's hull meets them in spacegame.c's station_parts, after its own step (a wing, the ring and
+       a spoke are thinner than a tick's flight or little more: each is met on the face it came to), and during a walk
+       the empty Arwing flies by itself and asks nothing here */
     if (sw_on() && sg_station_hit(p, h))
         return 1;
 #endif
