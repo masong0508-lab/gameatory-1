@@ -48,6 +48,7 @@ sys.path.insert(0, os.path.join(HERE, '..', '..', 'payback-mod'))
 from paybackmod.rom import PaybackRom   # noqa: E402
 import amiga_classify   # noqa: E402
 import mkfar            # noqa: E402
+import mkpal            # noqa: E402
 
 CELL = 1024
 N = 128
@@ -1213,7 +1214,7 @@ def build(rom_bytes, merge=False, level=0, rom=None, limits=True, loops=None, st
         items += s
 
     far = []
-    far_colors = mkfar.far_colours(rom_bytes, ctex, dtex) if merge else bytes(256)
+    far_colors = mkfar.far_colours(rom_bytes, ctex, dtex, level in mkpal.NIGHT_MAPS) if merge else bytes(256)
     for sx in range(16):
         for sy in range(16):
             hs = [cells[(sx * 8 + i) * N + sy * 8 + j] for i in range(8) for j in range(8)]
