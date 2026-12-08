@@ -119,16 +119,19 @@ STOCK_FUNCTIONS = {
 # Round 4: a static helper whose name is unique in the GBA build stays interpreted behind a guest stub (extract_stock_functions), so the
 # helpers the sets call every picture are named here: the planet's ground (gv, once a vertex, and covers), the space HUD's markers (marker,
 # project) and the foe counts and boss bar (sgx_*): about 12 % of a picture in space and 4 % flying went to interpreting them.
+# Test disc 7: hq_clip (planet.c, GBA commit 95b69bb: the horizon's quads clipped to the ground's planes, which horizon_quad calls for
+# every quad) is such a helper too: interpreted, it took 64 % of every frame in space over the city (rig, SwanStation: 71 % of the
+# frame ends in the interpreter, 91 % of those in hq_clip), and space fell to 4 or 5 pictures a second.
 # entity_put and swim_hold are resident (no set): flying calls them every tick too (man_follow puts Payback's man under the ship).
 OVERLAY_STOCK = {           # (with SFNAT_OV=1: native too, the flight bodies the interpreter otherwise runs)
     'spacegame': ('sg_tick', 'sg_hud', 'lock_scan', 'sg_select', 'sg_ship_visible', 'marker', 'project'),
     'sgx': ('body_of', 'sgx_pickups', 'sgx_tick', 'sgx_foes', 'sgx_boss_bar', 'sgx_boss_text'),
-    'planet': ('pl_draw', 'horizon_quad', 'horizon_v', 'ring', 'gv', 'covers'),
+    'planet': ('pl_draw', 'horizon_quad', 'horizon_v', 'ring', 'gv', 'covers', 'hq_clip'),
 }
 OVERLAYS = {
     1: {'spacegame': ('sg_tick', 'sg_hud', 'lock_scan', 'sg_select', 'marker', 'project'),
         'sgx': ('sgx_tick', 'sgx_pickups', 'sgx_foes', 'sgx_boss_bar', 'sgx_boss_text'),
-        'planet': ('pl_draw', 'horizon_quad', 'horizon_v', 'ring', 'gv', 'covers'),
+        'planet': ('pl_draw', 'horizon_quad', 'horizon_v', 'ring', 'gv', 'covers', 'hq_clip'),
         'ship': ('ship_update', 'look'),
         'props': ('hit_cell', 'prop_hit2', 'prop_hit'),
         'physics': ('space_hit',),
