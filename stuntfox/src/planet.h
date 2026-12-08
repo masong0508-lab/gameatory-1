@@ -18,6 +18,8 @@ void pl_draw(const u16 *cols, const s32 *bounds);   /* the sky (its 5 bands' col
 extern u8 pl_hide;                 /* set by the frame: nothing of the planet is in sight (inside the station's hangar): pl_begin gives 0 */
 extern u16 pl_on;                  /* the height the patch starts at on this map: Real Park, whose city costs least to draw, a little later */
 extern u8 pl_cover;                /* the patch stands in for the city's island and far patches: world_draw leaves them out */
+extern u8 pl_night;                /* set by the sky (space.c sky_draw) before pl_begin: Corona City by night, the air below the
+                                      horizon a deep blue to go with the night sky, not the day's pale blue */
 
 /* For the campaign's orbital drop and Fox Station (packages P and S): the station over a map, and the way down.
    pl_station: where the station hangs over map (world units; y 34000). pl_drop_alt: the descent's height for

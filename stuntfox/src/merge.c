@@ -3320,6 +3320,13 @@ typedef void (*FadeBy)(int);
 #define PB_FADE_MUL ((FadeBy)0x080779bd)                    /* * (level >> 16) / 256 */
 #define PB_FADE_MUL2 ((FadeBy)0x08077f45)                   /* the same, another copy */
 
+/* is the level by night (Corona City: Payback's night palette)? The sky (space.c) and the island's
+   far haze (citydraw.c) take night colours then */
+int sf_night(void)
+{
+    return PB_NIGHT == 1;
+}
+
 /* is Payback's palette on screen as it is (not faded)? */
 static int palette_plain(void)
 {
