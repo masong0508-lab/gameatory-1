@@ -5,7 +5,9 @@
  * (command, CLUT, texture page, texel u, texel v) it was given.  A sprite quad that is not a rectangle (rotated sprites, the same in both)
  * gives its words instead of a texel, over its bounding box.  The texel of a pixel is the quad's u and v at the pixel's centre, rounded
  * down, then the texture window (GP0 E2) applied: exact rational arithmetic, so a quad of one tile and a run's quad over the same pixels
- * agree only where they map the same texel.  With -DPP_TEST_WIDE (the wide picture, where PP_OBJ2 draws one quad a tile) the words must
+ * agree only where they map the same texel.  Each present is laid twice: with u and v taken at the pixel's centre, and at its top left
+ * corner rounded to the nearest texel (as the PlayStation's GPU interpolates: a quad whose u falls from left to right shows its u0, the
+ * texel past the tile's end, in its first column).  With -DPP_TEST_WIDE (the wide picture, where PP_OBJ2 draws one quad a tile) the words must
  * be the same too.  Synthetic data only. */
 #include <stdint.h>
 #include <stdio.h>
@@ -36,6 +38,9 @@ static s32 sy(u32 w){ return (s32)(int16_t)(w>>16); }
 static u64 mix(u64 h,u64 v){ h^=v+0x9e3779b97f4a7c15ull+(h<<6)+(h>>2); return h*0xff51afd7ed558ccdull; }
 /* the stream's uploads into up[] (their words), its quads onto h[][]/n[][]; returns the number of upload words, or -1 for a word that is
    not an upload, a texture window or a 4-point textured polygon */
+static int tl;                       /* 1: u and v at the pixel's top left corner, rounded; 0: at its centre */
+static s32 at(s32 a0,s32 a1,s32 p0,s32 p1,s32 p){   /* the texel coordinate at pixel p of a quad mapping a0..a1 over p0..p1 */
+  return tl?a0+fdiv(2*(p-p0)*(a1-a0)+(p1-p0),2*(p1-p0)):a0+fdiv((2*(p-p0)+1)*(a1-a0),2*(p1-p0)); }
 static long lay(const u32*w,u32 k,u32*up,u64 h[240][CX1],u32 n[240][CX1],u32*quads){
   u32 nu=0, win=0, q=0;
   for(u32 i=0;i<k;){
@@ -53,9 +58,9 @@ static long lay(const u32*w,u32 k,u32*up,u64 h[240][CX1],u32 n[240][CX1],u32*qua
       if((p[4]>>8&255)!=(u32)v0||(p[6]&255)!=(u32)u0||(p[8]&255)!=(u32)u1||(p[8]>>8&255)!=(u32)v1) return -1;   /* (not a plain rectangle's UVs) */
       u32 mx=win&31, my=(win>>5)&31, ox=(win>>10)&31, oy=(win>>15)&31;
       for(s32 y=y0;y<y2;y++){ if(y<CY0||y>=CY1) continue;
-        s32 v=v0+fdiv((2*(y-y0)+1)*(v1-v0),2*(y2-y0)); v=(v&~(s32)(my*8))|(s32)((oy&my)*8);
+        s32 v=at(v0,v1,y0,y2,y); v=(v&~(s32)(my*8))|(s32)((oy&my)*8);
         for(s32 x=x0;x<x1;x++){ if(x<CX0||x>=CX1) continue;
-          s32 u=u0+fdiv((2*(x-x0)+1)*(u1-u0),2*(x1-x0)); u=(u&~(s32)(mx*8))|(s32)((ox&mx)*8);
+          s32 u=at(u0,u1,x0,x1,x); u=(u&~(s32)(mx*8))|(s32)((ox&mx)*8);
           h[y][x]=mix(h[y][x],((u64)c<<56)|((u64)clut<<40)|((u64)tp<<24)|((u64)(u&255)<<8)|(u64)(v&255)); n[y][x]++; } }
     } else {
       u64 t=c; for(int j=1;j<9;j++) t=mix(t,p[j]);
@@ -122,16 +127,17 @@ int main(void){
       return 1;
     }
 #endif
-    memset(ha,0,sizeof(ha)); memset(hb,0,sizeof(hb)); memset(na,0,sizeof(na)); memset(nb,0,sizeof(nb));
-    long la=lay(wa,ka,ua,ha,na,&nqa), lb=lay(wb,kb,ub,hb,nb,&nqb);
-    if(la<0||lb<0){ fprintf(stderr,"trial %d: a word that is not an upload, a texture window or a sprite quad (%ld/%ld)\n",trial,la,lb); return 1; }
-    if(la!=lb||memcmp(ua,ub,(size_t)la*4)){ fprintf(stderr,"trial %d: the uploads differ (%ld/%ld words)\n",trial,la,lb); return 1; }
-    if(nqa!=qa||nqb!=qb){ fprintf(stderr,"trial %d: quads counted %u/%u, laid %u/%u\n",trial,qa,qb,nqa,nqb); return 1; }
-    for(int y=CY0;y<CY1;y++) for(int x=CX0;x<CX1;x++)
-      if(ha[y][x]!=hb[y][x]||na[y][x]!=nb[y][x]){
-        fprintf(stderr,"trial %d: pixel (%d,%d) gets %u texels/%u (%016llx/%016llx); quads %u/%u\n",trial,x,y,na[y][x],nb[y][x],
-                (unsigned long long)ha[y][x],(unsigned long long)hb[y][x],qa,qb);
-        return 1; }
+    for(tl=0;tl<2;tl++){
+      memset(ha,0,sizeof(ha)); memset(hb,0,sizeof(hb)); memset(na,0,sizeof(na)); memset(nb,0,sizeof(nb));
+      long la=lay(wa,ka,ua,ha,na,&nqa), lb=lay(wb,kb,ub,hb,nb,&nqb);
+      if(la<0||lb<0){ fprintf(stderr,"trial %d: a word that is not an upload, a texture window or a sprite quad (%ld/%ld)\n",trial,la,lb); return 1; }
+      if(la!=lb||memcmp(ua,ub,(size_t)la*4)){ fprintf(stderr,"trial %d: the uploads differ (%ld/%ld words)\n",trial,la,lb); return 1; }
+      if(nqa!=qa||nqb!=qb){ fprintf(stderr,"trial %d: quads counted %u/%u, laid %u/%u\n",trial,qa,qb,nqa,nqb); return 1; }
+      for(int y=CY0;y<CY1;y++) for(int x=CX0;x<CX1;x++)
+        if(ha[y][x]!=hb[y][x]||na[y][x]!=nb[y][x]){
+          fprintf(stderr,"trial %d (%s): pixel (%d,%d) gets %u texels/%u (%016llx/%016llx); quads %u/%u\n",trial,tl?"top left":"centre",x,y,
+                  na[y][x],nb[y][x],(unsigned long long)ha[y][x],(unsigned long long)hb[y][x],qa,qb);
+          return 1; } }
     presents++; qold+=qa; qnew+=qb; words+=ka;
   }
   printf("pp_obj and PP_OBJ2 agree: %u presents, %u strips set up, quads %u -> %u, %u GP0 words\n",presents,strips,qold,qnew,words);
