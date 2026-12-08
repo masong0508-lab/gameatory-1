@@ -543,7 +543,7 @@ HOT static int clip2d(const s32 *in, int n, s32 *out, s32 a, s32 b, s32 c)
     return m;
 }
 
-#if defined(MERGE) && !defined(PS1)
+#ifdef LOOK_ISLAND
 /* The level ground from (0, 0) to (e, e) at height 0 (the island the city stands on) as a background
    polygon of the given floor type, found on the screen itself: the screen's rectangle cut by the four
    lines the square's sides project to. The ray through screen point (X, Y) (pixels from the middle, Y

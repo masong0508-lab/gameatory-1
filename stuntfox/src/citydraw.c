@@ -117,6 +117,13 @@ static void wquad(V3 a, V3 b, V3 c, V3 d, int color, s32 key)
 static void wall(const V3 *c, V3 dir, s32 len, s32 h, s32 cut, int m, int l, int f, const u16 *tiles)
 {
     V3 a = c[0], b = c[1], at = c[2], bt = c[3];
+#if !defined(LOOK_CORNERS) || defined(SPD_AB)
+#ifdef LOOK_CORNERS
+    if (spd_off & 0x20000)
+#endif
+        /* (not the building's exact corners: this side's own from its first, as they were) */
+        b = wpt(a, dir, len, 0), at = wpt(a, dir, 0, h), bt = wpt(a, dir, len, h);
+#endif
     s32 key = (a.z + b.z + at.z + bt.z) >> 2, near = a.z < b.z ? a.z : b.z;
     if (key < 0)
         key = 0;
@@ -137,7 +144,7 @@ static void wall(const V3 *c, V3 dir, s32 len, s32 h, s32 cut, int m, int l, int
             for (int i = 0; i < 4; i++)                /* (a chain-link mesh: flat, not a checkerboard) */
                 t.tile[i] = tiles[i] < TEX_IDS && pb_mesh[tiles[i] >> 5] >> (tiles[i] & 31) & 1 ? 0 : tex_tile(tiles[i]);
             t.lut = l < 3 ? pb_shade[l] : 0;
-#ifndef PS1
+#ifdef LOOK_WALL_END
             /* A wall with tiles is drawn in columns two pixels wide, each with the rows its outline
                has at the pair's middle (tex_wall): where a side of the wall runs between that middle
                and the centre of the pair's outer pixel, that pixel is inside the wall and not drawn.
@@ -148,7 +155,7 @@ static void wall(const V3 *c, V3 dir, s32 len, s32 h, s32 cut, int m, int l, int
                outward on the screen, so its last pair is drawn when either pixel is inside. The
                tiles' places do not come from the outline. */
 #ifdef SPD_AB
-            if (!(spd_off & 0x40000))
+            if (!(spd_off & 1u << 28))
 #endif
             if (a.z >= tex_wall_far || b.z >= tex_wall_far) {
                 /* (the screen's x grows from a to b where b.x * a.z > a.x * b.z) */
@@ -231,8 +238,8 @@ static void draw_box(const Box *b)
     s32 x0 = b->x0 * CELL, z0 = b->z0 * CELL, w = (b->x1 - b->x0) * CELL, d = (b->z1 - b->z0) * CELL;
     s32 y0 = b->base * 64, h = b->h - y0;      /* (a deck: its underside y0 over open air) */
     V3 c000, c100, c001, c101, c010, c110, c011, c111, centre;
-#if defined(PS1) || defined(SPD_AB)
-#ifdef SPD_AB
+#if !defined(LOOK_CORNERS) || defined(SPD_AB)
+#ifdef LOOK_CORNERS
     if (spd_off & 0x20000)
 #endif
     {
@@ -245,7 +252,7 @@ static void draw_box(const Box *b)
         c010 = cadd(p, 0, h, 0), c110 = cadd(p, w, h, 0), c011 = cadd(p, 0, h, d), c111 = cadd(p, w, h, d);
     }
 #endif
-#ifndef PS1
+#ifdef LOOK_CORNERS
 #ifdef SPD_AB
     else
 #endif
