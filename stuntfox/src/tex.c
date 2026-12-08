@@ -771,6 +771,189 @@ __attribute__((target("arm"), noinline)) void tex_flat_cell(u8 *d, int n, int i,
 }
 
 
+#if defined(__arm__) && !defined(PS1)
+/* tex_hspan_rolled by hand (tex_hspan_rolled_asm): the same pieces, the same values for tex_walk, but fl->k, tex_far,
+   camx8 and camz8 read once a span, not once a piece, from slow RAM, and inv30 inlined, twice a piece (with its call
+   and recip's, 80 cycles a time): a piece's own cycles about 130, not 380 (a rolled frame near the ground: 270 pieces).
+   (In an A/B build this goes in hot, clip in ROM to make room: hot6 keeps tex_hspan_rolled there for spd_off's
+   bit 27.) */
+void tex_hspan_rolled_asm(u8 *row, int j, int p0, int n, const TexFloor *fl, int row2, int color);
+#ifdef SPD_AB
+#define HSPAN_SECTION ".iwram"
+#else
+#define HSPAN_SECTION ".iwram6"
+#endif
+__asm__(".section " HSPAN_SECTION ",\"ax\",%progbits\n"
+"    .arm\n"
+"    .balign 4\n"
+"    .global tex_hspan_rolled_asm\n"
+"    .type tex_hspan_rolled_asm, %function\n"
+"    .macro  SF_HINV30 v, t, n\n"       /* v = inv30(v) (2^30 / |v|, |v| at least 16; recip's steps); t, n: scratch */
+"    cmp     \\v, #0\n"
+"    rsblt   \\v, \\v, #0\n"
+"    cmp     \\v, #16\n"
+"    movlt   \\v, #16\n"
+"    mov     \\t, \\v\n"
+"    mov     \\n, #0\n"
+"    cmp     \\t, #0x10000\n"
+"    movhs   \\t, \\t, lsr #16\n"
+"    movhs   \\n, #16\n"
+"    cmp     \\t, #0x100\n"
+"    movhs   \\t, \\t, lsr #8\n"
+"    addhs   \\n, \\n, #8\n"
+"    cmp     \\t, #0x10\n"
+"    movhs   \\t, \\t, lsr #4\n"
+"    addhs   \\n, \\n, #4\n"
+"    cmp     \\t, #4\n"
+"    movhs   \\t, \\t, lsr #2\n"
+"    addhs   \\n, \\n, #2\n"
+"    cmp     \\t, #2\n"
+"    addhs   \\n, \\n, #1\n"
+"    subs    \\n, \\n, #11\n"
+"    movge   \\t, \\v, lsr \\n\n"
+"    rsblt   \\t, \\n, #0\n"
+"    movlt   \\t, \\v, lsl \\t\n"
+"    ldr     \\v, =rtab - 8192\n"
+"    ldr     \\v, [\\v, \\t, lsl #2]\n"
+"    adds    \\n, \\n, #1\n"
+"    movge   \\v, \\v, lsr \\n\n"
+"    rsblt   \\n, \\n, #0\n"
+"    movlt   \\v, \\v, lsl \\n\n"
+"    .endm\n"
+"tex_hspan_rolled_asm:\n"
+"    push    {r4-r11, lr}\n"
+"    sub     sp, sp, #32\n"             /* 0..20 dX dZ ix iz row2 colour (tex_walk only reads them), 24 camx8 camz8 */
+"    mov     r4, r0\n"                  /* row */
+"    mov     r5, r2\n"                  /* p0 */
+"    movs    r6, r3\n"                  /* n */
+"    ble     .Lh_done\n"
+"    ldr     r0, [sp, #68]\n"
+"    ldr     r8, [r0]\n"                /* fl->k */
+"    ldr     r0, [sp, #72]\n"
+"    str     r0, [sp, #16]\n"
+"    ldr     r0, [sp, #76]\n"
+"    str     r0, [sp, #20]\n"
+"    ldr     r0, =camx8\n"
+"    ldr     r0, [r0]\n"
+"    str     r0, [sp, #24]\n"
+"    ldr     r0, =camz8\n"
+"    ldr     r0, [r0]\n"
+"    str     r0, [sp, #28]\n"
+"    ldr     r0, =tex_far\n"
+"    ldr     r9, [r0]\n"
+"    ldr     r0, =gt\n"
+"    rsb     r1, r1, r1, lsl #3\n"
+"    add     r7, r0, r1, lsl #1\n"      /* &sgx[j][0] (sgz: 1120 bytes on) */
+".Lh_piece:\n"
+"    mov     r0, #0xcc0\n"
+"    orr     r0, r0, #0xd\n"
+"    mul     r1, r5, r0\n"
+"    mov     r11, r1, asr #16\n"        /* sg = p0 / 20 */
+"    add     r0, r11, #1\n"
+"    add     r0, r0, r0, lsl #2\n"
+"    rsb     r10, r5, r0, lsl #2\n"
+"    cmp     r10, r6\n"
+"    movgt   r10, r6\n"                 /* m */
+"    add     r12, r7, r11, lsl #1\n"
+"    ldrsh   r0, [r12]\n"               /* xa */
+"    ldrsh   r1, [r12, #2]\n"           /* xb */
+"    cmn     r0, #0x8000\n"
+"    cmnne   r1, #0x8000\n"
+"    beq     .Lh_flat\n"                /* an end without ground (NOGROUND) */
+"    add     r12, r12, #1120\n"
+"    ldrsh   r2, [r12]\n"               /* za */
+"    ldrsh   r3, [r12, #2]\n"           /* zb */
+"    eor     r12, r0, r0, asr #31\n"
+"    sub     r12, r12, r0, asr #31\n"
+"    eor     lr, r1, r1, asr #31\n"
+"    sub     lr, lr, r1, asr #31\n"
+"    cmp     lr, r12\n"
+"    movhi   r12, lr\n"
+"    eor     lr, r2, r2, asr #31\n"
+"    sub     lr, lr, r2, asr #31\n"
+"    cmp     lr, r12\n"
+"    movhi   r12, lr\n"
+"    eor     lr, r3, r3, asr #31\n"
+"    sub     lr, lr, r3, asr #31\n"
+"    cmp     lr, r12\n"
+"    movhi   r12, lr\n"                 /* far */
+"    cmp     r12, #0\n"
+"    beq     .Lh_flat\n"
+"    mul     lr, r12, r8\n"
+"    cmp     r9, lr, asr #16\n"
+"    ble     .Lh_flat\n"                /* (far * k) >> 16 >= tex_far */
+"    mov     r12, #0x6600\n"
+"    orr     r12, r12, #0x67\n"         /* 26215 */
+"    sub     r1, r1, r0\n"
+"    mul     lr, r1, r12\n"
+"    mov     r1, lr, asr #11\n"         /* dX */
+"    sub     r3, r3, r2\n"
+"    mul     lr, r3, r12\n"
+"    mov     r3, lr, asr #11\n"         /* dZ */
+"    add     r12, r11, r11, lsl #2\n"
+"    sub     r11, r5, r12, lsl #2\n"    /* q = p0 - 20 sg */
+"    mul     r12, r11, r1\n"
+"    add     r12, r12, r0, lsl #8\n"
+"    add     r0, r12, r1, asr #2\n"     /* X - camx8 */
+"    mul     r12, r11, r3\n"
+"    add     r12, r12, r2, lsl #8\n"
+"    add     r2, r12, r3, asr #2\n"     /* Z - camz8 */
+"    cmp     r8, #0x10000\n"
+"    bne     .Lh_scale\n"
+".Lh_walk:\n"
+"    ldr     r12, [sp, #24]\n"
+"    add     r11, r0, r12\n"            /* X */
+"    ldr     r12, [sp, #28]\n"
+"    add     lr, r2, r12\n"             /* Z */
+"    str     r1, [sp]\n"
+"    str     r3, [sp, #4]\n"
+"    SF_HINV30 r1, r0, r2\n"
+"    str     r1, [sp, #8]\n"
+"    SF_HINV30 r3, r0, r2\n"
+"    str     r3, [sp, #12]\n"
+"    add     r0, r4, r5, lsl #1\n"
+"    mov     r1, r10\n"
+"    mov     r2, r11\n"
+"    mov     r3, lr\n"
+"    bl      tex_walk\n"
+".Lh_next:\n"
+"    add     r5, r5, r10\n"
+"    subs    r6, r6, r10\n"
+"    bgt     .Lh_piece\n"
+".Lh_done:\n"
+"    add     sp, sp, #32\n"
+"    pop     {r4-r11, lr}\n"
+"    bx      lr\n"
+".Lh_flat:\n"                           /* flat_pairs */
+"    add     r0, r4, r5, lsl #1\n"
+"    ldr     r1, [sp, #16]\n"
+"    ldr     r2, [sp, #20]\n"
+"    orr     r2, r2, r2, lsl #8\n"
+"    mov     r3, r10\n"
+"1:  strh    r2, [r0, r1]\n"
+"    strh    r2, [r0], #2\n"
+"    subs    r3, r3, #1\n"
+"    bgt     1b\n"
+"    b       .Lh_next\n"
+".Lh_scale:\n"                          /* a roof: toward the camera by k */
+"    smull   r11, r12, r0, r8\n"
+"    mov     r11, r11, lsr #16\n"
+"    orr     r0, r11, r12, lsl #16\n"
+"    smull   r11, r12, r2, r8\n"
+"    mov     r11, r11, lsr #16\n"
+"    orr     r2, r11, r12, lsl #16\n"
+"    smull   r11, r12, r1, r8\n"
+"    mov     r11, r11, lsr #16\n"
+"    orr     r1, r11, r12, lsl #16\n"
+"    smull   r11, r12, r3, r8\n"
+"    mov     r11, r11, lsr #16\n"
+"    orr     r3, r11, r12, lsl #16\n"
+"    b       .Lh_walk\n"
+"    .ltorg\n"
+"    .size tex_hspan_rolled_asm, .-tex_hspan_rolled_asm\n"
+"    .text\n");
+#endif
+
 /* tex_hspan with the camera rolled: piece by piece, 20 pairs each */
 HOT6 static void tex_hspan_rolled(u8 *row, int j, int p0, int n, const TexFloor *fl, int row2, int color)
 {
@@ -825,6 +1008,15 @@ HOT6 void tex_hspan(u8 *row, int j, int x0, int x1, const TexFloor *fl, int row2
         return;
     tex_tab = fl->tab;
     if (rolled) {
+#if defined(__arm__) && !defined(PS1)
+#ifdef SPD_AB
+        if (!(spd_off & 1u << 27))
+#endif
+        {
+            tex_hspan_rolled_asm(row, j, p0, n, fl, row2, color);
+            return;
+        }
+#endif
         tex_hspan_rolled(row, j, p0, n, fl, row2, color);
         return;
     }
@@ -1105,8 +1297,13 @@ extern int sf_fast_wall(u8 *back, const s16 *xy, int n, const TexWall *t, int co
    words for every column, five cycles dearer each than from fast RAM: tex_wall works from a copy on its stack
    (19 words, about 270 cycles a wall). */
 typedef u32 __attribute__((may_alias)) u32a;
-/* (the copy is a function of its own, out of tex_wall's region, which has no room for it) */
+/* (the copy is a function of its own: in an A/B build out of tex_wall's region, which has no room for it there; in hot
+   otherwise, hot6 holding tex_hspan_rolled_asm) */
+#ifdef SPD_AB
 HOT6 static const TexWall *wall_copy(TexWall *d, const TexWall *s)
+#else
+HOT static const TexWall *wall_copy(TexWall *d, const TexWall *s)
+#endif
 {
 #ifdef SPD_AB
     if (spd_off & (1u << 22))
