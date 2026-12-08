@@ -1550,6 +1550,7 @@ HOT void tex_wall(u8 *back, const s16 *xy, int n, const TexWall *t, int color)
    block, so no cell is skipped (none shimmers as the camera moves); a row that steps further than level 3's cells
    keeps the island's colour. Along a row the walk goes from cell edge to cell edge (as tex_walk does over the tiles),
    a run of blocks of one colour at a time; banked, the row steps a block row up or down every so many blocks. */
+#include "stage2.h"                         /* (s2f: on foot, in a car or in flight, tex_far_able) */
 extern const u8 far_map[][21760];
 u8 far_on;                                  /* 1: this frame has it (world_draw); 2: the last picture had it */
 static const u16 far_lv[4] = {0, 16384, 20480, 21504};
@@ -1579,11 +1580,15 @@ static int far_tiled(int j, int p)
     return (u32)(a - 1) < (u32)(t - 1);
 }
 
-/* (looking steeply down, or banked so far that the rows would run more down the screen than across: not yet). On in
+/* On foot (swimming too) and in a car only: in the Arwing or Payback's helicopter the ground stays as it was (s2f:
+   merge.c's s2_gather has filled it for this frame), so flight pays nothing for it and nothing changes as it banks.
+   And not looking steeply down, or banked so far that the rows would run more down the screen than across. On in
    the last picture, it stays on up to the limits; off, it comes on only well inside them, so a camera that hangs about
    a limit cannot switch it on and off picture by picture */
 int tex_far_able(void)
 {
+    if (s2f.mode == FLY || (s2f.mode == FOOT && s2f.veh))
+        return 0;                           /* (on foot, s2f.veh is set only in a vehicle that is not a car) */
     s32 uy = cam.m.u.y, ry = cam.m.r.y < 0 ? -cam.m.r.y : cam.m.r.y;
     if (far_on & 2)
         return cam.pos.y >= 16 && cam.pos.y <= TEX_TOP && uy >= 4096 && ry <= 2 * uy;

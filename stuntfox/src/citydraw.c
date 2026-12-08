@@ -1178,7 +1178,8 @@ void world_draw(void)
 #endif
 
 #ifdef LOOK_FAR
-    /* the far ground (tex.c) this frame: drawn over the island past the tiles, in place of lots and far patches */
+    /* the far ground (tex.c) this frame: drawn over the island past the tiles, in place of lots and far patches (on
+       foot and in a car: in flight never, tex_far_able) */
     far_on = tex_on && !pl_cover && tex_far_able()
 #ifdef SPD_AB
              && !(spd_off & 1u << 31)
