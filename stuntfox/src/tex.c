@@ -172,9 +172,10 @@ __attribute__((noinline)) static void water_frame(void)
 /* rows_frame's rows by hand (tex_rows_asm): the same values from the same integer steps (a level row's ground, steps
    and 2^30 / steps; a rolled row's ends, nearest and step; gfar), but each end worked out in registers, recip and inv30
    inlined, and stored at once (rows_frame's loops: about 215 cycles an end with recip's call; a rolled frame near the
-   ground works out 560 ends, 135 000 cycles). a[19]: the rays' start, their step along a row and down the rows (bx by
+   ground works out 560 ends, 135 000 cycles). a[20]: the rays' start, their step along a row and down the rows (bx by
    bz, ex ey ez, sx sy sz), the first row j (80: none, gfar only cleared), its step dj, up, kf * 3277 (rolled) or
-   2 * kf, camh, &gt, gfar, rolled, camx8, camz8. An end's ground: fa = ((m * t) >> 16) + 1 is at least 1 (m * t <
+   2 * kf, camh, &gt, gfar, rolled, camx8, camz8, and rtab's address - 8192 (from C as &rtab[0]: a table named in
+   the assembler text would stop ps1/merged/compact_math.py, which rewrites the C's reads of it). An end's ground: fa = ((m * t) >> 16) + 1 is at least 1 (m * t <
    2^30, see rows_frame), so 0 is none. A whole row is sky (rows_frame's break, when up) if its first and last ends
    are (ay >= 0: ay is a straight line along it).
    (An A/B build keeps rows_frame in hot4 for spd_off's bit 26 and this in hot6: model_draw goes to ROM there.) */
@@ -191,8 +192,10 @@ __asm__(".section " ROWS_SECTION ",\"ax\",%progbits\n"
 "    .type tex_rows_asm, %function\n"
 "tex_rows_asm:\n"
 "    push    {r4-r11, lr}\n"
-"    sub     sp, sp, #44\n"             /* 0 ex ey ez, 12 a rolled row's end, 16 camh, 20 a, 24 bx by bz, 36 j */
+"    sub     sp, sp, #44\n"             /* 0 ex ey ez, 12 a rolled row's end, 16 camh, 20 a, 24 bx by bz, 36 j, 40 rtab - 8192 */
 "    str     r0, [sp, #20]\n"
+"    ldr     r1, [r0, #76]\n"
+"    str     r1, [sp, #40]\n"
 "    ldr     r12, [r0, #60]\n"
 "    mov     r1, #0\n"
 "    mov     r2, #0\n"
@@ -443,7 +446,7 @@ __asm__(".section " ROWS_SECTION ",\"ax\",%progbits\n"
 "    movge   r12, r3, lsr r1\n"
 "    rsblt   r12, r1, #0\n"
 "    movlt   r12, r3, lsl r12\n"
-"    ldr     r3, =rtab - 8192\n"
+"    ldr     r3, [sp, #40]\n"
 "    ldr     r3, [r3, r12, lsl #2]\n"
 "    mov     r3, r3, lsr #5\n"
 "    ldr     r12, [sp, #16]\n"
@@ -487,7 +490,7 @@ __asm__(".section " ROWS_SECTION ",\"ax\",%progbits\n"
 "    movge   r12, r0, lsr r1\n"
 "    rsblt   r12, r1, #0\n"
 "    movlt   r12, r0, lsl r12\n"
-"    ldr     r2, =rtab - 8192\n"
+"    ldr     r2, [sp, #40]\n"
 "    ldr     r0, [r2, r12, lsl #2]\n"
 "    adds    r1, r1, #1\n"
 "    movge   r0, r0, lsr r1\n"
@@ -506,8 +509,8 @@ static void rows_new(void)
     V3 r = cam.m.r, u = cam.m.u, f = cam.m.f;
     int on = tex_on && camy <= TEX_TOP;
     rolled = r.y > 600 || r.y < -600;      /* (two degrees: below that a row barely changes depth) */
-    s32 a[19];
-    a[9] = 80, a[15] = (s32)gfar;
+    s32 a[20];
+    a[9] = 80, a[15] = (s32)gfar, a[19] = (s32)((u32)&rtab[0] - 8192);
     if (on) {
         s32 kf = divq(TEX_FAR, camy <= 6000 ? MIP_FLAT : MIP_FLAT - (camy - 6000) * ((MIP_FLAT - 13107) / (TEX_TOP - 6000)), 16);
         s32 cs = rolled ? 80 : 478;
@@ -773,8 +776,8 @@ __attribute__((target("arm"), noinline)) void tex_flat_cell(u8 *d, int n, int i,
    camx8 and camz8 read once a span, not once a piece, from slow RAM, and inv30 inlined, twice a piece (with its call
    and recip's, 80 cycles a time): a piece's own cycles about 130, not 380 (a rolled frame near the ground: 270 pieces).
    (In an A/B build this goes in hot, clip in ROM to make room: hot6 keeps tex_hspan_rolled there for spd_off's
-   bit 27.) */
-void tex_hspan_rolled_asm(u8 *row, int j, int p0, int n, const TexFloor *fl, int row2, int color);
+   bit 27.) rt: rtab's address - 8192, from C (see tex_rows_asm). */
+void tex_hspan_rolled_asm(u8 *row, int j, int p0, int n, const TexFloor *fl, int row2, int color, u32 rt);
 #ifdef SPD_AB
 #define HSPAN_SECTION ".iwram"
 #else
@@ -785,7 +788,7 @@ __asm__(".section " HSPAN_SECTION ",\"ax\",%progbits\n"
 "    .balign 4\n"
 "    .global tex_hspan_rolled_asm\n"
 "    .type tex_hspan_rolled_asm, %function\n"
-"    .macro  SF_HINV30 v, t, n\n"       /* v = inv30(v) (2^30 / |v|, |v| at least 16; recip's steps); t, n: scratch */
+"    .macro  SF_HINV30 v, t, n\n"       /* v = inv30(v) (2^30 / |v|, |v| at least 16; recip's steps); t, n: scratch (rt: sp + 80) */
 "    cmp     \\v, #0\n"
 "    rsblt   \\v, \\v, #0\n"
 "    cmp     \\v, #16\n"
@@ -810,7 +813,7 @@ __asm__(".section " HSPAN_SECTION ",\"ax\",%progbits\n"
 "    movge   \\t, \\v, lsr \\n\n"
 "    rsblt   \\t, \\n, #0\n"
 "    movlt   \\t, \\v, lsl \\t\n"
-"    ldr     \\v, =rtab - 8192\n"
+"    ldr     \\v, [sp, #80]\n"
 "    ldr     \\v, [\\v, \\t, lsl #2]\n"
 "    adds    \\n, \\n, #1\n"
 "    movge   \\v, \\v, lsr \\n\n"
@@ -1010,7 +1013,7 @@ HOT6 void tex_hspan(u8 *row, int j, int x0, int x1, const TexFloor *fl, int row2
         if (!(spd_off & 1u << 27))
 #endif
         {
-            tex_hspan_rolled_asm(row, j, p0, n, fl, row2, color);
+            tex_hspan_rolled_asm(row, j, p0, n, fl, row2, color, (u32)&rtab[0] - 8192);
             return;
         }
 #endif
