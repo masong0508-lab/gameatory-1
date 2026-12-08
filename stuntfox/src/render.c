@@ -860,7 +860,7 @@ u32 spd_off;                       /* A/B: bits turn speedups off (1 raster.s, 2
                                       the city's speed: 0x800 flat ground runs by fill_trap, 0x1000 the sky's bands end at the ground, 0x2000 the rows' tables kept,
                                       0x4000 wall_split in fast RAM, 0x8000 lots that paint nothing left out, 0x80000 the far sectors' loop, 0x100000 ramps out of view,
                                       0x200000 corners an axis at a time, 0x400000 a wall's record copied to the stack (and, only with -DSPD_COVER, bits 23..25: a proposal, see occlude) */
-u16 spd_cnt[8];                    /* A/B: counts for the checks (planet.c) */
+u16 spd_cnt[8] SCRATCH2;           /* A/B: counts for the checks (planet.c; in scratch RAM, out of the memory guard's keep: read them within a frame) */
 static void raster_ab(const Poly *p)
 {
     if (spd_off & 1)
