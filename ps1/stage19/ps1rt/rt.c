@@ -1275,7 +1275,15 @@ static u32 pad_gf=0xffffffffu, pad_latch, pad_lastp, pad_new_extra, pad_gpolls;
 #endif
 #define PAD_DUE() (g_gframes-pad_gf>=(u32)(B3_PAD_EVERY))
 static u32 assist_off;
-PCS_NOINLINE static void pad_frame_poll(void){ PCS_TAG(pt,5); pad_gba=runtime_pad_poll(); PCS_UNTAG(pt); pad_latch|=pad_raw; pad_gpolls++; if(g_gframes<300&&(pad_raw&0x1000)) assist_off=1; }
+#if defined(MERGED_NATIVE) && !defined(B3_GPU_FRAME)
+extern u32 pp_wide;      /* (the picture's width: below, with the video mode) */
+#endif
+PCS_NOINLINE static void pad_frame_poll(void){ PCS_TAG(pt,5); pad_gba=runtime_pad_poll(); PCS_UNTAG(pt); pad_latch|=pad_raw; pad_gpolls++; if(g_gframes<300&&(pad_raw&0x1000)) assist_off=1;
+#if defined(MERGED_NATIVE) && !defined(B3_GPU_FRAME)
+  /* L2 and R2 pressed together (neither is a key of the game): the picture's other width, at the moment the second one goes down */
+  { static u8 both; u32 on=(pad_extra&6u)==6u; if(on&&!both) pp_wide^=1u; both=(u8)on; }
+#endif
+}
 /* GBA time base (stage 4): io_cyc = GBA cycles (16.78 MHz) since boot, advanced by VCOUNT/DISPSTAT polls (1232 cycles per scanline), by SWI 5 (to the next vblank) and by
    96 cycles per timer/KEYINPUT poll.  Timers are derived from io_cyc (prescaler, cascade, reload) instead of the old +37-per-read counter, which made Payback's
    timed wait loops (title slide show: 0x7000 counts of TM3:TM2) expire after two polls so a key press was never sampled. */
@@ -1989,8 +1997,11 @@ extern void hk_thunks(void);
 /* Round 4: keyhook.s sf_hook_traffic (Payback's cap on the people and traffic it adds, moved by traffic_add) is Thumb assembly, so it
    has no native C twin and every call from translated Payback took RT_MISS -> h_miss -> interp_enter (0.4 to 2 % of a picture in every
    mode).  hk_traffic does the same on the live guest registers (t2m.py GM: r1 = $17, r3 = $19) and returns to the caller's $31:
-   r3 = min([0x02001dfc] + 8, 20) (signed), r1 = traffic_add, 8 when past 20 (unsigned), r3 += r1 - 8; r0 and r2 stay.  The flags are
-   not set: at each of the three call sites the next instruction that reads them is cmp r2, r3.  Temporaries $1 and $2 only. */
+   r3 = min([0x02001dfc] + 8, 20) (signed), r1 = traffic_add[0], 8 when past 20 (unsigned), r3 += r1 - 8; then (test disc 7)
+   r1 = traffic_add[1], and r3 = 0 while it is set (merge.c: the player is in space, so Payback adds nobody).
+   r0 and r2 stay.  The flags are not set: at each of the three call sites the next instruction that reads them is cmp r2, r3.
+   Temporaries $1 and $2 only; $2 holds traffic_add's whole host address, so the byte after it is at offset 1 (natbuild.py's signed
+   16-bit LO + 1 could overflow), and the hold is a mask, without a branch. */
 extern void hk_traffic(void);
 #define HK_S2(x) #x
 #define HK_X2(x) HK_S2(x)
@@ -2000,7 +2011,8 @@ __asm__(
   "  lui $1,0x801b\n"
   "  lw $19,0x1dfc($1)\n"                  /* r3 = [0x02001dfc] (EW + 0x1dfc) */
   "  lui $2," HK_X2(SF_HK_TRAFFIC_ADD_HI) "\n"
-  "  lbu $17," HK_X2(SF_HK_TRAFFIC_ADD_LO) "($2)\n"   /* r1 = traffic_add */
+  "  addiu $2,$2," HK_X2(SF_HK_TRAFFIC_ADD_LO) "\n"   /* $2 = &traffic_add */
+  "  lbu $17,0($2)\n"                      /* r1 = traffic_add[0] */
   "  addiu $19,$19,8\n"
   "  slti $1,$19,21\n"
   "  bnez $1,1f\n"
@@ -2011,8 +2023,12 @@ __asm__(
   "  nop\n"
   "  addiu $17,$0,8\n"                     /* (bls: r1 <= 20 stays) */
   "2:addu $19,$19,$17\n"
-  "  jr $31\n"
+  "  lbu $17,1($2)\n"                      /* r1 = traffic_add[1], the hold */
   "  addiu $19,$19,-8\n"
+  "  sltiu $1,$17,1\n"                     /* $1 = no hold */
+  "  subu $1,$0,$1\n"                      /* all ones, or 0 while held */
+  "  jr $31\n"
+  "  and $19,$19,$1\n"                     /* r3 = 0 while held (beq 3f / movs r3, #0) */
   ".set pop\n.popsection\n");
 #endif
 static u32 hk_host(u32 addr){
@@ -2369,6 +2385,29 @@ static void gpu_dma_x(const void*src,u32 nw,u32 chcr){
   if(r){ D2_MADR=a+big*4; D2_BCR=(1u<<16)|r; D2_CHCR=chcr; while(D2_CHCR&0x01000000){} } }
 #define gpu_dma(src,nw) gpu_dma_x((src),(nw),0x01000201u)
 #define XY(x,y) (((u32)(y)<<16)|((x)&0xffff))
+/* The picture's width (ppu12.h, "Columns").  On the Star-FlyBack disc (MERGED_NATIVE: the whole picture is the 2D layer's page) it is a
+   run-time choice, pp_wide: 0 = the PS1's 256-pixel mode with the picture's columns one to one (the default), 1 = the 320-pixel mode with
+   the 240 columns stretched over 320, as up to test disc 6.  ONE variable, looked at before every picture (PP_VMODE): L2 and R2 pressed
+   together change it (pad_frame_poll), the rig pokes it, and a row in Game Settings could be put on it.  Everywhere else (plain Payback,
+   whose 3D picture is drawn for 320 pixels, and the indexed GPU experiment ps1/merged/sfgpu.c) it is the constant 1 and nothing changes.
+   GP1(08h) bits 0-1: 0 = 256, 1 = 320 pixels across the same display range. */
+#if defined(MERGED_NATIVE) && !defined(B3_GPU_FRAME)
+#define PP_WIDTH_SWITCH 1
+#ifndef PP_WIDE_DEFAULT
+#define PP_WIDE_DEFAULT 0
+#endif
+u32 pp_wide=PP_WIDE_DEFAULT;
+static u32 vm_wide=PP_WIDE_DEFAULT;     /* the width the last picture was drawn for: the video mode's, or about to be (vm_pend) */
+#else
+#define pp_wide 1u
+#endif
+#define PP_HRES (pp_wide?1u:0u)
+/* the error screens below are laid out for 256 pixels where the width can change (they fit both modes), else for 320 as before */
+#ifdef PP_WIDTH_SWITCH
+#define PP_ERRW 256
+#else
+#define PP_ERRW 320
+#endif
 static int cur_oy, disp_on;
 static int buf;           /* present() draws into the buffer at y = buf?240:0 and toggles buf after flipping it in */
 static void rect(int x,int y,int w,int h,u32 rgb){ if(w<=0||h<=0) return; gp0_2(0x60000000|rgb,XY(x,y+cur_oy),XY(w,h)); }
@@ -2383,7 +2422,7 @@ static void num(int x,int y,u32 v,int sc,u32 rgb){ char b[12]; int n=0; if(!v) b
 static RTCOLD void gpu_init(void){
   GP1=0x00000000;                                                 /* reset: display off, DMA off, drawing settings cleared */
   GP1=0x03000001;                                                 /* display off */
-  GP1=0x06000000|(0x260|((0x260+320*8)<<12)); GP1=0x07000000|(0x10|((0x10+240)<<10)); GP1=0x08000001;   /* 320x240 NTSC, 15 bit */
+  GP1=0x06000000|(0x260|((0x260+320*8)<<12)); GP1=0x07000000|(0x10|((0x10+240)<<10)); GP1=0x08000000|PP_HRES;   /* 320x240 (pp_wide 0: 256x240) NTSC, 15 bit: the same 2560 clock ticks across */
   GP1=0x04000002; DPCR|=0x00000800;                               /* DMA direction CPU -> GP0, DMA2 on */
   GP1=0x05000000;
   gp0_2(0x02000000,XY(0,0),XY(320,480));                          /* fill both buffers black */
@@ -2398,9 +2437,28 @@ static RTCOLD void gpu_region(void){
   u8 b[2048]; cd_read(4,1,b);
   static const char E[8]="Euro pe "; int eu=1; for(int i=0;i<8;i++) if(b[0x3c+i]!=(u8)E[i]) eu=0;
   if(!eu) return;
-  pal_disp=1; GP1=0x07000000|(0x2b|((0x2b+240)<<10)); GP1=0x08000009;
+  pal_disp=1; GP1=0x07000000|(0x2b|((0x2b+240)<<10)); GP1=0x08000008|PP_HRES;
   dbg("disc region E: PAL display\n");
 }
+#endif
+#ifdef PP_WIDTH_SWITCH
+/* pp_wide changed: the next picture is drawn for the new width (PP_VMODE, at the start of pp_draw, notes it) and the video mode changes
+   in the very vertical blank that shows that picture (VM_FLIP, written just before the display start), so no picture is ever shown in
+   the other mode: a first version changed the mode before drawing, and the picture on screen was shown squeezed or stretched for one
+   frame (the rig measured a fifth of the brightness gone for that frame: a dip at every press).  Such a picture is always shown from
+   the main code (flip_to; fl_queue does not leave it to the interrupt, which writes one word only).  Nothing needs filling: a wide
+   picture covers all 320 columns of its buffer, and the 256-pixel mode does not show the columns right of its picture. */
+#ifdef CDSIM
+#define VM_PAL 0u
+#else
+#define VM_PAL (pal_disp?8u:0u)
+#endif
+static u32 vm_pend;                     /* the picture drawn last is of the other width than the video mode */
+#define PP_VMODE() do{ if(pp_wide!=vm_wide){ vm_wide=pp_wide; vm_pend=1; } }while(0)
+#define VM_FLIP() do{ if(vm_pend){ vm_pend=0; GP1=0x08000000|VM_PAL|(vm_wide?1u:0u); } }while(0)
+#else
+#define PP_VMODE() ((void)0)
+#define VM_FLIP() ((void)0)
 #endif
 #ifdef FL_IRQ
 static RTSPILL void pcs_keep(void);
@@ -2419,7 +2477,7 @@ static u32 fl_tl;              /* rc10 review: clk_lines at the last display-sta
 #else
 #define FL_TL() ((void)0)
 #endif
-static void flip_to(int o){ SP_T0(t0); gpu_idle(); SP_ADD(SP_GIDLE,t0); SP_T0(t1); vsync(); SP_ADD(SP_VS,t1); GP1=0x05000000|((u32)o<<10); g_flips++; FL_TL(); if(!disp_on){ disp_on=1; GP1=0x03000000; }
+static void flip_to(int o){ SP_T0(t0); gpu_idle(); SP_ADD(SP_GIDLE,t0); SP_T0(t1); vsync(); SP_ADD(SP_VS,t1); VM_FLIP(); GP1=0x05000000|((u32)o<<10); g_flips++; FL_TL(); if(!disp_on){ disp_on=1; GP1=0x03000000; }
 #if defined(RTC64)||defined(SPEEDPROF)
   pic_flipped();
 #endif
@@ -2436,7 +2494,7 @@ static RTCOLD void fatal_screen(const char*m,u32 a){
   for(int b=0;b<2;b++){ cur_oy=b*240;
     gp0_2(0x02600000,XY(0,cur_oy),XY(320,240)); gpu_idle();
     gp0c0(0xE1000000|(1<<10)); gp0e0(0xE3000000|((u32)cur_oy<<10)); gp0e0(0xE4000000|319u|((u32)(cur_oy+239)<<10)); gp0e0(0xE5000000);
-    text(64,72,"PORT ERROR",4,0xffffff); text(4,124,m,2,0xc0c0ff); text(128,152,h,2,0xffffff); }
+    text(PP_ERRW/2-80,72,"PORT ERROR",4,0xffffff); text(4,124,m,2,0xc0c0ff); text(PP_ERRW/2-32,152,h,2,0xffffff); }
   gpu_idle(); GP1=0x05000000; GP1=0x03000000; disp_on=1; g_flips++;
   for(;;){}
 }
@@ -2457,7 +2515,7 @@ static RTCOLD void cd_error_screen(u32 lba){
   for(int b=0;b<2;b++){ cur_oy=b*240;
     gp0_2(0x02000060,XY(0,cur_oy),XY(320,240)); gpu_idle();
     gp0c0(0xE1000000|(1<<10)); gp0e0(0xE3000000|((u32)cur_oy<<10)); gp0e0(0xE4000000|319u|((u32)(cur_oy+239)<<10)); gp0e0(0xE5000000);
-    text(64,96,"CD READ ERROR",4,0xffffff); text(88,136,"CHECK THE DISC",2,0xc0c0ff); }
+    text(PP_ERRW/2-104,96,"CD READ ERROR",4,0xffffff); text(PP_ERRW/2-56,136,"CHECK THE DISC",2,0xc0c0ff); }
   gpu_idle(); GP1=0x05000000|((u32)(buf?0:240)<<10); GP1=0x03000000; disp_on=1; cur_oy=buf?240:0; g_flips++;
 }
 static void cd_error_gone(void){ cd_err_on=0; dbg("CD reads again\n"); }
@@ -2543,6 +2601,9 @@ void fl_sync(void){ if(fl_req>=0){
 #endif
     SP_T0(t0); gpu_idle(); SP_ADD(SP_GIDLE,t0); SP_T0(t1); do vsync(); while(clk_lines-fl_tl<FL_MINL); SP_ADD(SP_VS,t1); fl_do(fl_req); fl_nsync++; } }
 static void fl_queue(int oy){
+#ifdef PP_WIDTH_SWITCH
+  if(vm_pend){ gpu_idle(); vsync(); VM_FLIP(); fl_do(oy); return; }    /* a picture of the other width: shown from here, the video mode with it */
+#endif
   fl_req=oy;
 #ifdef FL_IRQ
   if(fl_irq_on){ fl_done=0; fl_cmd=0x05000000u|((u32)oy<<10); return; }
