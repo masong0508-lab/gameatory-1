@@ -544,10 +544,19 @@ void sg_landed(Ship *s)
 }
 
 /* turn the Arwing's nose toward d (a unit vector), level */
+/* The autopilots' turn (the beam, the tow): an eighth of the way to d a tick, but a step of no more than TURN_MAX of a
+   unit (about 4 degrees a tick, less while d is still far round). Turned faster, at the beam's lock beside the hub the
+   Arwing's blue fins swung across the screen big, edge on and big again between three pictures where pictures come
+   slowly (the PS1). */
+#define TURN_MAX 1150
 static void face(Ship *s, V3 d, int rate)
 {
     M3 *m = &s->b.m;
-    m->f = vnorm(vadd(m->f, vshr(vsub(d, m->f), rate)));
+    V3 st = vshr(vsub(d, m->f), rate);
+    s32 l = vlen(st);
+    if (l > TURN_MAX)
+        st = v3(st.x * TURN_MAX / l, st.y * TURN_MAX / l, st.z * TURN_MAX / l);
+    m->f = vnorm(vadd(m->f, st));
     m->u = vnorm(vadd(m->u, vshr(vsub(v3(0, ONE, 0), m->u), 3)));
     morth(m);
 }
@@ -1450,6 +1459,26 @@ int sg_spoke_side(V3 from, V3 to, int back, int reach, Hit *h)
     h->n = zs ? v3(m->r.x * side, 0, m->r.z * side) : v3(m->f.x * side, 0, m->f.z * side);
     h->dist = (ST_SPOKE_W - ub * side) << FX;
     return 1;
+}
+
+/* The chase camera by the station (merge.c camera_look): how much of its boom, from p over the Arwing out to the
+   camera's place (p + span, units), keeps CAM_ROOM clear of the ring and the spokes, of 16384. Beamed out of the
+   ring's band the Arwing dropped under a spoke and the camera, coming down after it, went through the spoke: its roof
+   over half the screen for a picture, white, then its dark underside. Stepped out from the Arwing (past its own nose's
+   reach, a quarter of the boom), the camera stops short of the first part in the way, as Payback's streets stop it
+   short of a wall. */
+#define CAM_ROOM 100
+s32 sg_cam_reach(V3 p, V3 span)
+{
+    V3 d = vsub(p, station_pos), e = vadd(d, span);
+    s32 r = ST_RING_RO + CAM_ROOM;
+    if ((d.y <= ST_RING_Y0 - CAM_ROOM && e.y <= ST_RING_Y0 - CAM_ROOM) || (d.y >= SPOKE_TOP + CAM_ROOM && e.y >= SPOKE_TOP + CAM_ROOM)
+        || (d.x >= r && e.x >= r) || (d.x <= -r && e.x <= -r) || (d.z >= r && e.z >= r) || (d.z <= -r && e.z <= -r))
+        return ONE;                                       /* (the boom keeps clear of the ring's whole box) */
+    for (int k = 5; k <= 16; k++)
+        if (ring_near(ring_frame(vadd(d, vscale(span, k << 10)), 0), CAM_ROOM, CAM_ROOM, CAM_ROOM))
+            return (k - 1) << 10;
+    return ONE;
 }
 
 /* the Arwing's hull (ship.c's corners) against those parts, after ship_update has held it against everything else:

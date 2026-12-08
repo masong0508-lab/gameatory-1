@@ -75,7 +75,11 @@ int model_place(Place *pl, V3 pos, const M3 *m, s32 scale, int shift, s32 radius
                       (o).z = (pl)->t.z + (((pl)->ax.z * (v)->x + (pl)->ay.z * (v)->y + (pl)->az.z * (v)->z) >> 14))
 #define DOT(a, b) (((a).x * (b).x + (a).y * (b).y + (a).z * (b).z) >> 14)
 
+#ifdef SPD_AB
+void model_draw(const Model *md, const Place *pl)   /* (in ROM in an A/B build: hot6 holds tex_rows_asm there, see tex.c) */
+#else
 HOT6 void model_draw(const Model *md, const Place *pl)
+#endif
 {
     /* (a model has at most 56 points, as the player's body: this frame is on the deepest call
        chain, under r_poly and clip, and the stack ends just above IWRAM that Payback needs) */
