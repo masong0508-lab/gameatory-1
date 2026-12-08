@@ -19,6 +19,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'
 from paybackmod.rom import PaybackRom   # noqa: E402
 
 PALETTE = 0x6367a8                  # Payback's BG palette in ROM (red and blue swapped)
+PALETTE_NIGHT = 0x636ba8            # ... Corona City's by night (merge.c PB_PALETTE_NIGHT)
 TILE_BANK = 0x0ce0bc
 TILE_IDS = 0x318
 TEX_WATER, WATER = 0x317, 0x2f6de8  # emitted water surface and the original screen-space reflection
@@ -32,24 +33,26 @@ FOG = (22, 26, 30)
 SHADE = (0.58, 0.72, 0.86)
 
 
-def tile_pixels(rom, tid):
-    """A 32-square texture for offline map, mip and planet sampling."""
+def tile_pixels(rom, tid, night=False):
+    """A 32-square texture for offline map, mip and planet sampling. night: the water shows the
+    night's reflection (Payback keeps it right after the day's: tex.h PB_REFLECTION_SIZE)."""
     if tid != TEX_WATER:
         at = TILE_BANK + tid * 1024
         return rom[at:at + 1024]
     wave_at = TILE_BANK + WATER_ID * 1024
     wave = rom[wave_at:wave_at + 1024]
+    image = WATER + (240 * 162 if night else 0)
     # Sample the centers of a 32 x 32 grid covering the actual 240 x 160 display.
     # Payback's wave texel offsets the screen lookup into the 240 x 162 backdrop.
-    return bytes(rom[WATER + ((2 * v + 1) * 160 // 64) * 240 +
+    return bytes(rom[image + ((2 * v + 1) * 160 // 64) * 240 +
                      (2 * u + 1) * 240 // 64 + wave[v * 32 + u]]
                  for v in range(32) for u in range(32))
 
 
-def palette(rom):
+def palette(rom, at=PALETTE):
     out = []
     for i in range(256):
-        c = struct.unpack_from('<H', rom, PALETTE + 2 * i)[0]
+        c = struct.unpack_from('<H', rom, at + 2 * i)[0]
         out.append((c >> 10 & 31, c >> 5 & 31, c & 31))
     return out
 

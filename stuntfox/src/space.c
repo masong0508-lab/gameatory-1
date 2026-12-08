@@ -122,6 +122,19 @@ static const u8 sky_ramp[22] = {193, 194, 195, 196, 197, 198, 199, 200, 201, 202
 static const u8 sky_day[5] = {5, 4, 3, 2, 1}, sky_space[5] = {21, 19, 15, 12, 9};   /* zenith .. horizon */
 /* Existing Payback blues: the deepest band matches the mean water reflection. */
 static const u8 sea_ramp[4] = {1, 2, 4, 5};
+/* Corona City by night: Payback's night palette makes the ramp above only a little darker, but its
+   water then shows a black, starry sky (that reflection averages under 1 of 31). So by night the
+   sky goes from black overhead to a deep blue at the horizon (0,0,0 .. 0,2,15 in that palette)
+   and the sea bands are the water's black. Climbing, it steps toward space as by day: the two
+   ramps are almost the same. */
+static const u8 sky_night[5] = {21, 18, 13, 12, 10}, sea_night[4] = {18, 19, 20, 21};
+int sf_night(void);                /* merge.c: Payback's night palette is on */
+#ifdef SPD_AB
+extern u32 spd_off2;               /* (render.c: an A/B build's switches; 4 draws the night in the day's blues, as before) */
+#define NIGHT_SKY (!(spd_off2 & 4) && sf_night())
+#else
+#define NIGHT_SKY sf_night()
+#endif
 #endif
 
 void sky_draw(s32 alt)
@@ -138,10 +151,12 @@ void sky_draw(s32 alt)
     }
 #ifdef MERGE
     u16 cols[9];
+    int night = NIGHT_SKY;
+    const u8 *sky = night ? sky_night : sky_day, *sea = night ? sea_night : sea_ramp;
     for (int k = 0; k < 5; k++)
-        cols[k] = 0x100 | sky_ramp[sky_day[k] + (sky_space[k] - sky_day[k]) * t / 16];
+        cols[k] = 0x100 | sky_ramp[sky[k] + (sky_space[k] - sky[k]) * t / 16];
     for (int k = 0; k < 4; k++)
-        cols[5 + k] = 0x100 | sky_ramp[sea_ramp[k]];
+        cols[5 + k] = 0x100 | sky_ramp[sea[k]];
 #else
     static const u16 cols[] = {0, 3, 7, 11, 15, COLOR(M_GLASS, 1, 3), COLOR(M_GLASS, 1, 2), COLOR(M_GLASS, 1, 1),
                                COLOR(M_GLASS, 1, 0)};

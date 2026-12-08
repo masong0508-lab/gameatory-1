@@ -15,6 +15,14 @@
 #include "planet.h"
 #include "settings.h"
 extern const u8 pl_island[NWORLD];               /* fixed per-map distant ground haze, mkplanet.py */
+extern const u8 pl_island_night[NWORLD];         /* ... by night (Corona City): night colours, hazed toward its night sky */
+int sf_night(void);                              /* (merge.c) */
+#ifdef SPD_AB
+extern u32 spd_off2;                             /* (render.c: an A/B build's switches; 4: the night's haze as by day, as before) */
+#define ISLAND_HAZE (0x100 | (!(spd_off2 & 4) && sf_night() ? pl_island_night : pl_island)[world_grid])
+#else
+#define ISLAND_HAZE (0x100 | (sf_night() ? pl_island_night : pl_island)[world_grid])
+#endif
 static TexFloor ground = {65536, 65536, 0};      /* (the tiles: this map's, world_draw) */
 /* Payback's own colour for a tile seen from afar (light 0..3), as a raw palette index */
 static int tile_color(int id, int l, int fallback)
@@ -1191,7 +1199,7 @@ void world_draw(void)
                Match the actual map's surfaces instead of a nearly black road band.
                Detailed ground, walls, and sector geometry are not changed.
                (r_ground: cut at the screen's sides exactly, not in 1/8 units) */
-            r_ground(e, 0x100 | pl_island[world_grid], PT_FLOOR, &ground);
+            r_ground(e, ISLAND_HAZE, PT_FLOOR, &ground);
         } else
 #endif
 #endif
@@ -1200,7 +1208,7 @@ void world_draw(void)
                        r_cam_far(v3(0, 0, e), 3)};
 #ifdef MERGE
             if (tex_on)
-                r_poly_tex(q, 4, 0x100 | pl_island[world_grid], 0, 1, PT_FLOOR, &ground);
+                r_poly_tex(q, 4, ISLAND_HAZE, 0, 1, PT_FLOOR, &ground);
             else
 #endif
             r_poly(q, 4, COLOR(M_ROAD, 2, vg_dark), 0, 1);
