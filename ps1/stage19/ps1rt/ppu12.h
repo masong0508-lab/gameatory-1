@@ -32,8 +32,9 @@
    1: as up to test disc 6, the 320-pixel mode with the 240 columns stretched over 320 by nearest neighbour: every third column comes out
    twice as wide, so text is ragged and an edge changes its width as it moves; the picture is 6 % wider on the screen.
    One column each also puts the whole picture inside every crop an emulator or a TV makes, and the page quad and the sprite quads cover
-   a quarter less of the frame buffer (GPU time).  rt.c owns pp_wide and sets the video mode when it changes (PP_VMODE); it is a variable
-   only on the Star-FlyBack disc, and the constant 1 for every other build of this file: nothing changes there.
+   a quarter less of the frame buffer (GPU time).  rt.c owns pp_wide; PP_VMODE notes a change before a picture is drawn, and the video
+   mode changes in the vertical blank that shows that picture.  It is a variable only on the Star-FlyBack disc, and the constant 1 for
+   every other build of this file: nothing changes there.
    PP_SX: GBA column -> PS1 column of a sprite's edge; PP_AX: the same from 1/16 pixels (rotated sprites). */
 #ifndef PP_VMODE              /* (compiled without rt.c, the native tests: PP_TEST_WIDE says which mapping they try, the narrow one unless given) */
 #ifdef PP_TEST_WIDE

@@ -2389,7 +2389,7 @@ static void gpu_dma_x(const void*src,u32 nw,u32 chcr){
 #define PP_WIDE_DEFAULT 0
 #endif
 u32 pp_wide=PP_WIDE_DEFAULT;
-static u32 vm_wide=PP_WIDE_DEFAULT;     /* the width the video mode is set for */
+static u32 vm_wide=PP_WIDE_DEFAULT;     /* the width the last picture was drawn for: the video mode's, or about to be (vm_pend) */
 #else
 #define pp_wide 1u
 #endif
@@ -2434,23 +2434,23 @@ static RTCOLD void gpu_region(void){
 }
 #endif
 #ifdef PP_WIDTH_SWITCH
-/* pp_wide changed: the video mode follows before the next picture is drawn.  The columns right of a 256-pixel picture are made black in
-   both buffers first (the narrow mode's fills leave them as the last wide picture had them).  The picture on screen is shown in the new
-   mode until the next one is flipped in, a moment later: once, at the player's own press. */
+/* pp_wide changed: the next picture is drawn for the new width (PP_VMODE, at the start of pp_draw, notes it) and the video mode changes
+   in the very vertical blank that shows that picture (VM_FLIP, written just before the display start), so no picture is ever shown in
+   the other mode: a first version changed the mode before drawing, and the picture on screen was shown squeezed or stretched for one
+   frame (the rig measured a fifth of the brightness gone for that frame: a dip at every press).  Such a picture is always shown from
+   the main code (flip_to; fl_queue does not leave it to the interrupt, which writes one word only).  Nothing needs filling: a wide
+   picture covers all 320 columns of its buffer, and the 256-pixel mode does not show the columns right of its picture. */
 #ifdef CDSIM
 #define VM_PAL 0u
 #else
 #define VM_PAL (pal_disp?8u:0u)
 #endif
-static RTSPILL void vm_set(void){
-  vm_wide=pp_wide;
-  gp0_2(0x02000000,XY(256,0),XY(64,480));
-  gpu_idle();
-  GP1=0x08000000|VM_PAL|PP_HRES;
-}
-#define PP_VMODE() do{ if(pp_wide!=vm_wide) vm_set(); }while(0)
+static u32 vm_pend;                     /* the picture drawn last is of the other width than the video mode */
+#define PP_VMODE() do{ if(pp_wide!=vm_wide){ vm_wide=pp_wide; vm_pend=1; } }while(0)
+#define VM_FLIP() do{ if(vm_pend){ vm_pend=0; GP1=0x08000000|VM_PAL|(vm_wide?1u:0u); } }while(0)
 #else
 #define PP_VMODE() ((void)0)
+#define VM_FLIP() ((void)0)
 #endif
 #ifdef FL_IRQ
 static RTSPILL void pcs_keep(void);
@@ -2469,7 +2469,7 @@ static u32 fl_tl;              /* rc10 review: clk_lines at the last display-sta
 #else
 #define FL_TL() ((void)0)
 #endif
-static void flip_to(int o){ SP_T0(t0); gpu_idle(); SP_ADD(SP_GIDLE,t0); SP_T0(t1); vsync(); SP_ADD(SP_VS,t1); GP1=0x05000000|((u32)o<<10); g_flips++; FL_TL(); if(!disp_on){ disp_on=1; GP1=0x03000000; }
+static void flip_to(int o){ SP_T0(t0); gpu_idle(); SP_ADD(SP_GIDLE,t0); SP_T0(t1); vsync(); SP_ADD(SP_VS,t1); VM_FLIP(); GP1=0x05000000|((u32)o<<10); g_flips++; FL_TL(); if(!disp_on){ disp_on=1; GP1=0x03000000; }
 #if defined(RTC64)||defined(SPEEDPROF)
   pic_flipped();
 #endif
@@ -2593,6 +2593,9 @@ void fl_sync(void){ if(fl_req>=0){
 #endif
     SP_T0(t0); gpu_idle(); SP_ADD(SP_GIDLE,t0); SP_T0(t1); do vsync(); while(clk_lines-fl_tl<FL_MINL); SP_ADD(SP_VS,t1); fl_do(fl_req); fl_nsync++; } }
 static void fl_queue(int oy){
+#ifdef PP_WIDTH_SWITCH
+  if(vm_pend){ gpu_idle(); vsync(); VM_FLIP(); fl_do(oy); return; }    /* a picture of the other width: shown from here, the video mode with it */
+#endif
   fl_req=oy;
 #ifdef FL_IRQ
   if(fl_irq_on){ fl_done=0; fl_cmd=0x05000000u|((u32)oy<<10); return; }

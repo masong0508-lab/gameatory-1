@@ -202,7 +202,7 @@
     {
       "source": "stage19/ps1rt/ppu12.h",
       "target": "ps1rt/ppu12.h",
-      "sha256": "10d8f2782d8916f4820eb558c06a8afd1158817cdcd8b4b809fa61705aeb3194"
+      "sha256": "d600f7a0b1c8e089d92b30be1fddb400f907cbcd168eda60f54b6397fb2e9659"
     },
     {
       "source": "stage19/ps1rt/ps1.ld",
@@ -222,7 +222,7 @@
     {
       "source": "stage19/ps1rt/rt.c",
       "target": "ps1rt/rt.c",
-      "sha256": "6af9b7b8cf3bc81b516642ebc040c48966121ecd118f6ffb909e09ed6ab44c83"
+      "sha256": "f48eaa6389199d55ae1c5661781b1d1c2bf4c64f8ada6a73a629fb016e37dbcc"
     },
     {
       "source": "stage19/rd/doll.c",
