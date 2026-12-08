@@ -652,33 +652,36 @@ HOT11 __attribute__((minsize)) void tex_cover_done(void)
 /* how many rows a column's pieces are, so that none puts the texture out by more than a pixel:
    a straight run is out by about (the texture's run down the column, ds or dt, in texels) times (the
    share w changes by, dw / w0) over 4, in texels of 2 pixels; half the rows is a fourth of it */
-#define WALL_SPLIT_BODY \
-    if (ds < 0) ds = -ds; \
-    if (dt < 0) dt = -dt; \
-    s64 err = (s64)(ds > dt ? ds : dt) * (dw < 0 ? -dw : dw), lim = (s64)w0 << 17; \
-    int j = 0; \
-    while (j < 3 && err > lim) \
-        j++, lim <<= 2; \
-    return (rows + (1 << j) - 1) >> j;
-#if defined(__arm__) && !defined(PS1)
-/* (ARM code in fast RAM beside tex_wall, whose every tall column near by asks: as Thumb code in ROM, reached through
-   a veneer and multiplying through another, it took 180 cycles a call, 10 000 a frame) */
-HOT3 static int wall_split(int rows, s32 ds, s32 dt, s32 w0, s32 dw)
-{
-    WALL_SPLIT_BODY
-}
-#ifdef SPD_AB
-__attribute__((noinline)) static int wall_split_rom(int rows, s32 ds, s32 dt, s32 w0, s32 dw)
-{
-    WALL_SPLIT_BODY
-}
-#define wall_split(r, s, t, w, d) (spd_off & 16384 ? wall_split_rom(r, s, t, w, d) : wall_split(r, s, t, w, d))
-#endif
-#else
 __attribute__((noinline)) static int wall_split(int rows, s32 ds, s32 dt, s32 w0, s32 dw)
 {
-    WALL_SPLIT_BODY
+    if (ds < 0) ds = -ds;
+    if (dt < 0) dt = -dt;
+    s64 err = (s64)(ds > dt ? ds : dt) * (dw < 0 ? -dw : dw), lim = (s64)w0 << 17;
+    int j = 0;
+    while (j < 3 && err > lim)
+        j++, lim <<= 2;
+    return (rows + (1 << j) - 1) >> j;
 }
+#if defined(__arm__) && !defined(PS1)
+/* (The GBA game asks through wall_split_hot: the same lines as ARM code in fast RAM beside tex_wall, whose every
+   tall column near by asks. As Thumb code in ROM, reached through a veneer and multiplying through another, the
+   function above took 180 cycles a call, 10 000 a frame. It stays as it is for the other builds, and where it is:
+   ps1/merged/sfwall.py lifts the source from its first line to the next heading for the PS1's own wall code) */
+HOT3 static int wall_split_hot(int rows, s32 ds, s32 dt, s32 w0, s32 dw)
+{
+    if (ds < 0) ds = -ds;
+    if (dt < 0) dt = -dt;
+    s64 err = (s64)(ds > dt ? ds : dt) * (dw < 0 ? -dw : dw), lim = (s64)w0 << 17;
+    int j = 0;
+    while (j < 3 && err > lim)
+        j++, lim <<= 2;
+    return (rows + (1 << j) - 1) >> j;
+}
+#ifdef SPD_AB
+#define wall_split(r, s, t, w, d) (spd_off & 16384 ? wall_split(r, s, t, w, d) : wall_split_hot(r, s, t, w, d))
+#else
+#define wall_split wall_split_hot
+#endif
 #endif
 
 #if defined(PS1) && defined(SFNAT_GPU_FRAME) && !defined(SFNAT_PROJECTIVE_WALL)
@@ -728,32 +731,24 @@ extern int sf_fast_wall(u8 *back, const s16 *xy, int n, const TexWall *t, int co
    words for every column, five cycles dearer each than from fast RAM: tex_wall works from a copy on its stack
    (19 words, about 270 cycles a wall). */
 typedef u32 __attribute__((may_alias)) u32a;
-#define TW_COPY(d, s) \
-    _Pragma("clang loop unroll(disable)") \
-    for (int i_ = 0; i_ < (int)(sizeof(TexWall) / 4); i_++) \
-        ((u32a *)(d))[i_] = ((const u32a *)(s))[i_];
-#ifdef SPD_AB
-/* (an A/B build has hot6b to itself, r_flush_fg being in ROM there: the switch and the copy, out of tex_wall's
-   region, which has no room for them) */
-HOT6B static const TexWall *wall_copy(TexWall *d, const TexWall *s)
+/* (the copy is a function of its own, out of tex_wall's region, which has no room for it) */
+HOT6 static const TexWall *wall_copy(TexWall *d, const TexWall *s)
 {
+#ifdef SPD_AB
     if (spd_off & (1u << 22))
         return s;
-    TW_COPY(d, s)
+#endif
+#pragma clang loop unroll(disable)
+    for (int i = 0; i < (int)(sizeof(TexWall) / 4); i++)
+        ((u32a *)d)[i] = ((const u32a *)s)[i];
     return d;
 }
-#endif
 #endif
 HOT void tex_wall(u8 *back, const s16 *xy, int n, const TexWall *t, int color)
 {
 #if defined(__arm__) && !defined(PS1)
     TexWall tw;
-#ifdef SPD_AB
     t = wall_copy(&tw, t);
-#else
-    TW_COPY(&tw, t)
-    t = &tw;
-#endif
 #endif
 #if defined(PS1) && defined(SFNAT_PROJECTIVE_WALL)
     if(sf_gpu_projective_wall(xy,n,t,color)) return;

@@ -52,9 +52,13 @@ static inline int first_visit(int i)
 #ifdef SPD_AB
 extern u32 spd_off;                /* (render.c: an A/B build's bits that turn changes off, to check them by) */
 #endif
-#if defined(__arm__) && !defined(PS1)
+#if defined(MERGE) && defined(__arm__) && !defined(PS1)
+/* The GBA game's speed-ups below (CITY_SPEED): each was checked there for the same picture and for what it saves.
+   The standalone game, which has this whole file in fast RAM and no room to spare there, and the PS1 keep the
+   plain code. */
+#define CITY_SPEED
 #ifdef SPD_AB
-#define CITY_FAST(bit) (!(spd_off & (bit)))        /* (a speed-up of the GBA's, on unless its bit is set) */
+#define CITY_FAST(bit) (!(spd_off & (bit)))        /* (a speed-up, on unless its bit is set) */
 #else
 #define CITY_FAST(bit) 1
 #endif
@@ -88,7 +92,7 @@ static inline int in_view(V3 c, s32 r)
              FOCAL * c.y - 81 * c.z > r * FRY || -FOCAL * c.y - 81 * c.z > r * FRY);
 }
 
-#if defined(__arm__) && !defined(PS1)
+#ifdef CITY_SPEED
 /* A building's, lot's or ramp's corner (x, y, z) in camera space (r_cam's sums) and its middle (cadd(p, hx, hy, hz)),
    one camera axis at a time, with in_view's tests of the middle (radius r) as soon as each can be made: 0 when it is
    out of view. Most of what a frame looks at is: behind the camera after 6 of the 18 products, off to a side after
@@ -298,7 +302,7 @@ static void draw_box(const Box *b)
         s32 ddx = x0 - cam.pos.x, ddy = y0 - cam.pos.y, ddz = z0 - cam.pos.z;
         V3 s0, sw, sh, sd;
 #define SH14(v) v3((v).x >> 14, (v).y >> 14, (v).z >> 14)
-#if defined(__arm__)
+#ifdef CITY_SPEED
         if (CITY_FAST(1u << 21)) {
             /* (the same sums, one camera axis at a time (ax, ay, az hold that axis in .x, .y or .z), with in_view's
                tests of the middle as soon as each can be made: most buildings a frame looks at are out of view,
@@ -390,7 +394,7 @@ static void draw_lot(const Lot *l)
 
     s32 x0 = l->x0 * CELL, z0 = l->z0 * CELL, w = (l->x1 - l->x0) * CELL, d = (l->z1 - l->z0) * CELL;
     V3 p, centre;
-#if defined(__arm__) && !defined(PS1)
+#ifdef CITY_SPEED
     if (CITY_FAST(1u << 21)) {
         if (!corner_view(x0, 0, z0, w >> 1, 0, d >> 1, (w > d ? w : d) * 3 >> 2, -0x7fffffff, &p, &centre))
             return;
@@ -536,7 +540,7 @@ static void draw_ramp(const Ramp *r)
     default: h00 = h01 = hi; break;          /* rises toward -x */
     }
     V3 p, centre;
-#if defined(__arm__) && !defined(PS1)
+#ifdef CITY_SPEED
     /* Out of view altogether? Its top, its sides and the walls down to a sunk one all lie over its own cells, between
        its two heights and the street's: so within this ball round its middle, and poly drops each polygon of one
        that is out of view, without a trace, after all its corners were worked out (a sunk road's ramps from the air:
@@ -563,7 +567,7 @@ static void draw_ramp(const Ramp *r)
         centre = cadd(p, w >> 1, hi >> 1, d >> 1);
         if (centre.z < -6000)
             return;
-#if defined(__arm__) && !defined(PS1)
+#ifdef CITY_SPEED
         if (!in_view(centre, ball))
             return;
 #endif
@@ -963,7 +967,7 @@ static void draw_far(int far, V3 p)
     r_poly(q, 4, color, -1, 1);
 }
 
-#if defined(__arm__) && !defined(PS1)
+#ifdef CITY_SPEED
 /* a distant sector's patch, k sectors along its row from the row's first, whose middle and corner in camera space
    (<< 14: see world_draw) are c0 and p0: the view test an axis at a time, and the corner only for one in view */
 static __attribute__((noinline)) void far_sector(int far, s32 k, const V3 *c0, const V3 *p0)
@@ -1122,7 +1126,7 @@ void world_draw(void)
         s32 ex = (x0 * 8192 - cam.pos.x) >> 2, ey = (0 - cam.pos.y) >> 2, ez = (z0 * 8192 - cam.pos.z) >> 2;
         V3 c0 = v3(r.x * dx + r.y * dy + r.z * dz, u.x * dx + u.y * dy + u.z * dz, f.x * dx + f.y * dy + f.z * dz);
         V3 p0 = v3(r.x * ex + r.y * ey + r.z * ez, u.x * ex + u.y * ey + u.z * ez, f.x * ex + f.y * ey + f.z * ez);
-#if defined(__arm__) && !defined(PS1)
+#ifdef CITY_SPEED
         if (CITY_FAST(1u << 19)) {
             /* (the GBA: most sectors are road, or within the reach and drawn in full below. Those are passed over
                with as little as it takes: the reach test solved once for each axis, as sector_range does, and the
