@@ -63,6 +63,13 @@ void r_poly_tex(const V3 *v, int n, int color, int key, int bg, int type, const 
 #define LOOK_SUNK                 /* the walls round a floor below the street in Payback's tiles for them (citydraw.c sunk_wall; world.c) */
 #define LOOK_WALLMIP              /* a far wall's columns from its tiles' averages across 8 or 32 texels (tex.c tex_wall) */
 #endif
+#if defined(MERGE) && defined(PS1)
+/* PS1 test disc 12: the two that change what the picture shows, not how the GBA's own pixels are cut. Their code (about 1.9 KB
+   of MIPS) has its room in native Stunt Fox's resident code from six helpers that only the ground's set of code calls
+   (ps1/merged/natbuild.py OVERLAYS 2). */
+#define LOOK_UNDERSIDE
+#define LOOK_SUNK
+#endif
 #ifdef LOOK_ISLAND
 /* the level ground from (0, 0) to (e, e) at height 0 as a background floor polygon (type PT_FLOOR, info its TexFloor),
    cut exactly at the screen's sides; the camera is above it */

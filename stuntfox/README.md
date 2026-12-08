@@ -333,7 +333,14 @@ default, B leaves. The list scrolls.
   different spot of each map (`pl_station` in `src/space.c`), over that map's patch of the planet.
   Draw distance Near is the biggest saving where the view is open (Real Park on foot goes from
   about 14 to 30 frames a second), Textures off the next (2 to 4 frames in the heavy places); both
-  together take the Big Track with the Arwing parked from 13 to 24.
+  together take the Big Track with the Arwing parked from 13 to 24. On the ground the city comes in a
+  block (8 by 8 cells) at a time; with Draw distance Far or Max the tall buildings, high ramps and decks
+  over the street of the blocks not yet drawn come in too, from about five times their height away, so
+  driving down a street a tall block no longer appears all at once (emulator, 27 straight drives on 9
+  maps at Far: the biggest jump from one picture to the next 43 % of the screen before, 8 % now). That
+  costs about an eighth more on top of Far or Max (emulator, 353 street views on all 11 maps: Far is
+  19 % slower than Normal, Far with it 35 %; Max 34 %, Max with it 49 %), so Normal and Near stay as
+  they were.
   Speed (Normal, Fast, Fastest) is for the places that stay under 24 frames a second even then. Normal
   is the game as it was (the 3D picture is the same to the pixel). With Fast or Fastest the game times
   its own frames: while they come at 25 a second or less it gives up one step (two when far off) of a

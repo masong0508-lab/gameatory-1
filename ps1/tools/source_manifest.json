@@ -827,7 +827,7 @@
     {
       "source": "merged/natbuild.py",
       "target": "merged/natbuild.py",
-      "sha256": "a1a9806af09932802305ce19487bd9814334cf0f6c3fce469ecad7d20847dc90"
+      "sha256": "73f7cf8b283296e13963a5f8ed0c40d3469308fd96191415490a395032aef6d1"
     },
     {
       "source": "merged/pin.py",
@@ -842,7 +842,7 @@
     {
       "source": "merged/place.py",
       "target": "merged/place.py",
-      "sha256": "a2ca3f7452fc34b962811fa57cb0b80014e748ceee640fe4970e940c69bdb735"
+      "sha256": "a40c38cedffd49de3ac194f0c251f74ca6bf8bc925518619bab4d6db27d43304"
     },
     {
       "source": "merged/sf3stub.c",

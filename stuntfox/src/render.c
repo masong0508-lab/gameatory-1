@@ -920,7 +920,11 @@ u32 spd_off2;                      /* A/B: more of them (1 a column's piece of t
                                       the bay's height first, not under the station to the last of the way, spacegame.c TOW_UNDER;
                                       524288 a car's camera as steep as the car, not 30 degrees at most, merge.c CAR_PITCH;
                                       1048576 a car's camera out from the walls at once, not over half a second, merge.c CAR_EASE;
-                                      2097152 a car's camera down with it all the way when it goes steeply down, merge.c CAR_HOLD) */
+                                      2097152 a car's camera down with it all the way when it goes steeply down, merge.c CAR_HOLD;
+                                      bits 22 to 25 (checks only) the city's reach on the ground, a row of citydraw.c
+                                      reach_ab: row 0 as released; by building (world_even); by 8-cell sector with the
+                                      buildings near by (world_near) or the tall ones (world_size) of the sectors not drawn
+                                      at any draw distance; row 9 (37748736) by sector alone at any draw distance) */
 u16 spd_cnt[8] SCRATCH2;           /* A/B: counts for the checks (planet.c; in scratch RAM, out of the memory guard's keep: read them within a frame) */
 static void raster_ab(const Poly *p)
 {

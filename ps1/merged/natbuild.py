@@ -137,12 +137,17 @@ OVERLAYS = {
         'props': ('hit_cell', 'prop_hit2', 'prop_hit'),
         'physics': ('space_hit',),
         'merge': ('city_near', 'city_hit', 'ent_box', 'street_at', 'vehicle_fire', 'ent_hurt', 'city_tag')},
-    2: {'car': ('car_update',),
+    # Test disc 12: the helpers that only this set's functions call (sfnat.s of disc 11: ramp_square and loop_frame from car_update,
+    # shape_of from car_bump, swim_out from swim_move and swim_tick, clear_run from call_ship, floor_of from rag_tick and settle), 2 KB
+    # that were resident in R1 and are the room of the city's two looks the PS1 gains (stuntfox/src/render.h LOOK_UNDERSIDE, LOOK_SUNK).
+    2: {'car': ('car_update', 'ramp_square'),
         'merge': ('car_bump', 'draw_wet', 'draw_swimmer', 'swim_move', 'call_ship', 'swim_tick', 'camera_eyes', 'swim_in',
                   'car_kick', 'board', 'car_scale', 'car_take', 'sf_kick_far', 'dress',
-                  'rag_knock', 'shore_find'),      # (these and car_knock: not in the play profile, but people knocked down on foot and by
+                  'rag_knock', 'shore_find',        # (these and car_knock: not in the play profile, but people knocked down on foot and by
+                  'shape_of', 'swim_out', 'clear_run'),
         'ragdoll': ('pull', 'rag_throw', 'keep', 'settle', 'floor_at', 'blocked', 'limb', 'rag_pelvis', 'rag_tick', 'rag_draw',
-                    'car_knock'),                   #  the car, a body in the water: with the ground's ragdolls; room in R1 for set 3)
+                    'car_knock', 'floor_of'),       #  the car, a body in the water: with the ground's ragdolls; room in R1 for set 3)
+        'loops': ('loop_frame',),
         'props': ('prop_live',),
         'mission': ('armed_tick',)},
     # Set 3 (station): Fox Station's rooms, loaded while merge.c's mode is FLY and station.c's stw.room is not the hangar.  '*': every

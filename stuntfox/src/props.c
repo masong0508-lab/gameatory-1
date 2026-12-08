@@ -381,8 +381,17 @@ static int drawn(u32 t, s32 cx, s32 cz, int k, s32 ox, s32 y, s32 oz)
         return 0;                  /* (not in the world data: on a floor nobody gets to) */
     s32 view = world_view() - 4096;
     s32 sx = (ox >> 13) * 8192 + 4096 - cam.pos.x, sz = (oz >> 13) * 8192 + 4096 - cam.pos.z;
+#if defined(MERGE) && defined(SPD_AB)
+    /* (checks only: on the ground by its own distance, world_even, or near by in a sector not drawn, world_near) */
+    s32 even = world_even(), near = world_near(), ex = ox - cam.pos.x, ez = oz - cam.pos.z;
+    if (even)
+        sx = ex, sz = ez, view = even;
+    if ((sx > view || sx < -view || sz > view || sz < -view) && !(ex <= near && -ex <= near && ez <= near && -ez <= near))
+        return 0;
+#else
     if (sx > view || sx < -view || sz > view || sz < -view)
         return 0;                  /* (its sector is not drawn) */
+#endif
     s32 far = IS_TREE(t) ? TREE_FAR : PROP_FAR, halfw = IS_TREE(t) ? 360 : t == 2 || t == 33 || t == 36 ? 140 : 0;
     return d.x >= -far && d.x <= far && d.z >= -far && d.z <= far && (pz <= TREE_FAR || !IS_TREE(t)) &&
            !way_box(v3(px, 0, pz), halfw, way_held_at(ox, oz) ? WAY_HOLD : 0);
