@@ -10,10 +10,12 @@
 #ifdef MERGE
 #include "tex.h"
 #endif
-#if defined(PS1) && defined(MERGE)
+#if defined(PS1) && defined(MERGE) && defined(__mips__)
 /* PS1 merged disc (ps1/stage19/ps1rt/ppu12.h, "the sky by the GPU"; native build only): the runtime draws the sky's bands behind the page
    as smooth strips in the PS1's own colours, where it finds the palette index SF_SKY_MARK in the page (r_sky below).  sf_sky_page: a new
-   picture begins in that page (0: the one at 0x06000000), whatever sky it had is over. */
+   picture begins in that page (0: the one at 0x06000000), whatever sky it had is over.  (The MIPS build only: host tests that build this
+   file with PS1 defined, stuntfox/tests/build/test_planet_horizon.py, have no runtime and keep r_sky's own bands.) */
+#define SF_GPU_SKY
 void sf_sky_page(int page);
 int sf_sky_open(u32 a, int wr, int wu, u32 wff);
 void sf_sky_band(int k, int color, int bound);
@@ -157,7 +159,7 @@ void r_begin(void)
     nwl = 0;
     /* draw into the page Payback is not showing */
     back = (REG_DISPCNT & 0x10) ? (u8 *)0x06000000 : (u8 *)0x0600a000;
-#ifdef PS1
+#ifdef SF_GPU_SKY
     sf_sky_page(SF_SKY_PAGE());
 #endif
 #else
@@ -173,7 +175,7 @@ void r_back(void)
     sf_gpu_materialize_all();
 #endif
     back = (REG_DISPCNT & 0x10) ? (u8 *)0x06000000 : (u8 *)0x0600a000;
-#ifdef PS1
+#ifdef SF_GPU_SKY
     sf_sky_page(SF_SKY_PAGE());
 #endif
 }
@@ -574,7 +576,7 @@ void r_sky(const u16 *colors, const s32 *bounds, int nbands, int ndraw)
     s32 wr = cam.m.r.y, wu = cam.m.u.y, wf = cam.m.f.y;
     s32 a = wr, b = -wu, c0 = -1920 * wr + 1280 * wu + 16 * FOCAL * wf;
     static const s32 rect[8] = {0, 0, 3840, 0, 3840, 2560, 0, 2560};
-#if defined(PS1) && defined(MERGE)
+#ifdef SF_GPU_SKY
     /* The runtime takes the bands (if its switch is on) and the page gets the marker in their place. Nine bands are the city's sky and
        sea, which all blend into each other; fewer are planet.c's five of the sky over the planet's rim and ground, which keep their
        edges. */
