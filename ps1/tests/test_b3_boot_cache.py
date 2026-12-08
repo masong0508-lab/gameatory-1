@@ -34,5 +34,7 @@ class BootCacheTest(unittest.TestCase):
         self.assertIn('int b3_active=b3_cache_active() || !rom_pool || b3_loading;',src)
         self.assertIn('#if defined(POOL_THRASH) && !defined(B3_BOOT_CACHE)',src)
         self.assertIn('#if defined(PCPAIR) && !defined(B3_BOOT_CACHE)',src)
-        self.assertIn('if(pz_arm || (pz_done==c && pz_lclk==c)) return 0;',src)
+        # disc 15: the second-level store stays on through the pause, and the pause block's displaced pages keep copies
+        self.assertNotIn('if(pz_arm || (pz_done==c && pz_lclk==c)) return 0;',src)
+        self.assertIn('#define PZ_GIVE(f,pg,st) pool_take(f,pg,st)',src)
 if __name__=='__main__': unittest.main()

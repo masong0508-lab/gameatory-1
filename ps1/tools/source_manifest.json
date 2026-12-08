@@ -222,7 +222,7 @@
     {
       "source": "stage19/ps1rt/rt.c",
       "target": "ps1rt/rt.c",
-      "sha256": "570dfa8549f92a73aace0d51a4ac978a8328c508ecaf0d8c88a1fe76a5f873a2"
+      "sha256": "69ed882fc96f70a447742c0175978d8f8c6fb62b8374bcef6c9eba8d6a1656bb"
     },
     {
       "source": "stage19/rd/doll.c",
@@ -797,7 +797,7 @@
     {
       "source": "stage19/tools12/build_msb.sh",
       "target": "tools12/build_msb.sh",
-      "sha256": "ff892091616de2ceec08743868fb0bc823ee52bdd29c37f24b2e5b6ed13ea499"
+      "sha256": "4c4118fe9dfec382e0ce243957f20b2031a61e9bfcb53df994554507ee983d35"
     },
     {
       "source": "stage19/tools12/translate_msb.sh",

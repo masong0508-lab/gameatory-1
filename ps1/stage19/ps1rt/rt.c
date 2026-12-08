@@ -846,14 +846,27 @@ static u32 pz_arm, pz_arm_clk;
 static int pz_ok(u32 c){ return pz_arm && rom_pool && c && c==pz_lclk && c!=pz_done && pz_quiet>=PZ_QUIET && *(volatile s16*)(IW+0xc)>=0; }
 static __attribute__((noinline)) int pz_has(u32 pg){ u32 lo=0,hi=PZ_N; while(lo<hi){ u32 m=(lo+hi)>>1; if(pz_pg[m]<pg) lo=m+1; else if(pz_pg[m]>pg) hi=m; else return 1; } return 0; }
 static void cd_read(u32 lba,u32 nsec,u8*dst);
+/* Disc 15: the level pages that the block pushes out of RAM keep a copy in the second-level store (pool_take), as a miss's do; the store
+   stays on through the pause (b3_cache_active).  Without that, after Return to game the level read its pages again from the disc one by
+   one: about 90 reads of 126 ms on SwanStation at stock, 11 to 13 s before the level ran again (discs 13 and 14). */
+#if defined(B3_CACHE) || SF_NAT_EXT_N || defined(B3_SPU_CACHE)
+static int b3_cache_active(void);
+static RTSPILL u8 *pool_take(u32 f,u32 pg,int b3_active);
+#define PZ_GIVE(f,pg,st) pool_take(f,pg,st)
+#define PZ_STORE() b3_cache_active()
+#else
+#define PZ_GIVE(f,pg,st) pool_drop(f)        /* the original game's build (tools12/build.sh): no store, as before */
+#define PZ_STORE() 0
+#endif
 static __attribute__((noinline)) void pz_load(void){
   static u8 *dst[PZ_N];
   u32 n=pool_rp+NSLOT;
   pz_done=pz_lclk; pz_arm=0;
+  int st=PZ_STORE(); (void)st;
   for(u32 i=0;i<PZ_N;i++){ u32 pg=pz_pg[i], f1=pg_fr[pg], f;
     if(f1) f=f1-1;
     else { for(;;){ f=pool_hand; pool_hand=f+1<n?f+1:0; u32 o=fr_pg[f]; if(!o) break; if(pz_has(o-1)) continue; if(!rom_pg[o-1]) break; rom_pg[o-1]=0; }
-      pool_drop(f); }
+      PZ_GIVE(f,pg,st); }
     pool_set(f,pg); dst[i]=pool_frame(f); }
 #ifdef CDSIM
   for(u32 i=0;i<PZ_N;i++) cd_read(CD_PZ_LBA+2*i,2,dst[i]);
@@ -863,9 +876,11 @@ static __attribute__((noinline)) void pz_load(void){
   pz_loads++;
 }
 #ifdef PZ_START
-/* TEST-ONLY (measured, not in the release): Start was pressed (raw pad bit 3) in a running level: read the block at once, before the pause
-   menu's own misses.  On SwanStation at 1x CD the menu then came up 160 frames after Start instead of 102: with 51 pages of the block coming in
-   while the level runs the hand takes level pages that the pause menu reads too (10 misses after the block); the resume was 43 frames either way. */
+/* Start was pressed (raw pad bit 3) in a running level: read the block at once, before the pause menu's own misses.  rc9 (the original game,
+   no second-level store; TEST-ONLY there): on SwanStation at 1x CD the menu then came up 160 frames after Start instead of 102: with 51 pages of
+   the block coming in while the level runs the hand takes level pages that the pause menu reads too (10 misses after the block); the resume was
+   43 frames either way.  Disc 15 (the merged disc, build_msb.sh; the store on through the pause): those level pages keep copies in the store,
+   and the block comes before the menu instead of in one read of about a second while the menu is up and waiting for a press. */
 static void pz_start(void){
   u32 c=*(volatile u32*)(EW+0x1e00);
   if(!rom_pool || !c || *(volatile s16*)(IW+0xc)<0) return;
@@ -1245,11 +1260,10 @@ static int b3_cache_active(void){
 #ifdef POOL_THRASH
   if(pool_menu) return 0;
 #endif
-#ifdef PZBLOCK
-  /* Keep the normal pause working set and its bulk load behavior. */
-  u32 c=*(volatile u32*)(EW+0x1e00);
-  if(pz_arm || (pz_done==c && pz_lclk==c)) return 0;
-#endif
+  /* On through the pause as well (disc 15).  Discs 13 and 14 turned the store off from Start until the level clock ran again after
+     Return to game: the level pages that the pause menu and its block pushed out of RAM kept no copy, the menu read the pages that had
+     one from the disc all the same, and so did the way back, with the pool alone (no extension frames) for the resume's own pages:
+     3 to 5 s to pause and 11 to 13 s back on SwanStation at stock, about 350 sectors in single reads. */
   return 1;
 }
 #endif
@@ -2912,7 +2926,7 @@ static void present(void){
     if((np&8u) && LVL_ON){ u32 c=*(volatile u32*)(EW+0x1e00); if(c && *(volatile s16*)(IW+0xc)>=0){ pz_arm=1; pz_arm_clk=c; } }   /* Start in a running level */
 #endif
 #if defined(PZBLOCK)&&defined(PZ_START)
-    if((np&8u) && LVL_ON) pz_start();   /* TEST: Start in a level reads the block at once */
+    if((np&8u) && LVL_ON) pz_start();   /* Start in a level reads the block at once (the merged disc) */
 #endif
     }
 #ifdef PADDBG

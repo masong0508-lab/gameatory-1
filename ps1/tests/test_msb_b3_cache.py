@@ -128,7 +128,9 @@ class CacheTests(unittest.TestCase):
         part=src[src.index("static __attribute__((noinline)) const u8 *cd_fetch(u32 pg){"):]
         self.assertLess(part.index("b3_restore_page(pg,d"),part.index("PGPROF_MISS(pg); rom_miss_count++",part.index("b3_restore_page(pg,d")))
         self.assertIn("pool_set(f,pg); b3_cache_hits++; return d;",part)
-        self.assertIn("if(pz_arm || (pz_done==c && pz_lclk==c)) return 0;",src)
+        # disc 15: the store stays on through the pause (the pause block's displaced pages keep copies too)
+        self.assertNotIn("if(pz_arm || (pz_done==c && pz_lclk==c)) return 0;",src)
+        self.assertIn("PZ_GIVE(f,pg,st); }",src)
 
 
 if __name__ == "__main__":
