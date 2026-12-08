@@ -114,5 +114,7 @@ int sg_station_hit(V3 p, Hit *h);
 int sg_ring_by(V3 p, int reach, int *back);
 int sg_ring_came(V3 from, V3 to, int back, Hit *h);
 int sg_spoke_side(V3 from, V3 to, int back, int reach, Hit *h);
+/* ... and the chase camera's boom, from p out by span (units): how much of it keeps clear of them, of 16384 */
+s32 sg_cam_reach(V3 p, V3 span);
 
 #endif

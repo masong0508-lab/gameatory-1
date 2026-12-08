@@ -43,6 +43,9 @@ previous mainline and its tested campaign into this branch.
 | `wip/r3-int` | Round 3 put together (GBA v12.34), merged into `main` by pull request |
 | `wip/r3-ps1city` | Round 3 on PS1 (2026-12-08): the city's look and speed, PS1 test disc 7, by Claude |
 | `wip/r3-citylook-far` | The far ground seen from the air out to the horizon (GBA), by Claude; ships only once it is as fast and as steady as the old path |
+| `wip/r3-beamcam` | The tractor beam's and the tow's turn capped, and the chase camera's rules (clear of Fox Station's ring and spokes, round the Arwing in a big swing, straight to its place after a slow picture), by Claude (2026-12-08) |
+| `wip/r3-cityspeed2` | The city's slowest frames, second pass (ground rows and rolled spans in ARM, flat wall columns, a wall column's tiles in one call; same pixels), by Claude (2026-12-08) |
+| `wip/r3b-int`, `wip/v1235` | GBA v12.35 put together from `wip/r3-beamcam` and `wip/r3-cityspeed2`; `wip/v1235` is the same tree on top of `main`, merged by pull request |
 | `wip/*-unsaved` | Automatic snapshots of edits not yet committed, refreshed every few minutes; may not build |
 
 ## Claude has the PS1 stock-speed work (2026-12-07)
