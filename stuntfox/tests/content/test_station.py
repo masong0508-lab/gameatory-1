@@ -21,6 +21,7 @@ import common
 import station as P
 import stgeo as G
 import stpal
+import stpeople
 import stwords as W
 
 SRC = os.path.join(common.ROOT, 'src')
@@ -364,6 +365,31 @@ class Blob(unittest.TestCase):
     def test_every_look_has_its_place(self):
         G.check(self.rooms, complete=True)
 
+    # ---- the names over things and people ----
+    def test_marks_and_names_hang_under_the_rooms_name(self):
+        """stationdraw.c's tag() draws a name four rows up and four down from its point, and none over row 12. The room's
+        name and the credits take rows 4 to 14: a mark or a name must not come up into them (one did not show at all)."""
+        figs = stpeople.figures()
+        rooms = self.rooms.values() if isinstance(self.rooms, dict) else self.rooms
+        for r in rooms:
+            for u in r.uses:
+                kind, x, z, label, ly = u[0], u[2], u[3], u[7], u[8]
+                if (kind == G.U_LOOK and ly <= 0) or (kind != G.U_LOOK and ly < 300):
+                    continue
+                cam = G.cam_at(r.cams[G.node_for(r, x, -300)], (x, -300))
+                y = G.screen(G.project((x, ly, z), cam))[1]
+                self.assertGreaterEqual(y, 19, '%s: %s at height %d is drawn at row %d' % (r.name, label, ly, y))
+            for (who, x, z, yaw, cond) in r.crew:
+                cam = G.cam_at(r.cams[G.node_for(r, x, -300)], (x, -300))
+                top = G.screen(G.project((x, G.name_height(figs[who]) - G.NAME_UP, z), cam))[1]
+                y = G.screen(G.project((x, G.name_height(figs[who]), z), cam))[1]
+                self.assertGreaterEqual(y, 19, '%s: %s' % (r.name, W.NAMES[who]))
+                self.assertGreaterEqual(top - y, 6, '%s: the name of %s stands on its own head' % (r.name, W.NAMES[who]))
+        dr = source('stationdraw.c')
+        self.assertRegex(dr, r'#define NAME_UP %d\b' % G.NAME_UP)
+        self.assertIn('return (f->radius * (f->scale * PSCALE >> 8) >> 8) + NAME_UP;', dr)
+        self.assertRegex(dr, r'#define PSCALE %d\b' % G.PSCALE)
+
     # ---- walking up to things ----
     def test_the_walkers_rules_are_station_c(self):
         """The packer's copy of where the walker can stand and what is then in reach (the tests walk by it)."""
@@ -374,11 +400,19 @@ class Blob(unittest.TestCase):
         self.assertIn('x < -rm->hx + %d || x > rm->hx - %d || z < rm->zmin || z > rm->hz - %d || in_box(rm, x, z, BODY)'
                       % (P.WALL, P.WALL, P.WALL), free_at)
         self.assertIn('d >= CREWR * CREWR || !cond_ok(c[i].cond)', free_at)
-        near = st[st.index('static void near_scan('):st.index('static void door_scan(')]
+        near = st[st.index('static int reach_scan('):st.index('static int near_scan(')]
         order = [near.index('dx * dx + dz * dz < TALKR * TALKR && cond_ok(c[i].cond)'),
                  near.index('u[i].kind == U_TERM && iabs(stw.x - u[i].x) < u[i].r4 * 4 && iabs(stw.z - u[i].z) < u[i].r4 * 4'),
                  near.index('u[i].kind == U_LOOK && dx * dx + dz * dz < r * r')]
         self.assertEqual(order, sorted(order), 'the crew first, then the consoles, then the looks')
+        # what is offered follows what is in reach, but not at once (a bar that came and went with every step was a flash),
+        # and A only ever does what the bar says while that is in reach
+        offer = st[st.index('static int near_scan('):st.index('static void door_scan(')]
+        self.assertIn('else if (++stw.idle >= (r ? PROMPT_IN : PROMPT_OUT))', offer)
+        self.assertRegex(st, r'if \(near_scan\(\) != stw\.near\)\s+hit &= ~KEY_A;')
+        ticks = {k: int(re.search(r'#define %s (\d+)' % k, st).group(1)) for k in ('PROMPT_IN', 'PROMPT_OUT')}
+        self.assertGreaterEqual(ticks['PROMPT_IN'], 6)
+        self.assertGreaterEqual(ticks['PROMPT_IN'] + ticks['PROMPT_OUT'], 20, 'the bar comes and goes three times a second at most')
         # the copy itself, on a room of one box, one crew member, a console and a look
         room = dict(hx=1000, hz=800, zmin=-600, boxes=[(-100, 300, 100, 500)], nparts=1,
                     crew=[dict(x=500, z=0, crew=1, cond=0)],

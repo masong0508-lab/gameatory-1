@@ -15,6 +15,7 @@
 
 #define PSCALE 384                 /* people are drawn 1.5 times their city size: the rooms are wide and the screen is small */
 #define NEARC 500                  /* a crew member turns to the pilot when he comes this near */
+#define TURNC 160                  /* ... and faces him this much nearer (about where he can be spoken to) */
 
 static void parts_draw(const StPart *pt, int n, const Place *pl)
 {
@@ -93,14 +94,20 @@ int st_city_fox(V3 p, const M3 *m, int size, int pose)
     return 1;
 }
 
-/* the way a crew member faces now: toward the pilot when he is near or they are talking (one of 16 ways, so that the picture
-   settles while he stands), else as the room has it */
+/* the way a crew member faces now: toward the pilot when he is near or they are talking, else as the room has it. One of 16
+   ways off the room's own (so that the picture settles while he stands), and over the last TURNC of the way in by degrees:
+   turned all at once at NEARC, a figure flipped between its two ways from one picture to the next for a pilot who walked
+   along that line (the whole figure, A B A: a flicker) */
 static int crew_yaw(const StCrew *c)
 {
-    s32 dx = stw.x - c->x, dz = stw.z - c->z;
-    if ((stw.dent && stw.dcrew == c->crew) || dx * dx + dz * dz < NEARC * NEARC)
-        return (fatan2(dx, dz) + 0x800) & 0xf000;
-    return c->yaw;
+    s32 dx = stw.x - c->x, dz = stw.z - c->z, d2 = dx * dx + dz * dz;
+    int talk = stw.dent && stw.dcrew == c->crew;
+    if (!talk && d2 >= NEARC * NEARC)
+        return c->yaw;
+    s32 turn = (s16)(fatan2(dx, dz) - c->yaw);
+    if (!talk && d2 > (NEARC - TURNC) * (NEARC - TURNC))  /* (by the squares: near enough to even over so short a stretch, and no root) */
+        turn = turn * ((NEARC * NEARC - d2) >> 8) / ((NEARC * NEARC - (NEARC - TURNC) * (NEARC - TURNC)) >> 8);
+    return (u16)(c->yaw + ((turn + 0x800) & ~0xfff));
 }
 
 /* window i's box on the page: round the four corners of the hole in the back wall, a little over (the wall's own polygons are
@@ -234,6 +241,18 @@ static void tag(V3 w, const char *s, int color)
     d_text(x, y - 4, s, color);
 }
 
+/* how high a crew member's name hangs: over the top of the figure (its radius is measured from its feet: in a standing figure,
+   to the tips of its ears). One height for all of them (450) put the name on the tall ones' ears and far over the short ones */
+#define NAME_UP 56
+static int name_y(int crew)
+{
+    const StHead *h = st_head();
+    if (crew <= 0 || crew >= h->nfig)
+        return 450;
+    const StFig *f = (const StFig *)(st_blob + h->off_fig) + crew;
+    return (f->radius * (f->scale * PSCALE >> 8) >> 8) + NAME_UP;
+}
+
 void st_draw_labels(void)
 {
     const StRoom *rm = st_room(stw.room);
@@ -245,19 +264,21 @@ void st_draw_labels(void)
         }
         return;
     }
+    if (stw.term)                                        /* a screen: no names either (its panel cut them: a letter or two stood beside it) */
+        return;
     const StUse *u = st_uses(rm);
     int near = stw.near >> 5 == U_TERM || stw.near >> 5 == U_LOOK ? (stw.near & 31) - 1 : -1;
     for (int i = 0; i < rm->nuse; i++) {
+        int ly = i == near && u[i].ly < 420 ? 420 : u[i].ly;   /* (in reach the pilot stands at it: a mark or a name below his ears goes up over them) */
         if (u[i].kind == U_LOOK) {                       /* something to look at: a small mark, bright when it is in reach */
-            if (u[i].ly > 0)                             /* (in reach the pilot stands at it: a mark below his ears goes up over them) */
-                tag(v3(u[i].x, i == near && u[i].ly < 420 ? 420 : u[i].ly, u[i].z), "?",
-                    i == near ? COLOR(M_ACCENT, 3, 0) : COLOR(M_STEEL, 2, 0));
+            if (u[i].ly > 0)
+                tag(v3(u[i].x, ly, u[i].z), "?", i == near ? COLOR(M_ACCENT, 3, 0) : COLOR(M_STEEL, 2, 0));
         } else if (u[i].ly >= 300)
-            tag(v3(u[i].x, u[i].ly, u[i].z), st_text(u[i].label), i == near ? COLOR(M_ACCENT, 3, 0) : COLOR(M_CREAM, 3, 0));
+            tag(v3(u[i].x, ly, u[i].z), st_text(u[i].label), i == near ? COLOR(M_ACCENT, 3, 0) : COLOR(M_CREAM, 3, 0));
     }
     const StCrew *c = st_crews(rm);
     for (int i = 0; i < rm->ncrew; i++)
         if (st_cond(c[i].cond))
-            tag(v3(c[i].x, 450, c[i].z), st_crew_name[c[i].crew < 9 ? c[i].crew : 0],
+            tag(v3(c[i].x, name_y(c[i].crew), c[i].z), st_crew_name[c[i].crew < 9 ? c[i].crew : 0],
                 stw.near >> 5 == U_TALK && (stw.near & 31) == i + 1 ? COLOR(M_ACCENT, 3, 0) : COLOR(M_STEEL, 3, 0));
 }

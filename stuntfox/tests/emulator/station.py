@@ -51,6 +51,8 @@ G, W = P.G, P.W
 DISPCNT = 0x04000000
 OBJ_ON = 0x1000
 ROOMS = ["HANGAR", "HUB", "OPS", "WORKSHOP", "NAV", "LOUNGE", "TROPHY", "COMMS", "QUARTERS", "DECK"]
+SETTLE = 40          # frames in which what is offered has followed what is in reach: station.c's near_scan() holds a new
+                     # thing back PROMPT_IN ticks and an empty reach PROMPT_OUT (60 ticks a second), so that no prompt pops
 
 
 class Station(Campaign):
@@ -152,11 +154,11 @@ class Station(Campaign):
             self.enter(r)
         self.put(*spot)
         s = self.st()
-        # The direct position fixture can land during an in-progress draw.
-        # Give the next walking scan a bounded opportunity to publish reach;
-        # a different nonzero target, changed position, or modal is a failure.
-        for _ in range(12):
-            if s["near"] or s["room"] != r or (s["x"], s["z"]) != spot or s["term"] or s["talk"]:
+        # The direct position fixture can land during an in-progress draw, and what is offered follows what is in
+        # reach a moment late (the prompt of the thing he stood at before may still be up): give the walking scan
+        # a bounded time to offer `want`. Anything else by then, a changed position or a modal is a failure.
+        for _ in range(SETTLE):
+            if s["near"] == want or s["room"] != r or (s["x"], s["z"]) != spot or s["term"] or s["talk"]:
                 break
             self.e.run(1)
             s = self.st()
