@@ -33,6 +33,7 @@ typedef struct {
     s16 dip;                       /* K_BANDS: the limb's sine of dip (1.14), an edge a little over its middle's */
     s32 alt, kq, qmax;             /* the height; the sag's factor (below); the farthest ground drawn, squared (units / 32) */
     s32 dmax;                      /* ... and not squared (units) */
+    u16 qsf;                       /* of qmax, how far out ground is still well inside the disc's rim (0.16): lq_skip */
 } Fr;
 static Fr *fr;
 static struct {
@@ -153,6 +154,11 @@ int pl_begin(s32 alt)
         s32 dt = (alt * (s32)isqrt((u32)((131072 << 8) / U)) >> 4) * 15 >> 4;
         f->dmax = dt * 15 >> 4;
         f->qmax = (dt >> 5) * (dt >> 5);
+        /* The ground is a paraboloid, which far out stands a hair outside the sphere's rim (the disc): beyond
+           x = 1 - sqrt(u / 2) of its tangent distance, u = alt / Re. Ground within 0.85 of that is inside the rim with
+           room to spare, at any height: its square, over qmax's own (15 / 16)^2 */
+        u32 xs = (65536 - (u32)isqrt((u32)U << 15)) * 55705 >> 16;
+        f->qsf = (xs * xs >> 16) * 9321 >> 13;
     }
     fr = f;
     return 1;
@@ -239,12 +245,22 @@ typedef struct {
         GridLine low[17];           /* 8-cell steps for the detailed ground */
         HighGrid high;
     } grid;
+#ifndef PS1
+    /* tiles in the disc's own colour, left out (lq_skip) */
+    u16 dirty[16];                  /* a bit for each square of the lattice a tile in another colour has been drawn on */
+    u16 qs, dcol;                   /* skip 1: the farthest such a tile may reach (the lines' q); the disc's colour */
+    u8 skip, sblock;                /* 0 none, 1 those well inside the disc's rim, 2 all (the disc is all of the screen); a tile round the map is in another colour */
+#endif
 } Lat;
 
 /* r_scratch retains this allocation until the foreground has also been drawn.
    Both grids fit the original patch reservation, including on the 32-bit target. */
 _Static_assert(sizeof(HighGrid) <= sizeof(((Lat *)0)->grid.low), "high grid exceeds low grid");
+#ifdef PS1
 _Static_assert(sizeof(void *) != 4 || sizeof(Lat) == 692, "planet patch pool budget");
+#else
+_Static_assert(sizeof(void *) != 4 || sizeof(Lat) == 732, "planet patch pool budget");
+#endif
 
 static inline void lattice_v(const Lat *L, V3 *o, int i, int j)
 {
@@ -524,6 +540,52 @@ static inline int lq_color(const Lat *L, int m, int i0, int j0, int i1, int j1, 
     return 0x100 | pl_col[m][(q * 2 < L->t1 ? (q * 6 < L->t1 ? 0 : 1) : 2) + 3 * (r3 >> 3)][r3 & 7];
 }
 
+#ifndef PS1
+#ifdef SPD_AB
+extern u16 spd_cnt[8];
+#define CNT(k) (spd_cnt[k]++)
+#else
+#define CNT(k) ((void)0)
+#endif
+/* Is the map's tile (i0, j0) .. (i1, j1), about to be drawn in `color`, left out? One in the disc's own colour paints
+   only what the disc has painted, where nothing in another colour lies under it:
+   - the disc is under all of it: it is all of the screen (skip 2), or the tile is well inside its rim (skip 1: no
+     corner past qs, see pl_begin);
+   - no tile in another colour has been drawn on a square of the lattice next to it or under it. Tiles are flat between
+     corners on the curved ground, so each reaches past its own squares toward us by its edge's sag over the tangent of
+     the angle we see it at: under a square's side for these tiles of 16 cells or less at any height the patch is drawn
+     from (tests/build/test_planet_skip.py has the sum). Farther apart than a square, two tiles share no pixel;
+   - no tile round the map in another colour has been drawn: those are 128 cells and reach far under the map.
+   Otherwise 0, and a tile in another colour marks its squares. */
+static int lq_skip(Lat *L, int i0, int j0, int i1, int j1, int color)
+{
+    if (!L->skip)
+        return 0;
+    if (color != L->dcol) {
+        u32 m = (1u << i1) - (1u << i0);
+        for (int j = j0; j < j1; j++)
+            L->dirty[j] |= m;
+        return 0;
+    }
+    if (L->sblock) {
+        CNT(5);
+        return 0;
+    }
+    if (L->skip == 1 && mx(L->line[i0].qx, L->line[i1].qx) + mx(L->line[j0].qz, L->line[j1].qz) > L->qs) {
+        CNT(6);
+        return 0;
+    }
+    u32 m = (2u << (i1 > 15 ? 15 : i1)) - (1u << (i0 ? i0 - 1 : 0));
+    for (int j = j0 ? j0 - 1 : 0, e = j1 > 15 ? 15 : j1; j <= e; j++)
+        if (L->dirty[j] & m) {
+            CNT(4);
+            return 0;
+        }
+    CNT(3);
+    return 1;
+}
+#endif
+
 /* Inline both map submissions so their four vertices share pl_draw's stack
    frame with the earlier surround pass. Horizon fans call into the renderer. */
 static inline __attribute__((always_inline)) void lq_draw(Lat *L, int i0, int j0, int i1, int j1, int color)
@@ -547,8 +609,14 @@ static inline __attribute__((always_inline)) void lq_draw(Lat *L, int i0, int j0
 
 static void lq(Lat *L, int m, int i0, int j0, int i1, int j1, int r3)
 {
-    if (!off(L, i0, j0, i1, j1))
-        lq_draw(L, i0, j0, i1, j1, lq_color(L, m, i0, j0, i1, j1, r3));
+    if (off(L, i0, j0, i1, j1))
+        return;
+    int color = lq_color(L, m, i0, j0, i1, j1, r3);
+#ifndef PS1
+    if (lq_skip(L, i0, j0, i1, j1, color))
+        return;
+#endif
+    lq_draw(L, i0, j0, i1, j1, color);
 }
 
 /* The rest of the planet round the map: eight tiles with nudged corners. Tiles
@@ -576,6 +644,17 @@ static void surround(Lat *L)
             mx >>= 2, mz >>= 2;
             s32 dx = (mx - c->cx) >> 5, dz = (mz - c->cz) >> 5;
             int color = 0x100 | pl_col[m][row(c, mx, mz, dx * dx + dz * dz)][pl_sur[m][tz * 5 + tx]];
+#ifndef PS1
+            if (color != L->dcol)
+                L->sblock = 1;                        /* (see lq_skip) */
+            else if (L->skip == 2 && !L->sblock) {
+                CNT(1);
+                continue;                             /* (the disc is all of the screen, and this is in its colour over it) */
+            } else if (L->skip == 2)
+                CNT(2);
+            else if (L->skip == 1)
+                CNT(6);
+#endif
             if (!inside) {
                 horizon_quad(L, p, color, 0);
                 continue;
@@ -612,12 +691,19 @@ static inline int off_vertical(const Lat *L, int i, int j)
            mx(L->grid.high.ab[i], L->grid.high.ab[i + 1]) + mx(L->grid.high.bb[j], L->grid.high.bb[j + 1]) < -2;
 }
 
-static void patch(const Ctx *c)
+static void patch(const Ctx *c, int skip)
 {
     const int m = map_now;
     Lat *L = r_scratch(sizeof *L);
     if (!L)
         return;
+#ifndef PS1
+    L->skip = skip, L->sblock = 0, L->dcol = 0x100 | fr->lay[1].col;
+    for (int i = 0; i < 16; i++)
+        L->dirty[i] = 0;
+#else
+    (void)skip;
+#endif
     const int hi = c->alt >= HIGH_PATCH;
     L->line = hi ? L->grid.high.line : L->grid.low;
     if (hi)
@@ -625,6 +711,9 @@ static void patch(const Ctx *c)
     /* (while the city is still drawn, over the patch, its fine blocks near us are not seen: 16 cells blocks only) */
     const int fine = c->alt >= PL_CITY_OFF;
     lat(L, c, hi ? 2 : !fine);
+#ifndef PS1
+    L->qs = (u32)L->qm * fr->qsf >> 16;
+#endif
     L->h.radius = (((s32)isqrt(c->qmax) * 16530 + ONE - 1) >> 14) + 2;  /* two grid units cover integer trig/sqrt rounding */
     surround(L);
     /* the map's rectangles. From 22000 up the 16-cell blocks merged across the map, looked at one at a time (all of it
@@ -648,8 +737,13 @@ static void patch(const Ctx *c)
             int color = lq_color(L, m, i0, j0, i1, j1, r[3]);
             for (int x = i0; x < i1; x++)
                 for (int z = j0; z < j1; z++)
-                    if (!off(L, x, z, x + 1, z + 1) && !off_vertical(L, x, z))
+                    if (!off(L, x, z, x + 1, z + 1) && !off_vertical(L, x, z)) {
+#ifndef PS1
+                        if (lq_skip(L, x, z, x + 1, z + 1, color))
+                            continue;
+#endif
                         lq_draw(L, x, z, x + 1, z + 1, color);
+                    }
         }
         return;
     }
@@ -709,9 +803,16 @@ void pl_draw(const u16 *cols, const s32 *bounds)
         r_sky(sc, sb, 7, 7);
         return;
     }
-    if (f->full == 1)
+    int skip = 0;                                        /* (tiles in the disc's colour over it are left out: lq_skip) */
+#ifndef PS1
+    int d0 = r_bg_count();
+#endif
+    if (f->full == 1) {
         r_poly2d(rect, 4, sc[6], 0, 1);                  /* (the screen is inside the disc: all of it) */
-    else {
+#ifndef PS1
+        skip = r_bg_count() > d0 ? 2 : 0;
+#endif
+    } else {
 #ifndef PS1
         int first = r_bg_count();
 #endif
@@ -729,17 +830,26 @@ void pl_draw(const u16 *cols, const s32 *bounds)
             r_bg_cut(first);
 #endif
         }
+#ifndef PS1
+        d0 = r_bg_count();
+#endif
         ring(&f->lay[1]);
 #ifndef PS1
+        skip = r_bg_count() == d0 + 1;                    /* (the disc is there, as one polygon) */
         r_bg_cut(first);
 #endif
     }
+#ifdef SPD_AB
+    if (spd_off & 1024)
+        skip = 0;
+    CNT(0), spd_cnt[7] += skip == 2;
+#endif
     if (!pl.cover)
         return;
     pl.t++;
     s32 a = f->alt >> 5;
     Ctx c = {f->e1, f->nd, f->e2, f->alt, f->kq, f->qmax, f->dmax, cam.pos.x, cam.pos.z, a * 3 * a * 3, pl_sun[map_now]};
-    patch(&c);
+    patch(&c, skip);
     if (f->alt > 14000 && f->alt < 30000)
         clouds(&c);
 }
