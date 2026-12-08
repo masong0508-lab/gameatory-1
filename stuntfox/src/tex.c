@@ -723,8 +723,38 @@ static __attribute__((noinline)) int wall_group(const TexWall*t,int x,int ne,con
 #if defined(PS1) && defined(SFNAT_FASTWALL)
 extern int sf_fast_wall(u8 *back, const s16 *xy, int n, const TexWall *t, int color);
 #endif
+#if defined(__arm__) && !defined(PS1)
+/* The wall's record lies with its polygon in the pool, in slow RAM, and the column loop reads some fifteen of its
+   words for every column, five cycles dearer each than from fast RAM: tex_wall works from a copy on its stack
+   (19 words, about 270 cycles a wall). */
+typedef u32 __attribute__((may_alias)) u32a;
+#define TW_COPY(d, s) \
+    _Pragma("clang loop unroll(disable)") \
+    for (int i_ = 0; i_ < (int)(sizeof(TexWall) / 4); i_++) \
+        ((u32a *)(d))[i_] = ((const u32a *)(s))[i_];
+#ifdef SPD_AB
+/* (an A/B build has hot6b to itself, r_flush_fg being in ROM there: the switch and the copy, out of tex_wall's
+   region, which has no room for them) */
+HOT6B static const TexWall *wall_copy(TexWall *d, const TexWall *s)
+{
+    if (spd_off & (1u << 22))
+        return s;
+    TW_COPY(d, s)
+    return d;
+}
+#endif
+#endif
 HOT void tex_wall(u8 *back, const s16 *xy, int n, const TexWall *t, int color)
 {
+#if defined(__arm__) && !defined(PS1)
+    TexWall tw;
+#ifdef SPD_AB
+    t = wall_copy(&tw, t);
+#else
+    TW_COPY(&tw, t)
+    t = &tw;
+#endif
+#endif
 #if defined(PS1) && defined(SFNAT_PROJECTIVE_WALL)
     if(sf_gpu_projective_wall(xy,n,t,color)) return;
 #endif

@@ -508,8 +508,12 @@ void r_poly_tex(const V3 *v, int n, int color, int key, int bg, int type, const 
 #if defined(__arm__) && !defined(PS1)
     /* A lot's polygon (PT_GROUND, in the background) paints only its rows too far for tiles: the ground under it has
        the tiles of the near ones. With every row near it paints nothing, and raster and tex_rows went down its rows for
-       that: it is left out of the list (its record stays in the pool, so the pool fills as before). */
-    if (type == PT_GROUND && bg
+       that: it is left out of the list (its record stays in the pool, so the pool fills as before). Looked for only
+       from low down (view_alt, citydraw.c: the camera's height over the ground round it): from the air nearly every
+       lot has a far row and is kept, and the look cost more than the few that were not (the picture is the same
+       either way). */
+    extern s32 view_alt;
+    if (type == PT_GROUND && bg && view_alt < 5000
 #ifdef SPD_AB
         && !(spd_off & 32768)
 #endif
@@ -853,7 +857,7 @@ u32 spd_off;                       /* A/B: bits turn speedups off (1 raster.s, 2
                                       the city's look, citydraw.c: 0x10000 the island by r_ground, 0x20000 a building's corners exact, 0x40000 a wall's far end grown;
                                       the city's speed: 0x800 flat ground runs by fill_trap, 0x1000 the sky's bands end at the ground, 0x2000 the rows' tables kept,
                                       0x4000 wall_split in fast RAM, 0x8000 lots that paint nothing left out, 0x80000 the far sectors' loop, 0x100000 ramps out of view,
-                                      0x200000 corners an axis at a time (and, only with -DSPD_COVER, bits 23..25: a proposal, see occlude) */
+                                      0x200000 corners an axis at a time, 0x400000 a wall's record copied to the stack (and, only with -DSPD_COVER, bits 23..25: a proposal, see occlude) */
 static void raster_ab(const Poly *p)
 {
     if (spd_off & 1)
