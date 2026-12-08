@@ -23,7 +23,8 @@ GEN_NATIVE = ['pbtables.c', 'tables.c']
 GEN_ROM = ['consttab.c', 'logo.c', 'merge_sig.c', 'pbmip.c', 'planetdata.c']   # read where they lie in the ROM (RAM is short)
 # functions written in C for the PS1 in place of Stunt Fox's ARM assembly (sfport.c); the other assembly functions run in the interpreter
 PORTED = {'fill_trap', 'rec_hash', 'tex_hrun', 'tex_hrun4', 'tex_vrun', 'tex_mrun1', 'tex_vrun4', 'tex_mrun', 'tex_walk'}
-RUNTIME = {'sf_rd', 'sf_rd8', 'sf_rd16', 'sf_rd32', 'sf_wr', 'sf_resolve', 'sf_resolve_pair', 'sf_mapped', 'sf_copy_in', 'sf_native_of', 'sf_gthunk', 'sf_gtarget', '__sf_guest_lr', 'sf_fast_poll'}
+RUNTIME = {'sf_rd', 'sf_rd8', 'sf_rd16', 'sf_rd32', 'sf_wr', 'sf_resolve', 'sf_resolve_pair', 'sf_mapped', 'sf_copy_in', 'sf_native_of', 'sf_gthunk', 'sf_gtarget', '__sf_guest_lr', 'sf_fast_poll',
+           'sf_sky_page', 'sf_sky_open', 'sf_sky_band'}     # (the sky by the GPU: stage19/ps1rt/ppu12.h, called from render.c)
 LINKER = re.compile(r'^__(hot\d*b?_(start|end|lma|save)|data_(start|end|lma)|bss_(start|end)|keep_canary|pool_a(_end)?|scr)$')
 CF = ['--target=mipsel-none-elf', '-march=mips1', '-mno-abicalls', '-mfp32', '-msoft-float', '-fno-pic', '-ffreestanding', '-fno-builtin',
       '-G0', '-mno-gpopt', '-mno-check-zero-division', '-fomit-frame-pointer', '-Wno-everything']

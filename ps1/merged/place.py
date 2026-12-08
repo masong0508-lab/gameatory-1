@@ -64,8 +64,8 @@ def main():
     niw = int(re.search(r'sfnat_niw = (\d+)', g).group(1))
     r1 += 8 * (nent + niw + 1) + 12 * g.count('  j sf_gstub') + 24 * g.count('__ov:') + 256 + 0x200
     # Stock speed: runtime code that has no room in the runtime's own region (rt.c RTSPILL) lies behind the native code (4,992 bytes in
-    # round 4; the linker script below fails the build if it outgrows this).
-    rt_spill = int(os.environ.get('RT_SPILL', '0x1400'), 0)
+    # round 4, 8,232 with the sky by the GPU of test disc 7; the linker script below fails the build if it outgrows this).
+    rt_spill = int(os.environ.get('RT_SPILL', '0x2400'), 0)
     if rt_spill < 0 or rt_spill & 15:
         raise ValueError('RT_SPILL must be a multiple of 16')
     r1 += rt_spill

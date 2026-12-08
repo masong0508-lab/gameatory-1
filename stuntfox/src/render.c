@@ -10,6 +10,16 @@
 #ifdef MERGE
 #include "tex.h"
 #endif
+#if defined(PS1) && defined(MERGE)
+/* PS1 merged disc (ps1/stage19/ps1rt/ppu12.h, "the sky by the GPU"; native build only): the runtime draws the sky's bands behind the page
+   as smooth strips in the PS1's own colours, where it finds the palette index SF_SKY_MARK in the page (r_sky below).  sf_sky_page: a new
+   picture begins in that page (0: the one at 0x06000000), whatever sky it had is over. */
+void sf_sky_page(int page);
+int sf_sky_open(u32 a, int wr, int wu, u32 wff);
+void sf_sky_band(int k, int color, int bound);
+#define SF_SKY_MARK 224
+#define SF_SKY_PAGE() (back != (u8 *)0x06000000)
+#endif
 
 #define NBUCKET 1024
 #define MAXBG 640
@@ -143,6 +153,9 @@ void r_begin(void)
     nwl = 0;
     /* draw into the page Payback is not showing */
     back = (REG_DISPCNT & 0x10) ? (u8 *)0x06000000 : (u8 *)0x0600a000;
+#ifdef PS1
+    sf_sky_page(SF_SKY_PAGE());
+#endif
 #else
     pool_at = POOL;
 #endif
@@ -156,6 +169,9 @@ void r_back(void)
     sf_gpu_materialize_all();
 #endif
     back = (REG_DISPCNT & 0x10) ? (u8 *)0x06000000 : (u8 *)0x0600a000;
+#ifdef PS1
+    sf_sky_page(SF_SKY_PAGE());
+#endif
 }
 #endif
 
@@ -554,6 +570,18 @@ void r_sky(const u16 *colors, const s32 *bounds, int nbands, int ndraw)
     s32 wr = cam.m.r.y, wu = cam.m.u.y, wf = cam.m.f.y;
     s32 a = wr, b = -wu, c0 = -1920 * wr + 1280 * wu + 16 * FOCAL * wf;
     static const s32 rect[8] = {0, 0, 3840, 0, 3840, 2560, 0, 2560};
+#if defined(PS1) && defined(MERGE)
+    /* The runtime takes the bands (if its switch is on) and the page gets the marker in their place. Nine bands are the city's sky and
+       sea, which all blend into each other; fewer are planet.c's five of the sky over the planet's rim and ground, which keep their
+       edges. */
+    if (ndraw == nbands && sf_sky_open((u32)SF_SKY_PAGE() | (u32)nbands << 8 | (u32)(nbands == 9 ? 9 : nbands < 5 ? nbands : 5) << 16,
+                                       wr, wu, ((u32)wf & 0xffff) | (u32)FOCAL << 16)) {
+        for (int k = 0; k < nbands; k++)
+            sf_sky_band(k, MAPC(colors[k]), k < nbands - 1 ? bounds[k] : 0);
+        r_poly2d(rect, 4, 0x100 | SF_SKY_MARK, 0, 1);
+        return;
+    }
+#endif
     s32 t1[2 * MAXV], t2[2 * MAXV];
     /* the test is linear, so its least and greatest value over the screen are at corners */
     s32 lo = c0 + (a < 0 ? 3840 * a : 0) + (b < 0 ? 2560 * b : 0);

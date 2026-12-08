@@ -202,7 +202,7 @@
     {
       "source": "stage19/ps1rt/ppu12.h",
       "target": "ps1rt/ppu12.h",
-      "sha256": "d0c38f5e46a9f8ac4c23446376a24cc37136dac1e90d63740cb1bb711a379e50"
+      "sha256": "586876c416514f4a5e6c433e96a6306a7a4459b5d1d9a92da398f88ac545b234"
     },
     {
       "source": "stage19/ps1rt/ps1.ld",
@@ -222,7 +222,7 @@
     {
       "source": "stage19/ps1rt/rt.c",
       "target": "ps1rt/rt.c",
-      "sha256": "ed73d696b7bae16dc65c1a168f9ee325a950ee6829867d0a772aba41e0445201"
+      "sha256": "6d0674fde97eba09b4a484ca1d3a9e558bb5eaa2607496987887d0c5b54fe34d"
     },
     {
       "source": "stage19/rd/doll.c",
@@ -827,7 +827,7 @@
     {
       "source": "merged/natbuild.py",
       "target": "merged/natbuild.py",
-      "sha256": "ebef37960cf4d1632ae783f357f4b18fd4c9972c0d8c0b1f0b869efe5bf95456"
+      "sha256": "632a4664db57f0e3dadd7e97d35c909259aac24328fef9fb437dbd4c2d0915fc"
     },
     {
       "source": "merged/pin.py",
@@ -842,7 +842,7 @@
     {
       "source": "merged/place.py",
       "target": "merged/place.py",
-      "sha256": "435ce0b0a766f7f4f1703d4109b061b6b73cc151f0339b268be153bc5ede59da"
+      "sha256": "a2ca3f7452fc34b962811fa57cb0b80014e748ceee640fe4970e940c69bdb735"
     },
     {
       "source": "merged/sf3stub.c",

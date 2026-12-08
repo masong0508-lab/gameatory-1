@@ -2369,6 +2369,17 @@ static void gpu_dma_x(const void*src,u32 nw,u32 chcr){
   if(r){ D2_MADR=a+big*4; D2_BCR=(1u<<16)|r; D2_CHCR=chcr; while(D2_CHCR&0x01000000){} } }
 #define gpu_dma(src,nw) gpu_dma_x((src),(nw),0x01000201u)
 #define XY(x,y) (((u32)(y)<<16)|((x)&0xffff))
+/* the video mode's width (ppu12.h PP_W256: the picture's columns one to one in the 256-pixel mode, the default; 0: 320 pixels as up to test
+   disc 6).  GP1(08h) bits 0-1: 0 = 256, 1 = 320 pixels across the same display range. */
+#ifndef PP_W256
+#ifdef B3_GPU_FRAME
+#define PP_W256 0     /* (ps1/merged/sfgpu.c, the indexed GPU experiment, places its picture for 320 pixels) */
+#else
+#define PP_W256 1
+#endif
+#endif
+#define PP_SCRW (PP_W256?256:320)
+#define PP_HRES (PP_W256?0u:1u)
 static int cur_oy, disp_on;
 static int buf;           /* present() draws into the buffer at y = buf?240:0 and toggles buf after flipping it in */
 static void rect(int x,int y,int w,int h,u32 rgb){ if(w<=0||h<=0) return; gp0_2(0x60000000|rgb,XY(x,y+cur_oy),XY(w,h)); }
@@ -2383,7 +2394,7 @@ static void num(int x,int y,u32 v,int sc,u32 rgb){ char b[12]; int n=0; if(!v) b
 static RTCOLD void gpu_init(void){
   GP1=0x00000000;                                                 /* reset: display off, DMA off, drawing settings cleared */
   GP1=0x03000001;                                                 /* display off */
-  GP1=0x06000000|(0x260|((0x260+320*8)<<12)); GP1=0x07000000|(0x10|((0x10+240)<<10)); GP1=0x08000001;   /* 320x240 NTSC, 15 bit */
+  GP1=0x06000000|(0x260|((0x260+320*8)<<12)); GP1=0x07000000|(0x10|((0x10+240)<<10)); GP1=0x08000000|PP_HRES;   /* 256x240 (PP_W256; else 320x240) NTSC, 15 bit: the same 2560 clock ticks across */
   GP1=0x04000002; DPCR|=0x00000800;                               /* DMA direction CPU -> GP0, DMA2 on */
   GP1=0x05000000;
   gp0_2(0x02000000,XY(0,0),XY(320,480));                          /* fill both buffers black */
@@ -2398,7 +2409,7 @@ static RTCOLD void gpu_region(void){
   u8 b[2048]; cd_read(4,1,b);
   static const char E[8]="Euro pe "; int eu=1; for(int i=0;i<8;i++) if(b[0x3c+i]!=(u8)E[i]) eu=0;
   if(!eu) return;
-  pal_disp=1; GP1=0x07000000|(0x2b|((0x2b+240)<<10)); GP1=0x08000009;
+  pal_disp=1; GP1=0x07000000|(0x2b|((0x2b+240)<<10)); GP1=0x08000008|PP_HRES;
   dbg("disc region E: PAL display\n");
 }
 #endif
@@ -2435,8 +2446,8 @@ static RTCOLD void fatal_screen(const char*m,u32 a){
   while(D2_CHCR&0x01000000){} GP1=0x01000000;                     /* let a running DMA end, then drop any half-sent GPU command */
   for(int b=0;b<2;b++){ cur_oy=b*240;
     gp0_2(0x02600000,XY(0,cur_oy),XY(320,240)); gpu_idle();
-    gp0c0(0xE1000000|(1<<10)); gp0e0(0xE3000000|((u32)cur_oy<<10)); gp0e0(0xE4000000|319u|((u32)(cur_oy+239)<<10)); gp0e0(0xE5000000);
-    text(64,72,"PORT ERROR",4,0xffffff); text(4,124,m,2,0xc0c0ff); text(128,152,h,2,0xffffff); }
+    gp0c0(0xE1000000|(1<<10)); gp0e0(0xE3000000|((u32)cur_oy<<10)); gp0e0(0xE4000000|(PP_SCRW-1u)|((u32)(cur_oy+239)<<10)); gp0e0(0xE5000000);
+    text(PP_SCRW/2-80,72,"PORT ERROR",4,0xffffff); text(4,124,m,2,0xc0c0ff); text(PP_SCRW/2-32,152,h,2,0xffffff); }
   gpu_idle(); GP1=0x05000000; GP1=0x03000000; disp_on=1; g_flips++;
   for(;;){}
 }
@@ -2456,8 +2467,8 @@ static RTCOLD void cd_error_screen(u32 lba){
   while(D2_CHCR&0x01000000){} GP1=0x01000000;                     /* let a running DMA end, then drop any half-sent GPU command */
   for(int b=0;b<2;b++){ cur_oy=b*240;
     gp0_2(0x02000060,XY(0,cur_oy),XY(320,240)); gpu_idle();
-    gp0c0(0xE1000000|(1<<10)); gp0e0(0xE3000000|((u32)cur_oy<<10)); gp0e0(0xE4000000|319u|((u32)(cur_oy+239)<<10)); gp0e0(0xE5000000);
-    text(64,96,"CD READ ERROR",4,0xffffff); text(88,136,"CHECK THE DISC",2,0xc0c0ff); }
+    gp0c0(0xE1000000|(1<<10)); gp0e0(0xE3000000|((u32)cur_oy<<10)); gp0e0(0xE4000000|(PP_SCRW-1u)|((u32)(cur_oy+239)<<10)); gp0e0(0xE5000000);
+    text(PP_SCRW/2-104,96,"CD READ ERROR",4,0xffffff); text(PP_SCRW/2-56,136,"CHECK THE DISC",2,0xc0c0ff); }
   gpu_idle(); GP1=0x05000000|((u32)(buf?0:240)<<10); GP1=0x03000000; disp_on=1; cur_oy=buf?240:0; g_flips++;
 }
 static void cd_error_gone(void){ cd_err_on=0; dbg("CD reads again\n"); }
