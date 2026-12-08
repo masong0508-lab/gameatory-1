@@ -827,7 +827,7 @@
     {
       "source": "merged/natbuild.py",
       "target": "merged/natbuild.py",
-      "sha256": "9f3735a960f7f6adece3cff992a93a329a8eedf07d746677656569baa7e03fe9"
+      "sha256": "a1a9806af09932802305ce19487bd9814334cf0f6c3fce469ecad7d20847dc90"
     },
     {
       "source": "merged/pin.py",
