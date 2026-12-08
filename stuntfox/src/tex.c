@@ -1172,6 +1172,22 @@ HOT void tex_wall(u8 *back, const s16 *xy, int n, const TexWall *t, int color)
 #if defined(PS1) && defined(SFNAT_GPU_FRAME)
             if (sf_gpu_rectspan(f,2,rows,color)) continue;
 #endif
+#if defined(__arm__) && !defined(PS1)
+            /* (four rows a turn, each store stepping on: 3 cycles a row, not 8; a wall far off is mostly flat columns,
+               5 000 rows a frame flying low) */
+#ifdef SPD_AB
+            if (!(spd_off & 0x40000))
+#endif
+            {
+                __asm__ volatile("subs %1, %1, #4\n\tblt 2f\n"
+                                 "1:\tstrh %2, [%0], #240\n\tstrh %2, [%0], #240\n\tstrh %2, [%0], #240\n\t"
+                                 "strh %2, [%0], #240\n\tsubs %1, %1, #4\n\tbge 1b\n"
+                                 "2:\tadds %1, %1, #4\n\tbeq 4f\n"
+                                 "3:\tstrh %2, [%0], #240\n\tsubs %1, %1, #1\n\tbne 3b\n"
+                                 "4:" : "+r"(f), "+r"(rows) : "r"(c) : "memory", "cc");
+                continue;
+            }
+#endif
             for (int k = 0; k < rows; k++, f += 240)
                 *(u16 *)f = c;
             continue;
