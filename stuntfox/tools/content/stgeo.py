@@ -682,7 +682,7 @@ def ops():
     r.person(W.ROOK, -420, ZC, cond=W.NOT(W.FF))
     r.term(T_CONTRACT, -1040, UZ, 'CONTRACTS', r=124, ly=600)
     r.term(T_TRAVEL, 1050, UZ, 'TRAVEL', r=124, ly=600)
-    r.term(T_BRIEF, 490, UZ, 'BRIEFING', r=160, ly=475)             # (on the wall over the strip of light, not across it)
+    r.term(T_BRIEF, 490, UZ, 'BRIEFING', r=160, ly=370)             # (on the panelling under the strip of light: over it the planet and the map's paper pass behind the name)
     r.look('ops_tea', -760, UZ, r=100, ly=520)
     r.look('ops_chair', 800, UZ, r=100, ly=580)
     r.look('ops_wall', 40, UZ, r=140, ly=670)
