@@ -876,9 +876,11 @@ static __attribute__((noinline)) void pz_load(void){
   pz_loads++;
 }
 #ifdef PZ_START
-/* TEST-ONLY (measured, not in the release): Start was pressed (raw pad bit 3) in a running level: read the block at once, before the pause
-   menu's own misses.  On SwanStation at 1x CD the menu then came up 160 frames after Start instead of 102: with 51 pages of the block coming in
-   while the level runs the hand takes level pages that the pause menu reads too (10 misses after the block); the resume was 43 frames either way. */
+/* Start was pressed (raw pad bit 3) in a running level: read the block at once, before the pause menu's own misses.  rc9 (the original game,
+   no second-level store; TEST-ONLY there): on SwanStation at 1x CD the menu then came up 160 frames after Start instead of 102: with 51 pages of
+   the block coming in while the level runs the hand takes level pages that the pause menu reads too (10 misses after the block); the resume was
+   43 frames either way.  Disc 15 (the merged disc, build_msb.sh; the store on through the pause): those level pages keep copies in the store,
+   and the block comes before the menu instead of in one read of about a second while the menu is up and waiting for a press. */
 static void pz_start(void){
   u32 c=*(volatile u32*)(EW+0x1e00);
   if(!rom_pool || !c || *(volatile s16*)(IW+0xc)<0) return;
@@ -2924,7 +2926,7 @@ static void present(void){
     if((np&8u) && LVL_ON){ u32 c=*(volatile u32*)(EW+0x1e00); if(c && *(volatile s16*)(IW+0xc)>=0){ pz_arm=1; pz_arm_clk=c; } }   /* Start in a running level */
 #endif
 #if defined(PZBLOCK)&&defined(PZ_START)
-    if((np&8u) && LVL_ON) pz_start();   /* TEST: Start in a level reads the block at once */
+    if((np&8u) && LVL_ON) pz_start();   /* Start in a level reads the block at once (the merged disc) */
 #endif
     }
 #ifdef PADDBG

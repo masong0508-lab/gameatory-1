@@ -22,6 +22,8 @@ flags=" -DMERGED ${2:-} "
 # Keep historical hardware experiments selectable for exact A/B comparisons.
 if [ "${B3_STOCK:-1}" = 1 ] && [[ $flags == *" -DMERGED_NATIVE "* && $flags == *" -DB3_SPU_CDDA_ONLY "* && $flags == *" -DB3_SPU_CACHE "* && $flags != *" -DB3_GPU_FRAME "* ]]; then
     flags+=" -DB3_VRAM_CACHE -DB3_VRAM_FIRST -DB3_NATIVE_VBLANK -DB3_IP_CACHE -DB3_IP_LOOP -DB3_IW_BLOCK -DB3_HOOK_FAST -DCD_LAZY_PAUSE=1 -DB3_PAD_EVERY=2 -DPAD_SEL_DELAY=150 -DPAD_END_DELAY=50 -DPP_OBJ2"
+    # disc 15: the pause block read at Start (rt.c pz_start), before the pause menu's own reads; the store stays on through the pause
+    flags+=" -DPZ_START"
     if [ -n "${SFNAT:-}" ] && grep -Eq '^#define SF_NAT_SCALAR_SETS [1-9][0-9]*u$' "$SFNAT/sfnat_place.h"; then
         flags+=" -DB3_SCALAR_LINES"
     fi
