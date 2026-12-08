@@ -116,8 +116,12 @@ extern u8 traffic_add[2];              /* settings.c: [1] set, Payback adds nobo
 #ifdef SPD_AB
 extern u32 spd_off, spd_off2;          /* (render.c: an A/B build's bits that turn changes off, to check them by) */
 #define CAM_RULES (!(spd_off2 & 2))    /* (the camera's swing, the station and the slow-picture cut, below) */
+#define CAM_ROOMY (!(spd_off2 & 128))  /* (the Arwing's camera kept clear of the buildings and the ground, cam_room) */
+#define CAM_HIDE (!(spd_off2 & 256))   /* (the Arwing left out with the camera in it, draw_ship) */
 #else
 #define CAM_RULES 1
+#define CAM_ROOMY 1
+#define CAM_HIDE 1
 #endif
 #define CANARY 0x4b454550          /* "KEEP" */
 
@@ -1148,6 +1152,48 @@ void sf_keys(void)
 
 /* ---- the camera ---- */
 
+/* The Arwing's camera keeps CAM_ROOM clear of the city's blocks: each cell solid from far below up to its top (as
+   world_ground gives it at the cell's nearest point). Pressed against a wall in a crash, or diving down past one, a few
+   of the wall's tiles filled half the screen, other ones every picture, light, then dark; just over a roof the same
+   with the roof's tiles. Pushed straight out from the nearest point of each block round it (from a wall sideways, over
+   a roof up, by its edge out round the corner), twice over for a corner; left as it is in a block (the pull-in steps it
+   out of those) and not pushed up into a deck it was under. */
+#define CAM_ROOM 256
+#define CAM_IN 400                 /* nearer the Arwing's middle than this the camera is in it (wing tip to tip 660: wider
+                                      than the screen from here), and it is left out (draw_ship); the chase is 980 out */
+static V3 cam_room(V3 c)
+{
+    if (c.y >= world.top + CAM_ROOM)
+        return c;
+    const V3 was = c;
+    for (int pass = 0; pass < 2; pass++) {
+        int ci = c.x >> 10, cj = c.z >> 10;
+        for (int i = ci - 1; i <= ci + 1; i++)
+            for (int j = cj - 1; j <= cj + 1; j++) {
+                if ((unsigned)i >= CITY || (unsigned)j >= CITY)
+                    continue;
+                s32 px = clamp(c.x, i * CELL, i * CELL + CELL - 1), pz = clamp(c.z, j * CELL, j * CELL + CELL - 1);
+                s32 dx = c.x - px, dz = c.z - pz, dy = c.y - world_ground(px, pz);
+                if (dy < 0)
+                    dy = 0;                         /* (beside a wall: out from it level) */
+                if (iabs(dx) >= CAM_ROOM || iabs(dz) >= CAM_ROOM || dy >= CAM_ROOM || !(dx | dy | dz))
+                    continue;
+                s32 d = isqrt(dx * dx + dy * dy + dz * dz);
+                if (d >= CAM_ROOM)
+                    continue;
+                c.x += dx * (CAM_ROOM - d) / d;
+                c.y += dy * (CAM_ROOM - d) / d;
+                c.z += dz * (CAM_ROOM - d) / d;
+            }
+    }
+    for (int k = 0; k < 2; k++) {
+        s32 db, dt;
+        if (c.y > was.y && world_deck(c.x, c.z, k, &db, &dt) && was.y < db && c.y > db - 41)
+            c.y = db - 41 > was.y ? db - 41 : was.y;
+    }
+    return c;
+}
+
 static V3 cam_focus;                               /* what the camera looks at (the man, the car, the Arwing) */
 static void camera_look(V3 pos, V3 fwd, V3 up, s32 dist, s32 height, s32 aim_up, s32 aim_fwd, int free)
 {
@@ -1250,6 +1296,8 @@ static void camera_look(V3 pos, V3 fwd, V3 up, s32 dist, s32 height, s32 aim_up,
         V3 raised = vsub(cw, pivot);
         cw = vadd(pivot, vscale(raised, world_camera_reach(pivot, raised, ONE)));
     }
+    if (mode == FLY && CAM_ROOMY)
+        cw = cam_room(cw);
     sw_cam_clear(&cw);                            /* (out of the moon and the rocks on a space walk) */
     V3 target = vadd(pos, vadd(vscale(up, aim_up), vscale(fwd, aim_fwd)));
     cam.pos = cw;
@@ -3289,6 +3337,11 @@ static void draw_ship(void)
     V3 p = vshr(ship.b.pos, FX);
     V3 d = vsub(p, cam.pos);
     if (iabs(d.x) > 40000 || iabs(d.y) > 40000 || iabs(d.z) > 40000)
+        return;
+    /* the camera in the Arwing (pulled in on it by a wall, a roof or the station): not its fins and hull over the
+       picture, a dark wing one picture and the sky the next, but the view from there */
+    if (mode == FLY && CAM_HIDE && iabs(d.x) < CAM_IN && iabs(d.y) < CAM_IN && iabs(d.z) < CAM_IN &&
+        d.x * d.x + d.y * d.y + d.z * d.z < CAM_IN * CAM_IN)
         return;
     if (!sg_ship_visible() || !model_place(&pl, p, &ship.b.m, 256, 0, mdl_arwing.radius))
         return;

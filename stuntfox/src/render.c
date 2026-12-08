@@ -906,7 +906,11 @@ u32 spd_off;                       /* A/B: bits turn speedups off (1 raster.s, 2
                                       1 << 27 a rolled span's pieces by hand (tex.c tex_hspan_rolled_asm) */
 u32 spd_off2;                      /* A/B: more of them (1 a column's piece of tiles in one call, tex.c tex_vcol; 2 the chase camera's rules, merge.c CAM_RULES;
                                       4 Corona City's night sky, space.c NIGHT_SKY; 8 the sunk walls' tiles, render.h LOOK_SUNK, and
-                                      checks of them: 16 to the walls' whole reach, 32 to half of it, 64 their colour only) */
+                                      checks of them: 16 to the walls' whole reach, 32 to half of it, 64 their colour only;
+                                      128 the Arwing's camera kept clear of buildings, merge.c CAM_ROOMY; 256 the Arwing left out with
+                                      the camera in it, merge.c CAM_HIDE; 512 smoke turning slowly and smoke and the wreck's pieces kept
+                                      small up close, spacegame.c NEAR_SMOKE; 1024 the reach by building under the planet's patch,
+                                      citydraw.c PATCH_CUT) */
 u16 spd_cnt[8] SCRATCH2;           /* A/B: counts for the checks (planet.c; in scratch RAM, out of the memory guard's keep: read them within a frame) */
 static void raster_ab(const Poly *p)
 {

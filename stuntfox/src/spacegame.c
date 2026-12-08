@@ -15,6 +15,12 @@
 #include "space.h"
 #include "sgint.h"
 #include "spacewalk.h"
+#if defined(SPD_AB) && defined(MERGE)
+extern u32 spd_off2;               /* (render.c: an A/B build's switches; 512 draws the smoke and the wreck's pieces as before) */
+#define NEAR_SMOKE (!(spd_off2 & 512))
+#else
+#define NEAR_SMOKE 1
+#endif
 
 int sg_state;
 u8 sg_invert, sg_autoaim = 1;
@@ -2251,7 +2257,9 @@ static __attribute__((noinline)) void debris(const Boom *b)
     for (int i = 0; i < 6; i++) {
         myaw(&m, t * 2900 + i * 11000);
         V3 p = vadd(b->p, v3(out[i][0] * t * 8, out[i][1] * t * 8 - t * t, out[i][2] * t * 8));
-        if (model_place(&pl, p, &m, 256, 0, 120))
+        /* (a piece flying at the camera shrinks as a fireball does, boom_cap: a piece half the screen wide one
+           picture and gone the next was a flash) */
+        if (model_place(&pl, p, &m, NEAR_SMOKE ? boom_cap(p, 256) : 256, 0, 120))
             model_poly(&pl, shard, 3, COLOR(i & 1 ? M_SHIP : M_CAR, 2, pl.fog));
     }
 }
@@ -2325,7 +2333,16 @@ static __attribute__((noinline)) void draw_booms(void)
         }
         if (b->big >= 4) {                       /* smoke, rising: a puff, or the wreck's cloud; it swells, */
             s32 t = b->t, k = t < 24 ? t : 48 - t;   /* then thins away (no big shape gone at once) */
-            place_draw(&mdl_smoke, vadd(b->p, v3(0, t * 10, 0)), &m, b->big == 5 ? 60 + k * 12 : 30 + k * 6);
+            V3 at = vadd(b->p, v3(0, t * 10, 0));
+            s32 sc = b->big == 5 ? 60 + k * 12 : 30 + k * 6;
+            if (NEAR_SMOKE) {
+                /* turning slowly, and no bigger on the screen than a fireball (boom_cap): its faces are light and
+                   dark grey, and turning as a fireball does, 16 degrees a tick, a cloud the camera was in or by
+                   (shot down, the camera close on the wreck) swapped light and dark over the screen ten times a second */
+                myaw(&m, t * 300);
+                sc = boom_cap(at, sc);
+            }
+            place_draw(&mdl_smoke, at, &m, sc);
             continue;
         }
         if (b->big == 2) {                       /* the Arwing: pieces flying, and a small fire that dies down */
