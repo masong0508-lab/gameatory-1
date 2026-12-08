@@ -653,6 +653,69 @@ HOT static int clip2d(const s32 *in, int n, s32 *out, s32 a, s32 b, s32 c)
     return m;
 }
 
+#if defined(MERGE) && !defined(PS1)
+/* The level ground from (0, 0) to (e, e) at height 0 (the island the city stands on) as a background
+   polygon of the given floor type, found on the screen itself: the screen's rectangle cut by the four
+   lines the square's sides project to. The ray through screen point (X, Y) (pixels from the middle, Y
+   up) is d = r X + u Y + f FOCAL and meets the ground at cam + d * cam.y / -d.y; that is at x >= 0 where
+   cam.y * d.x - cam.x * d.y >= 0, which is linear in X and Y (so are the other three sides' tests, and
+   the four together hold only below the horizon). The camera is above the ground.
+   (As a polygon of four world corners its cuts at the screen's sides were rounded to 1/8 unit, and close
+   to the camera that left a strip of the sea's blue two to four pixels wide down a side of the screen.) */
+void r_ground(s32 e, int color, int type, const void *info)
+{
+    static const s32 rect[8] = {0, 0, 3840, 0, 3840, 2560, 0, 2560};
+    s32 t1[2 * MAXV], t2[2 * MAXV];
+    const s32 *src = rect;
+    int n = 4;
+    const s32 h = cam.pos.y, fl = FOCAL;
+    for (int k = 0; k < 4; k++) {
+        /* the side's test is P * d.(x or z) + Q * d.y >= 0; P and Q scaled together to 15 bits, so
+           that the sums of two products below fit 32 bits and keep 15 bits of the line's direction */
+        s32 P = k < 2 ? h : -h;
+        s32 Q = k == 0 ? -cam.pos.x : k == 1 ? -cam.pos.z : k == 2 ? cam.pos.x - e : cam.pos.z - e;
+        s32 m = (P < 0 ? -P : P) | (Q < 0 ? -Q : Q);
+        for (; m >= 32768; m >>= 1)
+            P >>= 1, Q >>= 1;
+        for (; m < 16384; m <<= 1)
+            P <<= 1, Q <<= 1;
+        s32 cx, cy, cf;
+        if (k & 1)
+            cx = P * cam.m.r.z, cy = P * cam.m.u.z, cf = P * cam.m.f.z;
+        else
+            cx = P * cam.m.r.x, cy = P * cam.m.u.x, cf = P * cam.m.f.x;
+        cx = (cx + Q * cam.m.r.y) >> 14, cy = (cy + Q * cam.m.u.y) >> 14, cf = (cf + Q * cam.m.f.y) >> 14;
+        /* in 28.4 screen coordinates: a * sx + b * sy + c >= 0 (|a|, |b|, |cf| < 2^16) */
+        s32 a = cx, b = -cy, c = -1920 * cx + 1280 * cy + 16 * fl * cf;
+        s32 lo = c + (a < 0 ? 3840 * a : 0) + (b < 0 ? 2560 * b : 0);
+        s32 hi = c + (a > 0 ? 3840 * a : 0) + (b > 0 ? 2560 * b : 0);
+        if (hi < 0)
+            return;                              /* this side has all of the screen outside it */
+        if (lo >= 0)
+            continue;                            /* ... or all of it inside */
+        while (a > 16384 || a < -16384 || b > 16384 || b < -16384)
+            a >>= 1, b >>= 1, c >>= 1;           /* (clip2d's range; the line crosses the screen, so c is in step) */
+        s32 *dst = src == t1 ? t2 : t1;
+        n = clip2d(src, n, dst, a, b, c);
+        if (n < 3)
+            return;
+        src = dst;
+    }
+    if (cam.pos.y > TEX_TOP || cam.pos.y < 16)
+        type = 0;                                /* (as r_poly_tex has it) */
+    int isize = type ? sizeof(TexFloor) : 0;
+    Poly *p = alloc(0, 1, n, isize);
+    if (!p)
+        return;
+    p->n = n | type << 6;
+    p->color = MAPC(color);
+    for (int i = 0; i < isize >> 2; i++)
+        ((u32 *)&p->xy[2 * n])[i] = ((const u32 *)info)[i];
+    for (int i = 0; i < 2 * n; i++)
+        p->xy[i] = src[i];
+}
+#endif
+
 /* Sky and ground as bands parallel to the horizon. bounds[] holds nbands - 1 sines of
    elevation (1.14), descending; band k lies between bounds[k] (below) and bounds[k - 1].
    Only the first ndraw bands are drawn (the rest is known to be covered). */
@@ -786,7 +849,11 @@ HOT static void raster(const Poly *p)
 #endif
 #endif
 #if defined(RASTER_ASM) && defined(SPD_AB)
-u32 spd_off;                       /* A/B: bits turn speedups off (1 raster.s, 2 glyph.s, 4 planet clip, 8 tile cull, 16 star skip, 32 table roots, 64 sky cut, 128 rock list, 256 rocks out of sight spin) */
+u32 spd_off;                       /* A/B: bits turn speedups off (1 raster.s, 2 glyph.s, 4 planet clip, 8 tile cull, 16 star skip, 32 table roots, 64 sky cut, 128 rock list, 256 rocks out of sight spin);
+                                      the city's look, citydraw.c: 0x10000 the island by r_ground, 0x20000 a building's corners exact, 0x40000 a wall's far end grown;
+                                      the city's speed: 0x800 flat ground runs by fill_trap, 0x1000 the sky's bands end at the ground, 0x2000 the rows' tables kept,
+                                      0x4000 wall_split in fast RAM, 0x8000 lots that paint nothing left out, 0x80000 the far sectors' loop, 0x100000 ramps out of view,
+                                      0x200000 corners an axis at a time (and, only with -DSPD_COVER, bits 23..25: a proposal, see occlude) */
 static void raster_ab(const Poly *p)
 {
     if (spd_off & 1)
@@ -818,10 +885,10 @@ static void occlude(void)
         int n = p->n & 0x3f;
 #if defined(SPD_AB) && defined(SPD_COVER)
         /* PROPOSAL (cityspeed; a measuring build only, -DSPD_AB -DSPD_COVER): a wall under so many rows tall casts no
-           cover. Bits 16..18 of spd_off choose the height (0: every wall, as released). NOT the same picture: where a
-           span of ground starts decides how its cells round, so a block of pixels here and there differs */
+           cover. Bits 23..25 of spd_off choose the height (0: every wall, as released). NOT the same picture: where a
+           span of ground starts decides how its cells round, so a pixel or two here and there differs */
         static const u8 hmin[8] = {0, 16, 24, 32, 48, 64, 96, 161};
-        int hm = hmin[spd_off >> 16 & 7];
+        int hm = hmin[spd_off >> 23 & 7];
         if (hm) {
             s32 ylo = p->xy[1], yhi = ylo;
             for (int k = 1; k < n; k++) {

@@ -49,6 +49,11 @@ void r_polyn(V3 *v, u8 *oc, int n, int color, int bg);
 void *r_scratch(int bytes);
 /* a polygon with Payback's tiles on it (type PT_*, info its TexFloor or TexWall, copied) */
 void r_poly_tex(const V3 *v, int n, int color, int key, int bg, int type, const void *info);
+#ifndef PS1
+/* the level ground from (0, 0) to (e, e) at height 0 as a background floor polygon (type PT_FLOOR, info its TexFloor),
+   cut exactly at the screen's sides; the camera is above it */
+void r_ground(s32 e, int color, int type, const void *info);
+#endif
 void r_reset(void);              /* the next frame clears the buckets whole (they carry over between frames) */
 int r_key(const V3 *v, int n);   /* the sort key key -1 would give */
 extern const u8 *r_pmap;          /* our colours -> the palette on screen (0: the same); colours
