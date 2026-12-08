@@ -49,6 +49,22 @@ void r_polyn(V3 *v, u8 *oc, int n, int color, int bg);
 void *r_scratch(int bytes);
 /* a polygon with Payback's tiles on it (type PT_*, info its TexFloor or TexWall, copied) */
 void r_poly_tex(const V3 *v, int n, int color, int key, int bg, int type, const void *info);
+/* The city's look (round 3): ONE switch for each change to the picture. On in the GBA game only: the PS1 disc keeps
+   the picture it had until each is checked there (define it for the PS1 here; what each needs is said where it is
+   used), and the tests that build this for the host check the old submissions: without the switches every line is
+   the one it was. In an A/B build (-DSPD_AB) a bit of spd_off turns a change off again: 0x10000 LOOK_ISLAND, 0x20000
+   LOOK_CORNERS, 1 << 28 LOOK_WALL_END, 1 << 29 LOOK_UNDERSIDE (render.c's list at spd_off names every bit). */
+#if defined(MERGE) && defined(__arm__) && !defined(PS1)
+#define LOOK_ISLAND               /* the island's ground cut exactly at the screen's sides (r_ground; citydraw.c world_draw) */
+#define LOOK_CORNERS              /* a building's eight corners, each from one sum (citydraw.c draw_box, wall) */
+#define LOOK_WALL_END             /* a wall's end past the tiles' reach grown half a pixel (citydraw.c wall) */
+#define LOOK_UNDERSIDE            /* a deck's underside in the dark shade of its own tiles, not its material's (citydraw.c draw_box) */
+#endif
+#ifdef LOOK_ISLAND
+/* the level ground from (0, 0) to (e, e) at height 0 as a background floor polygon (type PT_FLOOR, info its TexFloor),
+   cut exactly at the screen's sides; the camera is above it */
+void r_ground(s32 e, int color, int type, const void *info);
+#endif
 void r_reset(void);              /* the next frame clears the buckets whole (they carry over between frames) */
 int r_key(const V3 *v, int n);   /* the sort key key -1 would give */
 extern const u8 *r_pmap;          /* our colours -> the palette on screen (0: the same); colours
@@ -69,6 +85,9 @@ void r_back(void);                /* (MERGE) the target page only, for a menu's 
 void r_flush_bg(void);            /* draw the background list into the back buffer */
 int r_bg_count(void);             /* how many background polygons so far */
 void r_bg_cut(int first);         /* leave out of those from first on what the latest fills side to side under them */
+#if defined(MERGE) && !defined(PS1)
+void r_bg_ground(void);           /* the latest is the city's ground: leave out of the flat ones before it what it paints over */
+#endif
 void r_flush_fg(void);            /* then everything else, far to near */
 #ifdef MERGE
 void r_end(void);                 /* the frame's polygons are drawn: give the pool's RAM back */

@@ -32,6 +32,7 @@ HUB 25.7 / 24, WORKSHOP 29.3 / 28, NAV 29.3 / 28, LOUNGE 28.7 / 28; the other ro
    flicker pass (walk across camera borders, fast page turns, talks starting and ending; one A-mash flicker was fixed).
 3. Phone check on Pizza Boy A, and the standing question whether to make Speed "Fast" the default.
 4. Outside leftovers: minimap box over the docked Arwing during the tractor beam and launch; ring and spokes not solid; space medal sits 150 above the beacon.
+   Closed in round 3 (2026-12-08, emulator only): see "Round 3: the outside" at the end. What is still open there is listed with it.
 5. Quill's line says seventy-two medals and hooks: count against the campaign's real medal count (unchecked).
 6. Offer: carry Fox's fox look over to the city model (only the station draws him as a fox).
 7. Star-FlyBack on PS1 (Milestone B) stays with GPT-6; the station C code must stay portable for it.
@@ -180,3 +181,57 @@ Left as it is, and why:
 - Not checked: the PS1 station, a phone, audio.
 
 Next: the outside leftovers above, the phone check, and a reread of the talks by someone who has not read them before.
+
+## Round 3: the outside (2026-12-08)
+
+Everything below was measured in mGBA 0.10.2 (libmgba) only; nobody has tried it on a phone.
+
+Closed:
+- **No map over the Arwing in the tractor beam and the launch.** Payback's sprites (its minimap, hearts,
+  score, lives) wait during those two autopilots, as they already did in the hangar; its pause menu still
+  gets them. Our radar panel and the docking hint are left out during the launch. One switch each way:
+  the sprite layer was sampled on every scan line, with no blink.
+- **The ring and the four spokes are solid** for the Arwing's hull and for the space walker, like the tower,
+  mast, wings and keel. `physics.h` holds their sizes (`ST_RING_*`, `ST_SPOKE_*`), and `models.c` builds the
+  model from the same numbers. `spacegame.c` sweeps each hull corner's path through the tick against them in the
+  ring's own turning frame (`walls_meet`, `ring_meet`). The ring's turn is made by the next frame's first tick
+  that asks (`station_ring_turn`), so the solid ring stands where it is drawn. The walker's three points
+  and the line of his body are checked too. Host test: `tests/physics/test_station_ring.py`.
+- **The space medal hangs 900 over the beacon's top** (`ST_MAST_Y + 900`), the city's rule for medals over
+  roofs. Before, the coin cut into the beacon, and flying through it meant flying into the mast. It is now
+  taken from four headings with the shield whole.
+- The ring's band of windows is drawn by how far the camera is from the ring, not by the near box. With
+  the ring solid, the box made the band come and go as the Arwing bumped the ring's wall.
+- The space-walk emulator test writes the walker's start again if the game's own frame put him back. A
+  write between video frames can land mid game frame.
+- **The tractor beam's way in keeps out of the station.** It used to fly straight to a waypoint beside the
+  mouth, or straight to the mouth when the ship was in front. From behind, over or high in front, that line
+  went through the ring and the spokes (and near a solar wing). The camera behind the ship then went through
+  a spoke or the ring's wall: two or three frames of gray over the whole screen. Now the straight way is
+  taken only when it keeps 400 clear of every part. Otherwise the ship goes round: over or under the ring's
+  band, under the keel, out past the ring, down to the waypoint's height, round to the side. While it is lifted
+  or lowered, its nose stays level. The beam was checked from 13 starting places all round the station, and
+  it docked from each. Before the change, the ship's middle went into the ring's band from six of them. From
+  four of them, a quarter of the screen or more jumped in brightness from one frame to the next. After the change,
+  the ship stayed out of the band from all 13. The only jump left is the camera going in through the mouth,
+  which changes the picture once. The way in is up to 129 video frames (about 2 seconds) longer. That is the
+  start high in front of the ring, which now goes round by the side.
+
+Cost: away from the ring, a flight tick costs about 0.13 % of a 24 fps frame more. Pressed against the
+ring, it costs up to about 3 % more: nose into the outer wall at 30 a tick, 2.5 ticks a frame. That is the
+same level as touching the tower, which was solid before. A walker standing on the ring or a spoke costs
+1.5 to 1.7 % more. The band of windows costs about 6,100 cycles (0.9 %) in frames that now draw it, and the
+same is saved in the old box's corners. In the tractor beam, a tick that looks at the way costs 1,400 to
+2,500 cycles more while the way is blocked (up to 0.9 % of a frame). The one tick that finds it clear costs about
+10,100 more, once a beam. After that the way is not looked at again (+257 a tick). The lowest stack point over whole
+frames is unchanged at 544 bytes over the floor (584 in the beam, as before), and memguard headroom is 924.
+
+Still open (found in the round 3 play check; main's build behaves the same):
+- Flying into the bay by hand, low and nose first, the Arwing reaches the back wall before it can land.
+  There it sinks through the 80-unit bay floor, because the hub box pushes a corner in the slab's lower half
+  out downward. The camera then sees under the floor. SELECT still docks it. Next: sweep the hull's
+  corners against the bay's floor and back wall, as for the ring.
+- Bolts fly through the ring, spokes, tower, mast, wings and keel; only the hub's box stops them.
+- The tow after a crash and the launch still move the ship without collision. From behind the station the tow
+  probably passes through the hub, as the beam did (reasoned from the code, not run). The beam's way check does
+  not know the rocks (none was hit from the 13 starting places).

@@ -964,7 +964,10 @@ int st_view(void)
     if (!s2f.docked) {
         if (stw.room != R_HANGAR || stw.dent || stw.term)
             go_room(R_HANGAR, R_HANGAR);
-        sprites(0);
+        /* (the tractor beam and the launch show the Arwing large in the middle, where Payback's map lies: its sprites wait
+           then too, as in the hangar those lead to and from. They are back for its pause menu, and from the tick it read
+           START in: it switches them on itself there, and off again till the menu is up would be a blink) */
+        sprites(s2f.mode == FLY && (s2f.sgstate == SG_DOCKING || s2f.sgstate == SG_LAUNCH) && !s2f.menu && !PB_BTN[B_START]);
         stw.sway = 128;
         return 0;
     }

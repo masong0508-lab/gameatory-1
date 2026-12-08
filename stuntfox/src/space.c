@@ -30,8 +30,7 @@ HOST_VISIBLE V3 rock_w[NROCK] EWRAM_BSS;
 HOST_VISIBLE u16 rock_yaw[NROCK];
 #endif
 static M3 rock_m[NROCK] EWRAM_BSS;
-static M3 ring_m;
-static u16 ring_a;
+/* (the ring's turn and its frame are physics.h's station_ring_a and station_ring: what is solid of it turns with what is drawn) */
 static int sky_step = -1, sky_pending = -1;
 
 #ifndef CONST_TABLES
@@ -99,14 +98,17 @@ void space_init(void)
         rock_w[i] = v3(rnd(-60, 60), rnd(-60, 60), rnd(-60, 60));
 #endif
     }
-    myaw(&ring_m, 0);
+    myaw(&station_ring, station_ring_a = 0);
+    station_ring_step = 0;
 }
 
 void space_tick(int ticks)
 {
     if (!ticks) return;
-    ring_a += 24 * ticks;
-    myaw(&ring_m, ring_a);
+    /* (the turn of the frame before, if no tick of this frame has made it; and this frame's is left for the next one's
+       first tick, physics.c's station_ring_turn. A byte holds ten ticks' turn: a frame of more is not one to fly in) */
+    station_ring_turn();
+    station_ring_step = ticks <= 10 ? 24 * ticks : 240;
 }
 
 static u8 lerp8(int a, int b, int t) { return a + (b - a) * t / 16; }
@@ -214,6 +216,8 @@ static s32 iabs(s32 v) { return v < 0 ? -v : v; }
 /* the station's parts (models.c) */
 extern MODEL_ROM Model mdl_hubn, mdl_hubd, mdl_tower, mdl_towerd, mdl_mast, mdl_ringd, mdl_keel, mdl_bayw, mdl_bayf;
 #define ST_NEAR 7000               /* nearer than this along every axis: the details, the mouth open on the hangar */
+#define ST_RING_NEAR 8700          /* the ring's own band of windows: nearer than this to the middle by the measure of its
+                                      walls' flats (they stand 6097 out), whichever way it has turned */
 #define ST_HUB_R 3600              /* the hub and what stands on it, round its middle (the wings reach 3500) */
 #define ST_BAY_SEEN 5000           /* in front of the mouth nearer than this: what is on the bay's walls and floor */
 
@@ -230,8 +234,12 @@ static void station_draw(V3 d, s32 far)
     int inside = iabs(cx) < HUB_HX && iabs(cy) < HUB_HY && iabs(cz) < HUB_HZ;
     model_body = M_CAR;                            /* (the solar wings: M_CAR's own blues) */
     /* (from the back of the bay, the docked camera, the ring is behind the bay's ceiling) */
-    if (!(inside && cz < 0) && model_place(&pl, station_pos, &ring_m, 256, far, mdl_ring.radius)) {
-        if (near && !inside)
+    if (!(inside && cz < 0) && model_place(&pl, station_pos, &station_ring, 256, far, mdl_ring.radius)) {
+        /* its band of windows: by how far out the camera is from the ring's wall, not by ST_NEAR's box. The box's sides
+           are 900 units off a wall of the ring that faces along x or z, which is where the camera is when the Arwing is at
+           that wall (it is solid): the band came and went as the Arwing bumped it */
+        s32 ax = iabs(cx), az = iabs(cz), out = ax > az ? ax : az, dg = (ax + az) * 11585 >> 14;
+        if (!far && !inside && iabs(cy) < ST_NEAR && (out > dg ? out : dg) < ST_RING_NEAR)
             model_draw(&mdl_ringd, &pl);
         model_draw(&mdl_ring, &pl);
     }
