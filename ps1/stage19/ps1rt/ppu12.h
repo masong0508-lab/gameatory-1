@@ -557,8 +557,9 @@ static inline __attribute__((always_inline)) void pp_objzero(const u32*s,int b8,
 }
 /* PP_OBJZERO END */
 /* one block (16 rows) of the 4 bpp (32 tile slots per row, one word per tile row) or the 8 bpp texture (16 tiles per row, two words per
-   tile row), repacked into the staging buffer, one DMA.  Word i of texture row r: tile (r/8)*(32>>b8) + (i>>b8), its row r&7, word i&b8. */
-static __attribute__((noinline,minsize)) void pp_objblk(int b8,u32 k){
+   tile row), repacked into the staging buffer, one DMA.  Word i of texture row r: tile (r/8)*(32>>b8) + (i>>b8), its row r&7, word i&b8.
+   In the renderer's region (PP_SECT) since the sprite strips: it runs only when a block is uploaded, and the runtime's own region is full. */
+static PP_SECT __attribute__((noinline,minsize)) void pp_objblk(int b8,u32 k){
   const u32*s=(const u32*)(VRAM+0x14000); u32 r0=k*16; u32*q=PP_STG;
   pp_objzero(s,b8,k);
   gp0c(0x01000000); gp0_2(0xA0000000,XY(OT_X,(b8?PS1_VRAM_PPU_OBJ8_Y:PS1_VRAM_PPU_OBJ4_Y)+r0),XY(PS1_VRAM_PPU_OBJ_W,16));
@@ -605,11 +606,10 @@ static __attribute__((noinline)) int pp_obj_spr(const volatile u16*oam,const u8*
   int hf=(a1>>12)&1, vf=(a1>>13)&1;
   /* PP_OBJSTRIP: n identical 8-pixel-wide 4 bpp sprites side by side, one after another in the drawing order (the message band behind
      the bottom lines in a level: thirty 8x32 sprites of one tile column, x 0, 8, .. 232) are drawn as this one sprite, as wide as all
-     of them: one quad a tile row from the strip's left edge to its right, u 0..8n (8n..0 flipped), with the texture window repeating the
-     row's tile (mask 0x1f, offset its column: u keeps its low 3 bits and gets the column above them), so each 8 columns show the tile
-     exactly as its own quad did (u at one texel a column from 0, or flipped from 8 down).  v, the rows' edges and their order, the CLUT,
-     the page and the blend are the sprite's.  pp_objlist leaves out sprites off the screen's sides, so a strip spans at most 31 sprites
-     (x -7..239): 8n <= 248 fits u's 8 bits. */
+     of them: one quad a tile row from the strip's left edge to its right, u 0..8n, with the texture window repeating the row's tile (mask
+     0x1f, offset its column: u keeps its low 3 bits and gets the column above them), so each 8 columns show the tile exactly as its own
+     quad did (u at one texel a column from 0).  v, the rows' edges and their order, the CLUT, the page and the blend are the sprite's.
+     pp_objlist leaves out sprites off the screen's sides, so a strip spans at most 31 sprites (x -7..239): 8n <= 248 fits u's 8 bits. */
   u32 su=0;                                          /* (the strip's width in texels; 0: one sprite) */
   if(n>1){ const volatile u16*z=oam+l[n-1]*4; int xz=z[1]&511; if(xz>=256) xz-=512; if(xz<x) x=xz; su=8*n; }
   int ex[9], ey[9];                                  /* the PS1 edges of the sprite's 8-pixel columns and rows (as pp_q got them) */
@@ -647,12 +647,13 @@ static __attribute__((noinline)) int pp_obj_spr(const volatile u16*oam,const u8*
 }
 /* PP_OBJSTRIP (pp_obj_spr): how many entries from l[0] make a strip (1: none): the same attributes but x, and x 8 apart in one direction,
    from an 8-pixel-wide 4 bpp sprite (not rotated).  Not when a row's tile lies in the texture's last column, whose own quad maps u 248..255
-   over its 8 columns.  pp_obj asks only when the next entry's attributes 0 and 2 are this one's.  In the renderer's region with the ring
-   replay (PP_SECT): the runtime's own has no room for it. */
+   over its 8 columns, and not flipped left to right: a quad whose u falls from left to right shows its u0 in its first column, so each
+   tile's own quad shows the texel past the tile's end there, which the window cannot repeat.  pp_obj asks only when the next entry's
+   attributes 0 and 2 are this one's.  In the renderer's region with the ring replay (PP_SECT): the runtime's own has no room for it. */
 static PP_SECT u32 pp_obj_strip_n(const volatile u16*oam,const u8*l,u32 left,int map1d){
   if(left<2||!pp_objm||pp_wide) return 1;
   const volatile u16*e=oam+l[0]*4; u32 a0=e[0], a1=e[1], a2=e[2];
-  if(a0&0x2100) return 1;                            /* affine or 8 bpp */
+  if((a0&0x2100)||(a1&0x1000)) return 1;            /* affine, 8 bpp or flipped left to right */
   u32 sh=a0>>14, sz=a1>>14; if(PP_SZ[sh][sz][0]!=8) return 1;
   { u32 th=PP_SZ[sh][sz][1]>>3, rs=map1d?1u:32u, s0=(a2&1023)-512;
     for(u32 ty=0;ty<th;ty++) if(((s0+ty*rs)&31)==31) return 1; }

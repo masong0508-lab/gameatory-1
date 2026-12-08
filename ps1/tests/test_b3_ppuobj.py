@@ -1,8 +1,8 @@
 """The stock-speed sprite path of the 2D layer (stage19/ps1rt/ppu12.h, -DPP_OBJ2: one OAM pass, the quads written in line, a run of tiles
 side by side as one quad, identical sprites side by side as one strip) against the per-tile loop it replaces: both copies of ppu12.h run
 on the same random sprites, OBJ tiles and display registers, present after present.  They must upload the same words and give every pixel
-of the picture area the same texels in the same order; in the wide picture (-DPP_TEST_WIDE) they must send the same words.  Synthetic
-data only (tests/ppu_obj_native.c)."""
+of the picture area the same texels in the same order, sampled at the pixel's centre and at its top left (as the GPU does); in the wide
+picture (-DPP_TEST_WIDE) they must send the same words.  Synthetic data only (tests/ppu_obj_native.c)."""
 import shutil
 import subprocess
 import tempfile
