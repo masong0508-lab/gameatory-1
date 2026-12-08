@@ -472,6 +472,8 @@ static void medals_init(void)
 V3 sg_pad(void) { return vadd(station_pos, v3(0, BAY_Y0 + 110, BAY_PAD_Z)); }
 
 static u8 menu, cursor, dock_stage, confirm;    /* confirm: 1 + the shipyard line a second A buys */
+static u8 tow_len;                 /* shot down: ticks of the tow (90 to 240); 1 while the docking takes the wreck on from it,
+                                      to the mouth (sg_tow_turn); 0 for a docking of the player's (sg_select) */
 static s32 st_t;                   /* ticks in this state */
 static s32 turn_from;              /* the pad's turn; in the beam's first stage, not 0 once its way to the side is seen clear
                                       (only 0 or 32768 is ever put in it: the compiler keeps it in one byte) */
@@ -540,6 +542,7 @@ int sg_select(Ship *s)
     V3 rel = vsub(ship_at(s), station_pos);      /* (in front of the mouth and nothing in the way: straight to it) */
     dock_stage = rel.z >= HUB_HZ + 1200 && dock_line(rel, v3(0, (BAY_Y0 + BAY_Y1) / 2, HUB_HZ + 3000)) ? 1 : 0;
     st_t = 0;
+    tow_len = 0;                       /* (not the tow's: the camera asks sg_tow_turn only shot down or docking) */
     note("Tractor beam locked on. Docking...");
     return 1;
 }
@@ -680,8 +683,6 @@ static void docking(Ship *s)
    the hangar */
 #define TUMBLE 45                                /* ticks before the beam has it */
 static V3 tow_from;
-static u8 tow_len;                               /* ticks of the tow (90 to 240); 1 while the docking takes the
-                                                    wreck on from it, to the mouth (sg_tow_turn) */
 
 /* How far on the tow (k, of ONE) its rise has the wreck over everything the city has (world.top + 600, as ship.c has it):
    along it goes from there. It went along from the start, up a little ahead of along: by a tower four times the street's
@@ -1508,7 +1509,7 @@ s32 sg_cam_reach(V3 p, V3 span)
 {
     V3 d = vsub(p, station_pos), e = vadd(d, span);
     s32 r = ST_RING_RO + CAM_ROOM;
-    if ((d.y <= ST_RING_Y0 - CAM_ROOM && e.y <= ST_RING_Y0 - CAM_ROOM) || (d.y >= SPOKE_TOP + CAM_ROOM && e.y >= SPOKE_TOP + CAM_ROOM)
+    if ((d.y <= ST_CAM_LOW && e.y <= ST_CAM_LOW) || (d.y >= SPOKE_TOP + CAM_ROOM && e.y >= SPOKE_TOP + CAM_ROOM)
         || (d.x >= r && e.x >= r) || (d.x <= -r && e.x <= -r) || (d.z >= r && e.z >= r) || (d.z <= -r && e.z <= -r))
         return ONE;                                       /* (the boom keeps clear of the ring's whole box) */
     for (int k = 5; k <= 16; k++)

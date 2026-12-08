@@ -114,7 +114,9 @@ int sg_station_hit(V3 p, Hit *h);
 int sg_ring_by(V3 p, int reach, int *back);
 int sg_ring_came(V3 from, V3 to, int back, Hit *h);
 int sg_spoke_side(V3 from, V3 to, int back, int reach, Hit *h);
-/* ... and the chase camera's boom, from p out by span (units): how much of it keeps clear of them, of 16384 */
+/* ... and the chase camera's boom, from p out by span (units): how much of it keeps clear of them, of 16384 (all of it when
+   both its ends are no higher than ST_CAM_LOW over the hub's centre: merge.c asks that first) */
+#define ST_CAM_LOW (ST_RING_Y0 - 100)
 s32 sg_cam_reach(V3 p, V3 span);
 
 #endif
