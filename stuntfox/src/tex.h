@@ -48,6 +48,9 @@ const u8 *tex_tile(int id);        /* Payback's tile id -> its texels, or 0 */
 /* a wall's mapping from camera space: o its origin (units), along the wall and down (1.14) */
 void tex_wall_setup(TexWall *t, V3 o, V3 along, V3 down);
 void tex_floor(TexFloor *fl, s32 h);   /* a roof at height h (units), the cells' tops' tiles */
+#if defined(__arm__) && !defined(PS1)
+int tex_ground_none(const s16 *xy, int n);   /* a PT_GROUND polygon with these corners paints nothing: all its rows have the ground's tiles */
+#endif
 
 /* the rasterisers (render.c calls these) */
 void tex_rows(u8 *back, int y, int rows, s32 xl, s32 sl, s32 xr, s32 sr, int type, const void *info,

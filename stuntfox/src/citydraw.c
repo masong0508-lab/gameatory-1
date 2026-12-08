@@ -49,6 +49,20 @@ static inline int first_visit(int i)
 #define VIEW_CELLS 18
 #endif
 #define FAR_CELLS 72
+#ifdef SPD_AB
+extern u32 spd_off;                /* (render.c: an A/B build's bits that turn changes off, to check them by) */
+#endif
+#if defined(MERGE) && defined(__arm__) && !defined(PS1)
+/* The GBA game's speed-ups below (CITY_SPEED): each was checked there for the same picture and for what it saves.
+   The standalone game, which has this whole file in fast RAM and no room to spare there, and the PS1 keep the
+   plain code. */
+#define CITY_SPEED
+#ifdef SPD_AB
+#define CITY_FAST(bit) (!(spd_off & (bit)))        /* (a speed-up, on unless its bit is set) */
+#else
+#define CITY_FAST(bit) 1
+#endif
+#endif
 u16 draw_k = 256;                  /* GAME SETTINGS: the reach, 256 = as above */
 u8 view_cut, far_fs = FAR_CELLS / 8;   /* GAME SETTINGS' speed: the reach goes by building, not by 8-cell sector; far patches' sectors */
 
@@ -77,6 +91,32 @@ static inline int in_view(V3 c, s32 r)
     return !(c.z < -r || FOCAL * c.x - 121 * c.z > r * FRX || -FOCAL * c.x - 121 * c.z > r * FRX ||
              FOCAL * c.y - 81 * c.z > r * FRY || -FOCAL * c.y - 81 * c.z > r * FRY);
 }
+
+#ifdef CITY_SPEED
+/* A building's, lot's or ramp's corner (x, y, z) in camera space (r_cam's sums) and its middle (cadd(p, hx, hy, hz)),
+   one camera axis at a time, with in_view's tests of the middle (radius r) as soon as each can be made: 0 when it is
+   out of view. Most of what a frame looks at is: behind the camera after 6 of the 18 products, off to a side after
+   12, and without the call. (zmin: ahead of in_view's own test, a ramp's "middle no further behind than this") */
+static inline __attribute__((always_inline)) int corner_view(s32 x, s32 y, s32 z, s32 hx, s32 hy, s32 hz, s32 r, s32 zmin, V3 *p, V3 *c)
+{
+    s32 dx = x - cam.pos.x, dy = y - cam.pos.y, dz = z - cam.pos.z;
+    s32 pz = (cam.m.f.x * dx + cam.m.f.y * dy + cam.m.f.z * dz) >> 14;
+    s32 cz = pz + ((cam.m.f.x * hx + cam.m.f.y * hy + cam.m.f.z * hz) >> 14);
+    if (cz < zmin || cz < -r)
+        return 0;
+    s32 px = (cam.m.r.x * dx + cam.m.r.y * dy + cam.m.r.z * dz) >> 14;
+    s32 cx = px + ((cam.m.r.x * hx + cam.m.r.y * hy + cam.m.r.z * hz) >> 14);
+    if (FOCAL * cx - 121 * cz > r * FRX || -FOCAL * cx - 121 * cz > r * FRX)
+        return 0;
+    s32 py = (cam.m.u.x * dx + cam.m.u.y * dy + cam.m.u.z * dz) >> 14;
+    s32 cy = py + ((cam.m.u.x * hx + cam.m.u.y * hy + cam.m.u.z * hz) >> 14);
+    if (FOCAL * cy - 81 * cz > r * FRY || -FOCAL * cy - 81 * cz > r * FRY)
+        return 0;
+    *p = v3(px, py, pz);
+    *c = v3(cx, cy, cz);
+    return 1;
+}
+#endif
 
 static void quad(V3 a, V3 b, V3 c, V3 d, int color, int bg)
 {
@@ -107,12 +147,40 @@ static void wquad(V3 a, V3 b, V3 c, V3 d, int color, s32 key)
     r_poly(q, 4, color, key, 0);
 }
 
+/* a side's corners for side() and wall(): with LOOK_CORNERS the building's own four (c: its bottom corner a, the
+   other bottom corner, then the two over them); without, its bottom corner a alone, the others worked out from it
+   in wall(), as before (every line as it was: the PS1's and the host's builds and the standalone game, which keeps
+   this file in fast RAM with its stack's room counted in bytes, are the code they were). An A/B build with the
+   corners' bit set passes the first corner alone too: the bit then times this change against the code as it was. */
+#if defined(LOOK_CORNERS) && defined(SPD_AB)
+#define SIDE_C(a, b, at, bt) (spd_off & 0x20000 ? &a : (V3[4]){a, b, at, bt})
+#elif defined(LOOK_CORNERS)
+#define SIDE_C(a, b, at, bt) (V3[4]){a, b, at, bt}
+#else
+#define SIDE_C(a, b, at, bt) a
+#endif
+
 /* One side of a building from its bottom corner a, len units along dir, h high. The wall and
    its windows share one depth key: within it the last submitted is drawn first, so the panes'
    pillars go in before the window rows and those before the wall. */
+#ifdef LOOK_CORNERS
+static void wall(const V3 *c, V3 dir, s32 len, s32 h, s32 cut, int m, int l, int f, const u16 *tiles)
+#else
 static void wall(V3 a, V3 dir, s32 len, s32 h, s32 cut, int m, int l, int f, const u16 *tiles)
+#endif
 {
+#ifdef LOOK_CORNERS
+    /* (the building's own corners, so that sides and roof meet in the same points) */
+    V3 a = c[0], b, at, bt;
+#ifdef SPD_AB
+    if (spd_off & 0x20000)                      /* (SIDE_C has passed the first corner alone: the others as below) */
+        b = wpt(a, dir, len, 0), at = wpt(a, dir, 0, h), bt = wpt(a, dir, len, h);
+    else
+#endif
+        b = c[1], at = c[2], bt = c[3];
+#else
     V3 b = wpt(a, dir, len, 0), at = wpt(a, dir, 0, h), bt = wpt(a, dir, len, h);
+#endif
     s32 key = (a.z + b.z + at.z + bt.z) >> 2, near = a.z < b.z ? a.z : b.z;
     if (key < 0)
         key = 0;
@@ -133,6 +201,26 @@ static void wall(V3 a, V3 dir, s32 len, s32 h, s32 cut, int m, int l, int f, con
             for (int i = 0; i < 4; i++)                /* (a chain-link mesh: flat, not a checkerboard) */
                 t.tile[i] = tiles[i] < TEX_IDS && pb_mesh[tiles[i] >> 5] >> (tiles[i] & 31) & 1 ? 0 : tex_tile(tiles[i]);
             t.lut = l < 3 ? pb_shade[l] : 0;
+#ifdef LOOK_WALL_END
+            /* A wall with tiles is drawn in columns two pixels wide, each with the rows its outline
+               has at the pair's middle (tex_wall): where a side of the wall runs between that middle
+               and the centre of the pair's outer pixel, that pixel is inside the wall and not drawn.
+               Next to another wall with tiles nothing shows (the pair is the other's), but a wall
+               past tex_wall_far is flat and drawn pixel by pixel: down the corner between the two a
+               column of sky one pixel wide showed, for a quarter of its rows. An end of this wall
+               that far off (only there can the wall round the corner be flat) moves half a pixel
+               outward on the screen, so its last pair is drawn when either pixel is inside. The
+               tiles' places do not come from the outline. */
+#ifdef SPD_AB
+            if (!(spd_off & 1u << 28))
+#endif
+            if (a.z >= tex_wall_far || b.z >= tex_wall_far) {
+                /* (the screen's x grows from a to b where b.x * a.z > a.x * b.z) */
+                int e = b.z >= tex_wall_far, o = (b.x * a.z > a.x * b.z) == e ? 1 : -1;
+                V3 *lo = &q[e], *hi = &q[e ? 2 : 3];
+                lo->x += o * (lo->z >> 8), hi->x += o * (hi->z >> 8);   /* (z / 256: half a pixel, focal 136) */
+            }
+#endif
             r_poly_tex(q, 4, wc, key, 0, PT_WALL, &t);
         } else {
             r_poly(q, 4, wc, key, 0);
@@ -190,7 +278,11 @@ static s32 side_cover(int i, int j, int si, int sj, int n)
 
 /* a side from its bottom corner a (at y0), up to yt, its bottom raised to what hides it (cover;
    only a textured side: it is the polygon that shrinks, the texture stays put) */
+#ifdef LOOK_CORNERS
+static void side(const V3 *c, V3 dir, s32 len, s32 y0, s32 yt, s32 cover, int m, int l, int f, const u16 *tiles)
+#else
 static void side(V3 a, V3 dir, s32 len, s32 y0, s32 yt, s32 cover, int m, int l, int f, const u16 *tiles)
+#endif
 {
     if (cover >= yt)
         return;
@@ -199,20 +291,85 @@ static void side(V3 a, V3 dir, s32 len, s32 y0, s32 yt, s32 cover, int m, int l,
     if (cover > y0 && tex_on && m != M_STUNT)
         cut = cover - y0;
 #endif
+#ifdef LOOK_CORNERS
+    wall(c, dir, len, yt - y0, cut, m, l, f, tiles);
+#else
     wall(a, dir, len, yt - y0, cut, m, l, f, tiles);
+#endif
 }
 
 static void draw_box(const Box *b)
 {
     s32 x0 = b->x0 * CELL, z0 = b->z0 * CELL, w = (b->x1 - b->x0) * CELL, d = (b->z1 - b->z0) * CELL;
     s32 y0 = b->base * 64, h = b->h - y0;      /* (a deck: its underside y0 over open air) */
+#ifndef LOOK_CORNERS
     V3 p = r_cam(v3(x0, y0, z0));
     V3 centre = cadd(p, w >> 1, h >> 1, d >> 1);
     if (!in_view(centre, ((w > d ? w : d) * 3 >> 2) + (h >> 1)))
         return;
+#else
+    V3 c000, c100, c001, c101, c010, c110, c011, c111, centre;
+#ifdef SPD_AB
+    if (spd_off & 0x20000) {
+        /* (as without LOOK_CORNERS: the corners by adds from one r_cam) */
+        V3 p = r_cam(v3(x0, y0, z0));
+        centre = cadd(p, w >> 1, h >> 1, d >> 1);
+        if (!in_view(centre, ((w > d ? w : d) * 3 >> 2) + (h >> 1)))
+            return;
+        c000 = p, c100 = cadd(p, w, 0, 0), c001 = cadd(p, 0, 0, d), c101 = cadd(p, w, 0, d);
+        c010 = cadd(p, 0, h, 0), c110 = cadd(p, w, h, 0), c011 = cadd(p, 0, h, d), c111 = cadd(p, w, h, d);
+    } else
+#endif
+    {
+        /* Each corner exactly as r_cam gives that corner by itself: the sums of products are added
+           up before their >> 14, not after. Buildings side by side, a roof and its walls then meet
+           in the very same points (a corner made of rounded parts was up to a unit off its
+           neighbour's). 18 products for the eight corners, where r_cam and seven cadds took 72; the
+           building's far corner is under 131072 units from the camera (r_cam's own limit). */
+        s32 ddx = x0 - cam.pos.x, ddy = y0 - cam.pos.y, ddz = z0 - cam.pos.z;
+        V3 s0, sw, sh, sd;
+#define SH14(v) v3((v).x >> 14, (v).y >> 14, (v).z >> 14)
+#ifdef CITY_SPEED
+        if (CITY_FAST(1u << 21)) {
+            /* (the same sums, one camera axis at a time (ax, ay, az hold that axis in .x, .y or .z), with in_view's
+               tests of the middle as soon as each can be made: most buildings a frame looks at are out of view,
+               behind the camera after 6 of the 18 products, off to a side after 12) */
+            const s32 rad = ((w > d ? w : d) * 3 >> 2) + (h >> 1);
+#define AXIS(k) (s0.k = ax.k * ddx + ay.k * ddy + az.k * ddz, sw.k = ax.k * w, sh.k = ay.k * h, sd.k = az.k * d, \
+                 centre.k = (s0.k + ((sw.k + sh.k + sd.k) >> 1)) >> 14)
+            AXIS(z);
+            if (centre.z < -rad)
+                return;
+            AXIS(x);
+            if (FOCAL * centre.x - 121 * centre.z > rad * FRX || -FOCAL * centre.x - 121 * centre.z > rad * FRX)
+                return;
+            AXIS(y);
+            if (FOCAL * centre.y - 81 * centre.z > rad * FRY || -FOCAL * centre.y - 81 * centre.z > rad * FRY)
+                return;
+#undef AXIS
+        } else
+#endif
+        {
+            s0 = v3(ax.x * ddx + ay.x * ddy + az.x * ddz, ax.y * ddx + ay.y * ddy + az.y * ddz,
+                    ax.z * ddx + ay.z * ddy + az.z * ddz);
+            sw = v3(ax.x * w, ax.y * w, ax.z * w), sh = v3(ay.x * h, ay.y * h, ay.z * h), sd = v3(az.x * d, az.y * d, az.z * d);
+            centre = v3((s0.x + ((sw.x + sh.x + sd.x) >> 1)) >> 14, (s0.y + ((sw.y + sh.y + sd.y) >> 1)) >> 14,
+                        (s0.z + ((sw.z + sh.z + sd.z) >> 1)) >> 14);
+            if (!in_view(centre, ((w > d ? w : d) * 3 >> 2) + (h >> 1)))
+                return;
+        }
+        V3 s1 = vadd(s0, sw), s2 = vadd(s0, sd), s3 = vadd(s1, sd);
+        c000 = SH14(s0), c100 = SH14(s1), c001 = SH14(s2), c101 = SH14(s3);
+        s0 = vadd(s0, sh), s1 = vadd(s1, sh), s2 = vadd(s2, sh), s3 = vadd(s3, sh);
+        c010 = SH14(s0), c110 = SH14(s1), c011 = SH14(s2), c111 = SH14(s3);
+#undef SH14
+    }
+#endif
     int f = fog_of(centre.z), m = b->mat & 15, hid = b->mat >> 4;   /* (hid: the sides against decks as high, mkworld.py) */
+#ifndef LOOK_CORNERS
     V3 c000 = p, c100 = cadd(p, w, 0, 0), c001 = cadd(p, 0, 0, d);
     V3 c010 = cadd(p, 0, h, 0), c110 = cadd(p, w, h, 0), c011 = cadd(p, 0, h, d), c111 = cadd(p, w, h, d);
+#endif
     s32 cx = cam.pos.x, cy = cam.pos.y, cz = cam.pos.z, yt = b->h;
     const u16 *bt = &world.btex[16 * (b - world.box)];
     s32 mx = x0 + (w >> 1), mz = z0 + (d >> 1);
@@ -251,28 +408,64 @@ static void draw_box(const Box *b)
         r_poly(top, 4, COLOR(m, 3, f), -1, 0);
     }
     if (deck && cy < y0) {                      /* under a deck: its underside, in shadow */
+#ifndef LOOK_CORNERS
         V3 c101 = cadd(p, w, 0, d);
+#endif
+#ifndef LOOK_UNDERSIDE
         quad(c000, c100, c101, c001, COLOR(m, 0, f), 0);
+#else
+        int under = COLOR(m, 0, f);
+        V3 un[4] = {c000, c100, c101, c001};
+        /* (the material's flat colour made the underside of a bridge blue and of a lawn on a deck green: a
+           material says what the top is to walk and drive on, not what the slab is built of. The darkest shade
+           of the tile its sides wear instead, or of the tile on top where the sides have none. And as the tops
+           above: side by side they left single pixels of the sky between them, so each grows by about a pixel) */
+#ifdef SPD_AB
+        if (!(spd_off & 1u << 29))
+#endif
+        if (tex_on && m != M_STUNT) {
+            int t = 0xffff;
+            for (int k = 0; k < 16 && t == 0xffff; k += 4)
+                t = bt[k] != 0xffff ? bt[k] : bt[k + 1];
+            if (t == 0xffff)
+                t = (world.lower_dtex && box_no < world.first_upper_box ? world.lower_dtex : world.dtex)[b->x0 * CITY + b->z0];
+            under = tile_color(t, 0, under);
+            s32 g = 6 + (centre.z > 0 ? centre.z >> 7 : 0);
+            if (g > 120) g = 120;
+            un[0] = cadd(c000, -g, 0, -g), un[1] = cadd(c100, g, 0, -g);
+            un[2] = cadd(c101, g, 0, g), un[3] = cadd(c001, -g, 0, g);
+        }
+        r_poly(un, 4, under, -1, 0);
+#endif
     }
     int nx = b->x1 - b->x0, nz = b->z1 - b->z0;
     if (cx > x0 + w && !(hid & 1) && !(deck && buried(x0 + w + 8, mz, yt)))
-        side(c100, az, d, y0, yt, side_cover(b->x1, b->z0, 0, 1, nz), m, 2, f, bt + 4);
+        side(SIDE_C(c100, c101, c110, c111), az, d, y0, yt, side_cover(b->x1, b->z0, 0, 1, nz), m, 2, f, bt + 4);
     if (cx < x0 && !(hid & 2) && !(deck && buried(x0 - 8, mz, yt)))
-        side(c000, az, d, y0, yt, side_cover(b->x0 - 1, b->z0, 0, 1, nz), m, 0, f, bt + 12);
+        side(SIDE_C(c000, c001, c010, c011), az, d, y0, yt, side_cover(b->x0 - 1, b->z0, 0, 1, nz), m, 0, f, bt + 12);
     if (cz > z0 + d && !(hid & 4) && !(deck && buried(mx, z0 + d + 8, yt)))
-        side(c001, ax, w, y0, yt, side_cover(b->x0, b->z1, 1, 0, nx), m, 1, f, bt + 8);
+        side(SIDE_C(c001, c101, c011, c111), ax, w, y0, yt, side_cover(b->x0, b->z1, 1, 0, nx), m, 1, f, bt + 8);
     if (cz < z0 && !(hid & 8) && !(deck && buried(mx, z0 - 8, yt)))
-        side(c000, ax, w, y0, yt, side_cover(b->x0, b->z0 - 1, 1, 0, nx), m, 1, f, bt);
+        side(SIDE_C(c000, c100, c010, c110), ax, w, y0, yt, side_cover(b->x0, b->z0 - 1, 1, 0, nx), m, 1, f, bt);
 }
 
 static void draw_lot(const Lot *l)
 {
 
     s32 x0 = l->x0 * CELL, z0 = l->z0 * CELL, w = (l->x1 - l->x0) * CELL, d = (l->z1 - l->z0) * CELL;
-    V3 p = r_cam(v3(x0, 0, z0));
-    V3 centre = cadd(p, w >> 1, 0, d >> 1);
-    if (!in_view(centre, (w > d ? w : d) * 3 >> 2))
-        return;
+    V3 p, centre;
+#ifdef CITY_SPEED
+    if (CITY_FAST(1u << 21)) {
+        if (!corner_view(x0, 0, z0, w >> 1, 0, d >> 1, (w > d ? w : d) * 3 >> 2, -0x7fffffff, &p, &centre))
+            return;
+    } else
+#endif
+    {
+        p = r_cam(v3(x0, 0, z0));
+        centre = cadd(p, w >> 1, 0, d >> 1);
+        if (!in_view(centre, (w > d ? w : d) * 3 >> 2))
+            return;
+    }
     int f = fog_of(centre.z);
 #ifdef MERGE
     if (tex_on) {
@@ -406,10 +599,39 @@ static void draw_ramp(const Ramp *r)
     case 4: h00 = h10 = hi; break;           /* rises toward -z */
     default: h00 = h01 = hi; break;          /* rises toward -x */
     }
-    V3 p = r_cam(v3(x0, 0, z0));
-    V3 centre = cadd(p, w >> 1, hi >> 1, d >> 1);
-    if (centre.z < -6000)
-        return;
+    V3 p, centre;
+#ifdef CITY_SPEED
+    /* Out of view altogether? Its top, its sides and the walls down to a sunk one all lie over its own cells, between
+       its two heights and the street's: so within this ball round its middle, and poly drops each polygon of one
+       that is out of view, without a trace, after all its corners were worked out (a sunk road's ramps from the air:
+       2 000 cycles each). A shore's banks (draw_shore) have heights of their own: those stay with poly. */
+    s32 ball = 0x7fffffff / FRX;                /* (no ball: every one passes in_view's tests) */
+    if (CITY_FAST(1u << 20)
+#ifdef MERGE
+        && !(r->mat == M_GLASS && lo == hi && lo < 0 && !(r->dir & 0x80) && world.bank_offsets)
+#endif
+        ) {
+        s32 a = lo < hi ? lo : hi, b = lo < hi ? hi : lo;
+        if (a > 0) a = 0;
+        if (b < 0) b = 0;
+        ball = ((w > d ? w : d) * 3 >> 2) + (b - a);
+        ball += (ball >> 6) + 16;               /* (and the sums' rounding) */
+    }
+    if (CITY_FAST(1u << 21)) {
+        if (!corner_view(x0, 0, z0, w >> 1, hi >> 1, d >> 1, ball, -6000, &p, &centre))
+            return;
+    } else
+#endif
+    {
+        p = r_cam(v3(x0, 0, z0));
+        centre = cadd(p, w >> 1, hi >> 1, d >> 1);
+        if (centre.z < -6000)
+            return;
+#ifdef CITY_SPEED
+        if (!in_view(centre, ball))
+            return;
+#endif
+    }
     int f = fog_of(centre.z), m = r->mat;
     V3 t00 = cadd(p, 0, h00, 0), t10 = cadd(p, w, h10, 0), t11 = cadd(p, w, h11, d), t01 = cadd(p, 0, h01, d);
     /* (dir | 0x80: the sloped top of a deck, standing on its box: sides from its low end) */
@@ -473,9 +695,56 @@ static void draw_ramp(const Ramp *r)
    people walk through its lamps and trees), are left out: a lamp post there was a grey bar
    down the middle of the screen, over the player. p: the object's foot in camera space. */
 #ifdef MERGE
-static inline int in_the_way(V3 p, s32 halfw)
+/* The box (way_box: world.h) is in camera space, and the camera swings as the man walks and
+   turns (and shakes on a hair when he walks into a wall), so an object at its edge was out of one
+   picture and back in the next, a flash (tree 873 out at (358, 714), back at (387, 652), three
+   times in 12 s of walking). So one left out stays out until it is WAY_HOLD past the box, never
+   drawn where the box alone would leave it out. way_held: the objects out, their index in
+   world.tree, | 0x8000 once out of this picture; one that finds it full goes by the box alone. */
+#define WAY_N 4
+static u16 way_held[WAY_N];
+static u8 way_n;
+static inline int in_the_way(V3 p, s32 halfw, const Tree *t)
 {
-    return p.z < 420 || (p.z < 760 && p.x < halfw && p.x > -halfw);
+#ifdef SPD_AB
+    if (spd_off & 1u << 30)
+        return way_box(p, halfw, 0);               /* (an A/B build: the box alone) */
+#endif
+    if (!way_box(p, halfw, WAY_HOLD))
+        return 0;
+    u32 id = t - world.tree;
+    int i = 0;
+    while (i < way_n && (way_held[i] & 0x7fff) != id)
+        i++;
+    if (i == way_n) {
+        if (!way_box(p, halfw, 0))
+            return 0;
+        if (i == WAY_N)
+            return 1;
+        way_n++;
+    }
+    way_held[i] = id | 0x8000;
+    return 1;
+}
+/* at a picture's start: what was out of the last stays held, the rest goes (a stale one after a
+   cut or a new level only holds out what is already near the box: never a flash) */
+static void way_frame(void)
+{
+    int n = 0;
+    for (int i = 0; i < way_n; i++)
+        if (way_held[i] & 0x8000)
+            way_held[n++] = way_held[i] & 0x7fff;
+    way_n = n;
+}
+int way_held_at(s32 x, s32 z)
+{
+    for (int i = 0; i < way_n; i++) {
+        const Tree *t = &world.tree[way_held[i] & 0x7fff];
+        s32 ex = (t->x << 2) - x, ez = (t->z << 2) - z;
+        if ((way_held[i] & 0x8000) && ex < 16 && ex > -16 && ez < 16 && ez > -16)
+            return 1;
+    }
+    return 0;
 }
 #else
 #define in_the_way(p, halfw) ((p).z < 64)
@@ -630,7 +899,7 @@ static void draw_prop(const Tree *t)
         return;
     V3 p = r_cam(v3(cx, y, cz));
     /* (benches and bins stop people, so they go only when right at the lens) */
-    if (in_the_way(p, t->kind == 8 ? 140 : 0) || !in_view(cadd(p, 0, 300, 0), 800))
+    if (!in_view(cadd(p, 0, 300, 0), 800) || in_the_way(p, t->kind == 8 ? 140 : 0, t))
         return;
     int f = fog_of(p.z);
     /* (Payback turns (x, y) to (c x + s y, c y - s x): the other way round from prop_box) */
@@ -666,7 +935,11 @@ static void draw_tree(const Tree *t, int cap)
     if (dx < -TREE_FAR || dx > TREE_FAR || dz < -TREE_FAR || dz > TREE_FAR)
         return;
     V3 p = r_cam(v3(x, TREE_BASE(t), z));
+#ifdef MERGE
+    if (p.z > TREE_FAR || !in_view(cadd(p, 0, h >> 1, 0), h) || in_the_way(p, 360, t))
+#else
     if (in_the_way(p, 360) || p.z > TREE_FAR || !in_view(cadd(p, 0, h >> 1, 0), h))
+#endif
         return;
     int f = fog_of(p.z);
     s32 r = h * 3 >> 3, tw = h >> 4;
@@ -805,6 +1078,26 @@ static void draw_far(int far, V3 p)
     r_poly(q, 4, color, -1, 1);
 }
 
+#ifdef CITY_SPEED
+/* a distant sector's patch, k sectors along its row from the row's first, whose middle and corner in camera space
+   (<< 14: see world_draw) are c0 and p0: the view test an axis at a time, and the corner only for one in view */
+static __attribute__((noinline)) void far_sector(int far, s32 k, const V3 *c0, const V3 *p0)
+{
+    const s32 rad = 750;                        /* sector half diagonal / 8 */
+    s32 rz = cam.m.r.z, uz = cam.m.u.z, fz = cam.m.f.z;
+    s32 cz = (c0->z + k * (fz << 10)) >> 14;
+    if (cz < -rad)
+        return;
+    s32 cx = (c0->x + k * (rz << 10)) >> 14;
+    if (FOCAL * cx - 121 * cz > rad * FRX || -FOCAL * cx - 121 * cz > rad * FRX)
+        return;
+    s32 cy = (c0->y + k * (uz << 10)) >> 14;
+    if (FOCAL * cy - 81 * cz > rad * FRY || -FOCAL * cy - 81 * cz > rad * FRY)
+        return;
+    draw_far(far, v3((p0->x + k * (rz << 11)) >> 14, (p0->y + k * (uz << 11)) >> 14, (p0->z + k * (fz << 11)) >> 14));
+}
+#endif
+
 /* the view's height over the ground (see world_draw), and its eased ground and switches; on foot,
    driving or parked the ground under you (merge.c sets it) */
 s32 view_alt, view_floor;
@@ -836,6 +1129,9 @@ void world_draw(void)
     ax = v3(cam.m.r.x, cam.m.u.x, cam.m.f.x);
     ay = v3(cam.m.r.y, cam.m.u.y, cam.m.f.y);
     az = v3(cam.m.r.z, cam.m.u.z, cam.m.f.z);
+#ifdef MERGE
+    way_frame();
+#endif
     s32 ccx = cam.pos.x >> 13, ccz = cam.pos.z >> 13;    /* camera sector */
     /* the reach goes by the camera's height over the ground round it: on Real Park's raised
        plaza, 6400 up, you are in the streets (the sky's view there cost 14 fps). That ground is
@@ -881,17 +1177,38 @@ void world_draw(void)
        street, down a road beneath a bridge, it would hang over the sky) */
     if (cam.pos.y > 0 && !pl_cover) {
         const s32 e = CITY * CELL;
-        V3 q[4] = {r_cam_far(v3(0, 0, 0), 3), r_cam_far(v3(e, 0, 0), 3), r_cam_far(v3(e, 0, e), 3),
-                   r_cam_far(v3(0, 0, e), 3)};
-#ifdef MERGE
-        if (tex_on)
+#if defined(MERGE) && !defined(PS1)
+        int nb = r_bg_count();
+#endif
+#if defined(MERGE) && !defined(PS1)
+#ifdef SPD_AB
+        if (tex_on && !(spd_off & 0x10000)) {
+#elif defined(LOOK_ISLAND)
+        if (tex_on) {
+#endif
+#ifdef LOOK_ISLAND
             /* The textured island's flat fallback is visible beyond the tile reach.
                Match the actual map's surfaces instead of a nearly black road band.
-               Detailed ground, walls, and sector geometry are not changed. */
-            r_poly_tex(q, 4, 0x100 | pl_island[world_grid], 0, 1, PT_FLOOR, &ground);
-        else
+               Detailed ground, walls, and sector geometry are not changed.
+               (r_ground: cut at the screen's sides exactly, not in 1/8 units) */
+            r_ground(e, 0x100 | pl_island[world_grid], PT_FLOOR, &ground);
+        } else
 #endif
-        r_poly(q, 4, COLOR(M_ROAD, 2, vg_dark), 0, 1);
+#endif
+        {
+            V3 q[4] = {r_cam_far(v3(0, 0, 0), 3), r_cam_far(v3(e, 0, 0), 3), r_cam_far(v3(e, 0, e), 3),
+                       r_cam_far(v3(0, 0, e), 3)};
+#ifdef MERGE
+            if (tex_on)
+                r_poly_tex(q, 4, 0x100 | pl_island[world_grid], 0, 1, PT_FLOOR, &ground);
+            else
+#endif
+            r_poly(q, 4, COLOR(M_ROAD, 2, vg_dark), 0, 1);
+        }
+#if defined(MERGE) && !defined(PS1)
+        if (r_bg_count() == nb + 1)
+            r_bg_ground();                              /* (the sky's bands under it are not drawn) */
+#endif
     }
 
     /* from the air you see more of each block, so look a little less far */
@@ -925,6 +1242,29 @@ void world_draw(void)
         s32 ex = (x0 * 8192 - cam.pos.x) >> 2, ey = (0 - cam.pos.y) >> 2, ez = (z0 * 8192 - cam.pos.z) >> 2;
         V3 c0 = v3(r.x * dx + r.y * dy + r.z * dz, u.x * dx + u.y * dy + u.z * dz, f.x * dx + f.y * dy + f.z * dz);
         V3 p0 = v3(r.x * ex + r.y * ey + r.z * ez, u.x * ex + u.y * ey + u.z * ez, f.x * ex + f.y * ey + f.z * ez);
+#ifdef CITY_SPEED
+        if (CITY_FAST(1u << 19)) {
+            /* (the GBA: most sectors are road, or within the reach and drawn in full below. Those are passed over
+               with as little as it takes: the reach test solved once for each axis, as sector_range does, and the
+               steps along a row taken in far_sector, only for a sector that is a patch) */
+            const s32 lim = view + slack;
+            const int zn0 = (cam.pos.z - 4096 - lim + 8191) >> 13, zn1 = (cam.pos.z - 4096 + lim) >> 13;
+            for (int sx = x0; sx <= x1; sx++, c0 = vadd(c0, v3(r.x << 10, u.x << 10, f.x << 10)),
+                                              p0 = vadd(p0, v3(r.x << 11, u.x << 11, f.x << 11))) {
+                s32 ddx = sx * 8192 + 4096 - cam.pos.x;
+                int za = 16, zb = -1;                   /* (this row's sectors within the reach: none) */
+                if ((ddx < 0 ? -ddx : ddx) <= lim)
+                    za = zn0, zb = zn1;
+                const u16 *fp = &world.far[2 * (sx * 16 + z0)];
+                for (int sz = z0; sz <= z1; sz++, fp += 2) {
+                    int far = *fp, m = far & 0xff;
+                    if (!m || m == M_ROAD || (sz >= za && sz <= zb))
+                        continue;
+                    far_sector(far, sz - z0, &c0, &p0);
+                }
+            }
+        } else
+#endif
         for (int sx = x0; sx <= x1; sx++, c0 = vadd(c0, v3(r.x << 10, u.x << 10, f.x << 10)),
                                           p0 = vadd(p0, v3(r.x << 11, u.x << 11, f.x << 11))) {
             V3 c = c0, p = p0;
