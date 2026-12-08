@@ -70,6 +70,14 @@ int r_key(const V3 *v, int n);   /* the sort key key -1 would give */
 extern const u8 *r_pmap;          /* our colours -> the palette on screen (0: the same); colours
                                      from 0x100 up are that palette's own indices */
 #endif
+#if defined(PS1) && defined(MERGE)
+/* The PS1's sky (render.c r_sky; ps1/stage19/ps1rt/ppu12.h): SF_SKY_MARK is the palette index that stands for "sky" in a page, which the
+   PS1 shows as its own smooth strips.  Nothing else of ours may put that index into a page: a colour that comes out as it is drawn with
+   SF_SKY_TWIN, the index that holds the same colour (SF_SKY_KEEP: render.c's MAPC, draw2d.c's pal_of). */
+#define SF_SKY_MARK 224
+#define SF_SKY_TWIN 168
+#define SF_SKY_KEEP(v) ((v) == SF_SKY_MARK ? SF_SKY_TWIN : (v))
+#endif
 /* screen-space polygon in 28.4 fixed point (already inside the screen) */
 void r_poly2d(const s32 *xy, int n, int color, int key, int bg);
 void r_sky(const u16 *colors, const s32 *bounds, int nbands, int ndraw);
