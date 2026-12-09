@@ -999,32 +999,53 @@ static RTSPILL u8 *pool_take(u32 f,u32 pg,int b3_active){
    The copies that the store already holds of a block's pages count as used when the block is read: the pages that have to make
    room are the menus' own.
    LV_MAX: RAM frames and the store together hold 316 pages; a list of 256 left out pages that driving reads several times a second
-   (round 3: 300, from two walks and two drives). */
+   (round 3: 300, from two walks and two drives).
+   Blocks of each map (disc 17): the lists were the first city's, so in another map a block read that city's pages, which took the
+   store's room from the map's own: in Corona City the flight then read 122 pages from the disc one by one in its first half minute
+   (5 pictures a second against 17 in the first city).  A block file may hold a block for each map after its first one: then the
+   first block's sector has "LVM1", a count and, for each map, the sector of its block from the file's start (0: the first block) at
+   byte 1024, and the map of the game (PB_MAP) picks the block when it is read (build.sh LVLIST etc.: "@map N" in a list).
+   LV_GAP: a page of the block already in RAM or the store between two that are not is read through (into the bounce buffer) when no
+   more than LV_GAP of them lie in a row there: a read request costs about as much as two pages more of the same request. */
 #ifndef LV_MAX
 #define LV_MAX 320u
 #endif
+#ifndef LV_GAP
+#define LV_GAP 0u
+#endif
 extern const u32 CD_LV_LBA, CD_LD_LBA;
 u32 lv_pages, lv_runs;      /* pages and read requests of the level and load blocks so far (rig) */
+u32 lv_maps, lv_gaps;       /* blocks read from a map's own list, pages read through (rig) */
 static u32 ld_state, ld_quiet;
 #define LD_CODE(g) ((g)-0x0803c4ccu<0xa64u)
 static RTSPILL void lv_block(u32 lba){
   if(!lba) return;
   u16 lst[LV_MAX]; u32 n;
   u32 cl=clk_lines, ch=clk_hi, gl=gf_last, gr=gf_rem, gf=g_gframes;
-  { u8 *h=B3_L2_BOUNCE; cd_read(lba,1,h); const u32 *w=(const u32*)h;
+  { u8 *h=B3_L2_BOUNCE; cd_read(lba,1,h); const u32 *w=(const u32*)h, *m=(const u32*)(h+1024);
+    u32 mp=(u32)(s32)*(volatile s16*)(EW+0x1d40);
+    if(m[0]==0x314d564cu && mp<m[1] && mp<16u && m[2+mp]){ lba+=m[2+mp]; cd_read(lba,1,h); lv_maps++; }
     n=w[0]==0x3150564cu?w[1]:0; if(n>LV_MAX) n=LV_MAX;
     memcpy(lst,h+8,2*n); }
   for(u32 i=0;i<n;i++) if(lst[i]<ROM_NPG) b3_l2_touch(lst[i]);
+#define LV_HERE(pg) ((pg)>=ROM_NPG || pg_fr[(pg)] || b3_pg_slot[(pg)])
   for(u32 i=0;i<n;){
-    u8 *dst[8]; u32 k=0;
+    u8 *dst[8]; u32 k=0, a=0;
     while(k<8 && i+k<n){ u32 pg=lst[i+k];
-      if(pg>=ROM_NPG || pg_fr[pg] || b3_pg_slot[pg]) break;
-      u32 f=pool_victim(1); dst[k]=pool_take(f,pg,1); pool_set(f,pg); k++; }
+      if(LV_HERE(pg)){
+#if LV_GAP
+        u32 j=k+1;
+        while(j-k<LV_GAP && j<8 && i+j<n && LV_HERE(lst[i+j])) j++;
+        if(a && pg<ROM_NPG && j<8 && i+j<n && !LV_HERE(lst[i+j])){ for(;k<j;k++){ dst[k]=B3_L2_BOUNCE; lv_gaps++; } continue; }
+#endif
+        break; }
+      u32 f=pool_victim(1); dst[k]=pool_take(f,pg,1); pool_set(f,pg); k++; a++; }
     if(!k){ i++; continue; }
     cd_scat=(u8*const*)dst; cd_read(lba+1+2*i,2*k,0); cd_scat=0;
-    for(u32 j=0;j<k;j++) rom_pg[lst[i+j]]=0;
-    i+=k; lv_pages+=k; lv_runs++;
+    for(u32 j=0;j<k;j++) if(dst[j]!=B3_L2_BOUNCE) rom_pg[lst[i+j]]=0;
+    i+=k; lv_pages+=a; lv_runs++;
   }
+#undef LV_HERE
   clk_poll(); clk_lines=cl; clk_hi=ch; gf_last=gl; gf_rem=gr; g_gframes=gf; cd_rd_gf=gf; if(cdda_held) cdda_hgf=gf;
 }
 #define LV_PRELOAD() lv_block(CD_LV_LBA)

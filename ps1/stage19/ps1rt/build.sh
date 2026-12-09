@@ -349,22 +349,47 @@ pages = sorted({int(t, 16) for line in open(sys.argv[2]) for t in line.split('#'
 open(sys.argv[3], 'wb').write(b''.join(rom[p * 4096:(p + 1) * 4096] for p in pages))
 PY
     fi
-    # the level, load, space and flight blocks: a sector with "LVP1", n and n page numbers, then those pages of the ROM
+    # the level, load, space and flight blocks: a sector with "LVP1", n and n page numbers, then those pages of the ROM.  Disc 17: a
+    # list may go on with "@map N" lines, each starting the list of map N's own block: those blocks follow the first one, whose sector
+    # then has "LVM1", the count of maps and each map's block sector from the file's start (0: the first block) at byte 1024 (rt.c)
     for blk in "LEVEL.BIN:${LVLIST:-}" "LOAD.BIN:${LDLIST:-}" "SPACE.BIN:${SPLIST:-}" "FLIGHT.BIN:${FLLIST:-}"; do
         [ -n "${blk#*:}" ] || continue
         run "lvfile-${blk%%.*}-$PASS" python3 - "$ROM" "${blk#*:}" "$ISO_DIR/${blk%%:*}" <<'PY'
 import struct, sys
 rom = open(sys.argv[1], 'rb').read()
-pages = []
+lists, cur = {None: []}, None
 for line in open(sys.argv[2]):
-    for t in line.split('#')[0].split():
-        if int(t, 16) not in pages:
-            pages.append(int(t, 16))
-if not 0 < len(pages) <= 1000 or max(pages) * 4096 >= len(rom):
-    raise SystemExit('page list: 1..1000 page numbers inside the ROM expected, got %d' % len(pages))
-head = struct.pack('<4sI%dH' % len(pages), b'LVP1', len(pages), *pages)
-open(sys.argv[3], 'wb').write(head.ljust(2048, b'\0') + b''.join(rom[p * 4096:(p + 1) * 4096] for p in pages))
-print('%s: %d pages' % (sys.argv[3].rsplit('/', 1)[-1], len(pages)))
+    words = line.split('#')[0].split()
+    if words[:1] == ['@map']:
+        cur = int(words[1])
+        if not 0 <= cur < 16 or cur in lists:
+            raise SystemExit('page list: "@map N" with N in 0..15, once each expected, got %r' % line)
+        lists[cur] = []
+        continue
+    for t in words:
+        if int(t, 16) not in lists[cur]:
+            lists[cur].append(int(t, 16))
+for k, pages in lists.items():
+    if not 0 < len(pages) <= (320 if k is not None else 1000) or max(pages) * 4096 >= len(rom):
+        raise SystemExit('page list %s: 1..1000 page numbers inside the ROM expected (320 for a map), got %d' % (k, len(pages)))
+def block(pages, tail=b''):
+    head = struct.pack('<4sI%dH' % len(pages), b'LVP1', len(pages), *pages)
+    if tail:
+        if len(head) > 1024:
+            raise SystemExit('page list: a first block of %d pages leaves no room for the maps at byte 1024' % len(pages))
+        head = head.ljust(1024, b'\0') + tail
+    return head.ljust(2048, b'\0') + b''.join(rom[p * 4096:(p + 1) * 4096] for p in pages)
+maps = sorted(k for k in lists if k is not None)
+offs, at, rest = [0] * (maps[-1] + 1 if maps else 0), 1 + 2 * len(lists[None]), b''
+for k in maps:
+    offs[k] = at
+    b = block(lists[k])
+    rest += b
+    at += len(b) // 2048
+tail = struct.pack('<4sI%dI' % len(offs), b'LVM1', len(offs), *offs) if maps else b''
+open(sys.argv[3], 'wb').write(block(lists[None], tail) + rest)
+print('%s: %d pages%s' % (sys.argv[3].rsplit('/', 1)[-1], len(lists[None]),
+      ''.join(', map %d: %d' % (k, len(lists[k])) for k in maps)))
 PY
     done
     printf 'BOOT = cdrom:\\PSX.EXE;1\r\nTCB = 4\r\nEVENT = 10\r\nSTACK = 801FFF00\r\n' > "$ISO_DIR/SYSTEM.CNF"
