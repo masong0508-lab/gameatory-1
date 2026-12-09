@@ -1102,8 +1102,9 @@ static RTSPILL void mr_read(u32 f,u32 pg,u8 *d){
    Only while pages miss often (disc 18): where the pages read fit in RAM but for a few, or the Arwing flies over new ground, the frame
    taken again often held a page read again soon, so loop mode kept the misses it was there to end (Desert Deathmatch: twice the store
    reads, 3 % slower; the first city's flight 1 % slower).  Hovering in Corona City misses 150 to 230 pages a second with the hand and
-   90 to 140 in loop mode, flying over the first city or Corona 20 to 110, standing in a city under 30: loop mode now waits for
-   PL_HOT misses a second (counted over PL_WIN guest frames) and stops under PL_COLD. */
+   55 to 140 in loop mode, flying over the first city or Corona 20 to 110, standing in a city under 30: loop mode now waits for
+   PL_HOT misses a second (counted over PL_WIN guest frames) and stops under PL_COLD, well below what it leaves in Corona (stopping
+   at 70 turned it off and on there, 6 % slower than staying on). */
 #ifndef PL_SCAN
 #define PL_SCAN 2u
 #endif
@@ -1117,17 +1118,17 @@ static RTSPILL void mr_read(u32 f,u32 pg,u8 *d){
 #define PL_HOT 140u
 #endif
 #ifndef PL_COLD
-#define PL_COLD 70u
+#define PL_COLD 20u
 #endif
 u32 pl_mode=1, pl_level, pl_on, pl_mrus, pl_mru=0xffffffffu;   /* (rig) */
-u32 pl_hot, pl_n, pl_gf, pl_hots, pl_hotn=PL_HOT;              /* (rig: pl_hots counts the times it came on; pl_hotn 0 = disc 17) */
+u32 pl_hot, pl_n, pl_gf, pl_hots, pl_hotn=PL_HOT, pl_coldn=PL_COLD;   /* (rig: pl_hots counts the times it came on; pl_hotn 0 = disc 17) */
 static RTSPILL u32 pool_miss_victim(u32 pg){
   u32 s=b3_pg_slot[pg], re=s && b3_l2_now-b3_l2_used[s-1u]<PL_DIST;
   pl_level=pl_level-(pl_level>>4)+(re?16u:0u);
   if(pl_level>=160u) pl_on=1; else if(pl_level<96u) pl_on=0;
   { u32 t=g_gframes-pl_gf; pl_n++;
     if(t>=PL_WIN){ u32 r=pl_n*60u/t;   /* misses a second (guest frames: 59.7 a second) */
-      if(r>=pl_hotn){ pl_hots+=!pl_hot; pl_hot=1; } else if(r<PL_COLD) pl_hot=0;
+      if(r>=pl_hotn){ pl_hots+=!pl_hot; pl_hot=1; } else if(r<pl_coldn) pl_hot=0;
       pl_n=0; pl_gf=g_gframes; } }
   u32 n=pool_rp+NSLOT+SF_NAT_EXT_N, f;
   if(!pl_mode || !pl_on || !pl_hot || pl_mru>=n || !fr_pg[pl_mru]){ f=pool_victim(1); pl_mru=f; return f; }
