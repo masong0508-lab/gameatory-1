@@ -1011,11 +1011,12 @@ static RTSPILL u8 *pool_take(u32 f,u32 pg,int b3_active){
 #define LV_MAX 320u
 #endif
 #ifndef LV_GAP
-#define LV_GAP 0u
+#define LV_GAP 2u
 #endif
 extern const u32 CD_LV_LBA, CD_LD_LBA;
 u32 lv_pages, lv_runs;      /* pages and read requests of the level and load blocks so far (rig) */
 u32 lv_maps, lv_gaps;       /* blocks read from a map's own list, pages read through (rig) */
+u32 lv_gap=LV_GAP;          /* (the rig's A/B runs from one state: 0 reads no page through) */
 static u32 ld_state, ld_quiet;
 #define LD_CODE(g) ((g)-0x0803c4ccu<0xa64u)
 static RTSPILL void lv_block(u32 lba){
@@ -1033,11 +1034,9 @@ static RTSPILL void lv_block(u32 lba){
     u8 *dst[8]; u32 k=0, a=0;
     while(k<8 && i+k<n){ u32 pg=lst[i+k];
       if(LV_HERE(pg)){
-#if LV_GAP
         u32 j=k+1;
-        while(j-k<LV_GAP && j<8 && i+j<n && LV_HERE(lst[i+j])) j++;
-        if(a && pg<ROM_NPG && j<8 && i+j<n && !LV_HERE(lst[i+j])){ for(;k<j;k++){ dst[k]=B3_L2_BOUNCE; lv_gaps++; } continue; }
-#endif
+        while(j-k<lv_gap && j<8 && i+j<n && LV_HERE(lst[i+j])) j++;
+        if(a && lv_gap && pg<ROM_NPG && j<8 && i+j<n && !LV_HERE(lst[i+j])){ for(;k<j;k++){ dst[k]=B3_L2_BOUNCE; lv_gaps++; } continue; }
         break; }
       u32 f=pool_victim(1); dst[k]=pool_take(f,pg,1); pool_set(f,pg); k++; a++; }
     if(!k){ i++; continue; }
@@ -1088,6 +1087,42 @@ static RTSPILL void mr_read(u32 f,u32 pg,u8 *d){
   for(u32 q=a;q<b;q++) if(q!=pg){ rom_pg[q]=0; MR_SET(pg_fr[q]-1u); }
   mr_runs++; mr_pages+=b-a-1u;
 }
+#endif
+#if defined(B3_SPU_CACHE) && SF_NAT_EXT_N
+/* Stock speed (disc 17): the frame for a missed page when the pages read over and over are a few more than the RAM frames.  Hovering
+   in Corona City read 79 pages a picture with 77 frames: the CLOCK hand, like any least-recently-used order, then gives up the page that
+   is read next, so 21 to 39 pages a picture came back from the store (Freedom City: 70 pages, under one a picture).  Loop mode keeps
+   most frames and lets the few pages over pass through one: the frame of the last missed page is taken again, unless the hand finds a
+   page nobody read since it last passed within PL_SCAN steps (it unmaps what it passes, as always, so a page that is no longer read
+   still leaves; a page read every picture is never found unmapped, since the hand now goes round only once in many pictures).  On while
+   most misses are pages that left RAM a short while ago (PL_DIST store events, about two a miss: a page back within a turn of the
+   frames), off when most are not (new ground: the hand takes over again).  pl_mode = 0 turns it off (the rig's A/B runs from one state).
+   Only the missed page's own frame: the blocks and the read-ahead take theirs from the hand, as before. */
+#ifndef PL_SCAN
+#define PL_SCAN 2u
+#endif
+#ifndef PL_DIST
+#define PL_DIST 160u
+#endif
+u32 pl_mode=1, pl_level, pl_on, pl_mrus, pl_mru=0xffffffffu;   /* (rig) */
+static RTSPILL u32 pool_miss_victim(u32 pg){
+  u32 s=b3_pg_slot[pg], re=s && b3_l2_now-b3_l2_used[s-1u]<PL_DIST;
+  pl_level=pl_level-(pl_level>>4)+(re?16u:0u);
+  if(pl_level>=160u) pl_on=1; else if(pl_level<96u) pl_on=0;
+  u32 n=pool_rp+NSLOT+SF_NAT_EXT_N, f;
+  if(!pl_mode || !pl_on || pl_mru>=n || !fr_pg[pl_mru]){ f=pool_victim(1); pl_mru=f; return f; }
+  for(u32 k=0;k<PL_SCAN;k++){
+    f=b3_ext_hand<n?b3_ext_hand:0; b3_ext_hand=f+1<n?f+1:0;
+    u32 o=fr_pg[f];
+    if(!o || !rom_pg[o-1]){ if(f>=pool_rp+NSLOT) b3_ext_live=1; pl_mru=f; return f; }
+    rom_pg[o-1]=0;
+  }
+  pl_mrus++;
+  return pl_mru;
+}
+#define POOL_MISS_VICTIM(pg,a) ((a)?pool_miss_victim(pg):pool_victim(a))
+#else
+#define POOL_MISS_VICTIM(pg,a) pool_victim(a)
 #endif
 #ifdef PCSAMP
 #define cd_fetch cd_fetch_
@@ -1156,7 +1191,7 @@ static __attribute__((noinline)) const u8 *cd_fetch(u32 pg){
 #else
   if(!rom_pool){ f=pool_rp+slot_next; slot_next=(slot_next+1)%NSLOT; }
 #endif
-  else f=pool_victim(b3_active);
+  else f=POOL_MISS_VICTIM(pg,b3_active);
 #ifdef POOL_THRASH
 rd:;
 #endif

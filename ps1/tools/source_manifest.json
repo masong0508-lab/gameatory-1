@@ -222,7 +222,7 @@
     {
       "source": "stage19/ps1rt/rt.c",
       "target": "ps1rt/rt.c",
-      "sha256": "513b0a87b8ad535007bd4cef50f52d0f8699fda9cd6f1aea10dad10d29a10850"
+      "sha256": "a458b0f307a47b1e6cce1ae612651171a9884ae9921ec2975b048f7aacf5b9f6"
     },
     {
       "source": "stage19/rd/doll.c",
@@ -842,7 +842,7 @@
     {
       "source": "merged/place.py",
       "target": "merged/place.py",
-      "sha256": "a40c38cedffd49de3ac194f0c251f74ca6bf8bc925518619bab4d6db27d43304"
+      "sha256": "d77ec7a37c6ec30643df2c4f25267572d444380f4abdce69c0d4e88503ff6506"
     },
     {
       "source": "merged/sf3stub.c",
