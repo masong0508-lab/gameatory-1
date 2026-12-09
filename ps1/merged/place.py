@@ -77,7 +77,8 @@ def main():
     # looks they pushed native code a cold group lower (one more 16 KiB of Payback's translated code interpreted) though it fitted.
     # Test disc 17: 0x2600 (8,512 bytes used on test disc 16, 9,648 with the blocks of each map and the loop mode of a missed page's
     # frame): R1 ended 15,639 bytes above the start of its cold group on test disc 16, so native code stays where it was.
-    rt_spill = int(os.environ.get('RT_SPILL', '0x2600'), 0)
+    # Test disc 18: 0x2700 (loop mode waits for many misses a second: 9,648 bytes outgrew 0x2600), 14 KiB of that room still free.
+    rt_spill = int(os.environ.get('RT_SPILL', '0x2700'), 0)
     if rt_spill < 0 or rt_spill & 15:
         raise ValueError('RT_SPILL must be a multiple of 16')
     r1 += rt_spill
