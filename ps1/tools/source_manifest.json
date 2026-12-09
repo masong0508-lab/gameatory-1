@@ -147,7 +147,7 @@
     {
       "source": "stage19/ps1rt/build.sh",
       "target": "ps1rt/build.sh",
-      "sha256": "790d1bdf3270a5c93ff0c3e0f8153856a542d8587fc2574776ec3046049099d5"
+      "sha256": "928c6d174d4a7bd9b5fa2de3c5048bbd9e22b5496c5a46003865adb6855a5cb2"
     },
     {
       "source": "stage19/ps1rt/clk.h",
@@ -222,7 +222,7 @@
     {
       "source": "stage19/ps1rt/rt.c",
       "target": "ps1rt/rt.c",
-      "sha256": "69ed882fc96f70a447742c0175978d8f8c6fb62b8374bcef6c9eba8d6a1656bb"
+      "sha256": "1d596221151315879ca72d9fe10577feb0f57556f156e913bb6ba11ead045cf9"
     },
     {
       "source": "stage19/rd/doll.c",
@@ -842,7 +842,7 @@
     {
       "source": "merged/place.py",
       "target": "merged/place.py",
-      "sha256": "a40c38cedffd49de3ac194f0c251f74ca6bf8bc925518619bab4d6db27d43304"
+      "sha256": "4b782da02544eb5e067bbad249d5dded02df484cc297f8a483142c6386c85e40"
     },
     {
       "source": "merged/sf3stub.c",
