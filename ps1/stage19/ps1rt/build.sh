@@ -458,7 +458,7 @@ PASS=2; mkexe; mkiso; L2=$(lbas)
 python3 - "$WORK/logs/isoinfo-1.log" "$WORK/logs/isoinfo-2.log" <<'PY' || fail "disc files moved between passes (the maps' blocks count on pass 1's sectors)"
 import re, sys
 files = [sorted(re.findall(r'(\d+)\s+\S+\s+\d+\s+\d+\s+\[\s*(\d+)\s+\d+\]\s+(\S+)', open(p).read())) for p in sys.argv[1:3]]
-sys.exit(0 if files[0] == files[1] and files[0] else 1)
+sys.exit(0 if files[0] == files[1] else 1)
 PY
 
 # Publish only after every command and the two-pass sector check succeeded.

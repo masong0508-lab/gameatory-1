@@ -147,7 +147,7 @@
     {
       "source": "stage19/ps1rt/build.sh",
       "target": "ps1rt/build.sh",
-      "sha256": "6fd3fd34a9443e2b70f9b640ac603c4485ab60de0c692bfa652153796cf8753a"
+      "sha256": "928c6d174d4a7bd9b5fa2de3c5048bbd9e22b5496c5a46003865adb6855a5cb2"
     },
     {
       "source": "stage19/ps1rt/clk.h",
