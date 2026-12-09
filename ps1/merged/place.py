@@ -75,9 +75,9 @@ def main():
     # round 4, 8,232 with the sky by the GPU of test disc 7, 8,372 since test disc 10; the linker script below fails the build if it
     # outgrows this).  Test disc 12: 0x2180, not 0x2400: the 844 bytes nothing used were counted against R1, and with the city's two
     # looks they pushed native code a cold group lower (one more 16 KiB of Payback's translated code interpreted) though it fitted.
-    # Test disc 17: 0x2400 (8,512 bytes used on test disc 16; the blocks of each map and the loop mode of a missed page's frame need
-    # about 500 more): R1 ended 15,639 bytes above the start of its cold group, so native code stays where it was.
-    rt_spill = int(os.environ.get('RT_SPILL', '0x2400'), 0)
+    # Test disc 17: 0x2600 (8,512 bytes used on test disc 16, 9,648 with the blocks of each map and the loop mode of a missed page's
+    # frame): R1 ended 15,639 bytes above the start of its cold group on test disc 16, so native code stays where it was.
+    rt_spill = int(os.environ.get('RT_SPILL', '0x2600'), 0)
     if rt_spill < 0 or rt_spill & 15:
         raise ValueError('RT_SPILL must be a multiple of 16')
     r1 += rt_spill
