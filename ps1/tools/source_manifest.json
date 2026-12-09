@@ -222,7 +222,7 @@
     {
       "source": "stage19/ps1rt/rt.c",
       "target": "ps1rt/rt.c",
-      "sha256": "1d596221151315879ca72d9fe10577feb0f57556f156e913bb6ba11ead045cf9"
+      "sha256": "85eac97c390d6a58bf5e43f70e453a78052bdfd6fec0a11e72aaa13f9f93111a"
     },
     {
       "source": "stage19/rd/doll.c",
