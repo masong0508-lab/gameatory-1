@@ -350,12 +350,16 @@ open(sys.argv[3], 'wb').write(b''.join(rom[p * 4096:(p + 1) * 4096] for p in pag
 PY
     fi
     # the level, load, space and flight blocks: a sector with "LVP1", n and n page numbers, then those pages of the ROM.  Disc 17: a
-    # list may go on with "@map N" lines, each starting the list of map N's own block: those blocks follow the first one, whose sector
-    # then has "LVM1", the count of maps and each map's block sector from the file's start (0: the first block) at byte 1024 (rt.c)
+    # list may go on with "@map N" lines, each starting the list of map N's own block.  Those blocks go to the file's Z twin
+    # (ZFLIGHT.BIN ...), which sorts after every other file, so the first city's files stay where they were on disc 16 (with the maps'
+    # blocks inside FLIGHT.BIN, ROM.BIN sat 10,000 sectors further on and boarding in the first city stood 0.8 s longer on Beetle).
+    # The first block's sector then has "LVM1", the count of maps and each map's block sector counted from the start of the first
+    # block's file (0: the first block) at byte 1024 (rt.c); pass 2 takes the twin's sector from pass 1's disc (same sizes, same sectors).
     for blk in "LEVEL.BIN:${LVLIST:-}" "LOAD.BIN:${LDLIST:-}" "SPACE.BIN:${SPLIST:-}" "FLIGHT.BIN:${FLLIST:-}"; do
         [ -n "${blk#*:}" ] || continue
-        run "lvfile-${blk%%.*}-$PASS" python3 - "$ROM" "${blk#*:}" "$ISO_DIR/${blk%%:*}" <<'PY'
-import struct, sys
+        PREV=; [ "$PASS" = 1 ] || PREV="$WORK/logs/isoinfo-1.log"
+        run "lvfile-${blk%%.*}-$PASS" python3 - "$ROM" "${blk#*:}" "$ISO_DIR/${blk%%:*}" "$ISO_DIR/Z${blk%%:*}" "$PREV" <<'PY'
+import re, struct, sys
 rom = open(sys.argv[1], 'rb').read()
 lists, cur = {None: []}, None
 for line in open(sys.argv[2]):
@@ -380,14 +384,27 @@ def block(pages, tail=b''):
         head = head.ljust(1024, b'\0') + tail
     return head.ljust(2048, b'\0') + b''.join(rom[p * 4096:(p + 1) * 4096] for p in pages)
 maps = sorted(k for k in lists if k is not None)
-offs, at, rest = [0] * (maps[-1] + 1 if maps else 0), 1 + 2 * len(lists[None]), b''
+at = 0
+if maps and sys.argv[5]:
+    sectors = {}
+    for line in open(sys.argv[5]):
+        found = re.search(r'\[\s*(\d+)\s+\d+\]\s+(\S+)', line)
+        if found:
+            sectors[found[2].split(';')[0]] = int(found[1])
+    first, twin = sys.argv[3].rsplit('/', 1)[-1], sys.argv[4].rsplit('/', 1)[-1]
+    at = sectors[twin] - sectors[first]
+    if at < 1 + 2 * len(lists[None]):
+        raise SystemExit('%s: its maps\' blocks (%s) must come after it on the disc' % (first, twin))
+offs, rest = [0] * (maps[-1] + 1 if maps else 0), b''
 for k in maps:
-    offs[k] = at
+    offs[k] = at          # (pass 1: counted from the twin's start; that disc only gives the sectors)
     b = block(lists[k])
     rest += b
     at += len(b) // 2048
 tail = struct.pack('<4sI%dI' % len(offs), b'LVM1', len(offs), *offs) if maps else b''
-open(sys.argv[3], 'wb').write(block(lists[None], tail) + rest)
+open(sys.argv[3], 'wb').write(block(lists[None], tail))
+if maps:
+    open(sys.argv[4], 'wb').write(rest)
 print('%s: %d pages%s' % (sys.argv[3].rsplit('/', 1)[-1], len(lists[None]),
       ''.join(', map %d: %d' % (k, len(lists[k])) for k in maps)))
 PY
@@ -438,6 +455,11 @@ PASS=1; mkexe; mkiso; L=$(lbas)
 export LBAS=$L
 PASS=2; mkexe; mkiso; L2=$(lbas)
 [ "$L" = "$L2" ] || fail "disc sector locations moved between passes: $L -> $L2"
+python3 - "$WORK/logs/isoinfo-1.log" "$WORK/logs/isoinfo-2.log" <<'PY' || fail "disc files moved between passes (the maps' blocks count on pass 1's sectors)"
+import re, sys
+files = [sorted(re.findall(r'(\d+)\s+\S+\s+\d+\s+\d+\s+\[\s*(\d+)\s+\d+\]\s+(\S+)', open(p).read())) for p in sys.argv[1:3]]
+sys.exit(0 if files[0] == files[1] and files[0] else 1)
+PY
 
 # Publish only after every command and the two-pass sector check succeeded.
 # Retain the earlier build directory under a unique backup for diagnostics.

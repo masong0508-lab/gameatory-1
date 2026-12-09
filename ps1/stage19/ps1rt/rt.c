@@ -1002,9 +1002,10 @@ static RTSPILL u8 *pool_take(u32 f,u32 pg,int b3_active){
    (round 3: 300, from two walks and two drives).
    Blocks of each map (disc 17): the lists were the first city's, so in another map a block read that city's pages, which took the
    store's room from the map's own: in Corona City the flight then read 122 pages from the disc one by one in its first half minute
-   (5 pictures a second against 17 in the first city).  A block file may hold a block for each map after its first one: then the
-   first block's sector has "LVM1", a count and, for each map, the sector of its block from the file's start (0: the first block) at
-   byte 1024, and the map of the game (PB_MAP) picks the block when it is read (build.sh LVLIST etc.: "@map N" in a list).
+   (5 pictures a second against 17 in the first city).  A block may come with a block for each map: then the first block's sector
+   has "LVM1", a count and, for each map, the sector of its block counted from the first block's file start (0: the first block) at
+   byte 1024, and the map of the game (PB_MAP) picks the block when it is read (build.sh LVLIST etc.: "@map N" in a list; the maps'
+   blocks lie in a twin file at the end of the disc, ZFLIGHT.BIN etc., so the first city's files keep their places).
    LV_GAP: a page of the block already in RAM or the store between two that are not is read through (into the bounce buffer) when no
    more than LV_GAP of them lie in a row there: a read request costs about as much as two pages more of the same request. */
 #ifndef LV_MAX

@@ -147,7 +147,7 @@
     {
       "source": "stage19/ps1rt/build.sh",
       "target": "ps1rt/build.sh",
-      "sha256": "4a94e0b10c61e0307be26a979a99a0a29bce72dbdd40eec40bb74478a72c75c4"
+      "sha256": "6fd3fd34a9443e2b70f9b640ac603c4485ab60de0c692bfa652153796cf8753a"
     },
     {
       "source": "stage19/ps1rt/clk.h",
@@ -222,7 +222,7 @@
     {
       "source": "stage19/ps1rt/rt.c",
       "target": "ps1rt/rt.c",
-      "sha256": "a458b0f307a47b1e6cce1ae612651171a9884ae9921ec2975b048f7aacf5b9f6"
+      "sha256": "1d596221151315879ca72d9fe10577feb0f57556f156e913bb6ba11ead045cf9"
     },
     {
       "source": "stage19/rd/doll.c",
